@@ -19,12 +19,24 @@ data:
       IF NOT EXISTS (SELECT FROM pg_database WHERE datname = 'unifiedvoice_transcript') THEN
         PERFORM dblink_exec('dbname=postgres', 'CREATE DATABASE unifiedvoice_transcript');
       END IF;
+      IF NOT EXISTS (SELECT FROM pg_database WHERE datname = 'unifiedvoice_diarization') THEN
+        PERFORM dblink_exec('dbname=postgres', 'CREATE DATABASE unifiedvoice_diarization');
+      END IF;
+      IF NOT EXISTS (SELECT FROM pg_database WHERE datname = 'unifiedvoice_translation') THEN
+        PERFORM dblink_exec('dbname=postgres', 'CREATE DATABASE unifiedvoice_translation');
+      END IF;
+      IF NOT EXISTS (SELECT FROM pg_database WHERE datname = 'unifiedvoice_notification') THEN
+        PERFORM dblink_exec('dbname=postgres', 'CREATE DATABASE unifiedvoice_notification');
+      END IF;
+      IF NOT EXISTS (SELECT FROM pg_database WHERE datname = 'unifiedvoice_streaming') THEN
+        PERFORM dblink_exec('dbname=postgres', 'CREATE DATABASE unifiedvoice_streaming');
+      END IF;
     END
     $$;
   init-databases.sh: |
     #!/bin/bash
     set -e
-    for db in unifiedvoice_auth unifiedvoice_ingestion unifiedvoice_orchestrator unifiedvoice_transcript; do
+    for db in unifiedvoice_auth unifiedvoice_ingestion unifiedvoice_orchestrator unifiedvoice_transcript unifiedvoice_diarization unifiedvoice_translation unifiedvoice_notification unifiedvoice_streaming; do
       psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres -c "SELECT 1 FROM pg_database WHERE datname = '$db'" | grep -q 1 || \
         psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres -c "CREATE DATABASE $db;"
       echo "Database $db: OK"

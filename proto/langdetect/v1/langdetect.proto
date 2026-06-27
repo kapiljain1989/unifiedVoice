@@ -1,0 +1,30 @@
+syntax = "proto3";
+package unifiedvoice.langdetect.v1;
+
+option go_package = "github.com/unifiedvoice/proto/gen/langdetect/v1;langdetectv1";
+
+import "google/protobuf/timestamp.proto";
+
+message DetectedLanguage {
+  string code = 1;
+  string name = 2;
+  float confidence = 3;
+}
+
+message LangDetectCompletedEvent {
+  string job_id = 1;
+  string tenant_id = 2;
+  repeated DetectedLanguage detected_languages = 3;
+  string primary_language = 4;
+  float confidence = 5;
+  string source = 6;
+  google.protobuf.Timestamp completed_at = 7;
+}
+
+message LangDetectFailedEvent {
+  string job_id = 1;
+  string tenant_id = 2;
+  string step = 3;
+  string error_message = 4;
+  google.protobuf.Timestamp failed_at = 5;
+}

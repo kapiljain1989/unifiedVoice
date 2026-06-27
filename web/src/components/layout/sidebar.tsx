@@ -7,6 +7,7 @@ import {
   Upload,
   ListTodo,
   FileText,
+  Mic,
   Settings,
   ChevronLeft,
   ChevronRight,
@@ -21,6 +22,7 @@ const navItems = [
   { label: "Upload", href: "/upload", icon: Upload },
   { label: "Jobs", href: "/jobs", icon: ListTodo },
   { label: "Transcripts", href: "/transcripts", icon: FileText },
+  { label: "Live", href: "/live", icon: Mic },
   { label: "Settings", href: "/settings", icon: Settings },
 ];
 

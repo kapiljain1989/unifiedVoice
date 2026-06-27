@@ -1,0 +1,24 @@
+server:
+  port: 8091
+
+obs:
+  service_name: streaming-stt
+  environment: dev
+  log_level: info
+
+database:
+  host: localhost
+  port: 5433
+  user: unifiedvoice
+  password: dev_password
+  database: unifiedvoice_streaming
+  max_conns: 10
+
+auth:
+  jwt_public_key_path: .keys/jwt-public.pem
+
+provider:
+  type: stub
+
+max_concurrent_streams: 10
+max_session_duration_seconds: 3600

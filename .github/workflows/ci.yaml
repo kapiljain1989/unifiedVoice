@@ -65,6 +65,21 @@ jobs:
           - service: transcript
             context: .
             dockerfile: services/transcript/Dockerfile
+          - service: langdetect
+            context: .
+            dockerfile: services/langdetect/Dockerfile
+          - service: diarization
+            context: .
+            dockerfile: services/diarization/Dockerfile
+          - service: translation
+            context: .
+            dockerfile: services/translation/Dockerfile
+          - service: notification
+            context: .
+            dockerfile: services/notification/Dockerfile
+          - service: streaming-stt
+            context: .
+            dockerfile: services/streaming-stt/Dockerfile
           - service: web
             context: web
             dockerfile: web/Dockerfile

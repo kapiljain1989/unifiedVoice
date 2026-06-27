@@ -1,0 +1,22 @@
+server:
+  port: 8087
+
+obs:
+  service_name: langdetect
+  environment: dev
+  log_level: info
+
+storage:
+  grpc_addr: localhost:9050
+
+whisper:
+  base_url: http://localhost:8000
+  model: Systran/faster-whisper-base
+
+kafka:
+  brokers:
+    - localhost:9094
+  dispatch_topic: dispatch.langdetect
+  completed_topic: langdetect.completed
+  failed_topic: langdetect.failed
+  group_id: langdetect

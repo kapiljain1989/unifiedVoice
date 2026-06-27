@@ -28,6 +28,12 @@ kafka:
   preprocess_failed_topic: preprocessing.failed
   stt_completed_topic: stt.completed
   stt_failed_topic: stt.failed
+  langdetect_completed_topic: langdetect.completed
+  langdetect_failed_topic: langdetect.failed
+  diarization_completed_topic: diarization.completed
+  diarization_failed_topic: diarization.failed
+  translation_completed_topic: translation.completed
+  translation_failed_topic: translation.failed
   group_id: orchestrator
 
 jwt:

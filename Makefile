@@ -2,7 +2,7 @@
        docker-build-all kind-up kind-down kind-deploy kind-status kind-logs seed
 
 SERVICES := auth ingestion orchestrator transcript
-ALL_SERVICES := auth storage-svc ingestion orchestrator preprocessing stt-engine transcript
+ALL_SERVICES := auth storage-svc ingestion orchestrator preprocessing stt-engine transcript langdetect diarization translation notification streaming-stt
 
 # ──────────────────────────────────────────────────────────
 # Dev environment
@@ -79,6 +79,21 @@ run-stt-engine:
 run-transcript:
 	go run ./services/transcript/cmd/server
 
+run-langdetect:
+	go run ./services/langdetect/cmd/server
+
+run-diarization:
+	go run ./services/diarization/cmd/server
+
+run-translation:
+	go run ./services/translation/cmd/server
+
+run-notification:
+	go run ./services/notification/cmd/server
+
+run-streaming-stt:
+	go run ./services/streaming-stt/cmd/server
+
 run-docs:
 	@echo "API docs at http://localhost:8090"
 	DOCS_DIR=$(CURDIR)/docs/api go run github.com/unifiedvoice/cmd/docs
@@ -88,7 +103,7 @@ run-docs:
 # ──────────────────────────────────────────────────────────
 
 test:
-	go test ./pkg/... ./services/auth/... ./services/ingestion/... ./services/orchestrator/... ./services/preprocessing/... ./services/stt-engine/... ./services/transcript/...
+	go test ./pkg/... ./services/auth/... ./services/ingestion/... ./services/orchestrator/... ./services/preprocessing/... ./services/stt-engine/... ./services/transcript/... ./services/langdetect/... ./services/diarization/... ./services/translation/... ./services/notification/... ./services/streaming-stt/...
 
 e2e-test:
 	go test -v -count=1 -timeout 300s ./tests/e2e/...
@@ -98,7 +113,12 @@ e2e-test-kind:
 	INGESTION_URL=http://localhost:30082 \
 	ORCHESTRATOR_URL=http://localhost:30083 \
 	TRANSCRIPT_URL=http://localhost:30086 \
-	go test -v -count=1 -timeout 300s -run 'Test(Health|Auth|Full|Upload|Pipeline|Job|Transcript)' ./tests/e2e/...
+	NOTIFICATION_URL=http://localhost:30090 \
+	STREAMING_STT_URL=http://localhost:30091 \
+	go test -v -count=1 -timeout 300s -run 'Test(Health|Auth|Full|Upload|Pipeline|Job|Transcript|Standard|Notification|Streaming|Phase2)' ./tests/e2e/...
+
+e2e-phase2:
+	go test -v -count=1 -timeout 300s -run 'Test(Standard|FullPipelinePreset|Notification|StreamingSTT|Phase2|MultiplePipeline)' ./tests/e2e/...
 
 e2e-scale:
 	go test -v -count=1 -timeout 600s -run TestScale ./tests/e2e/...
@@ -108,6 +128,8 @@ e2e-scale-kind:
 	INGESTION_URL=http://localhost:30082 \
 	ORCHESTRATOR_URL=http://localhost:30083 \
 	TRANSCRIPT_URL=http://localhost:30086 \
+	NOTIFICATION_URL=http://localhost:30090 \
+	STREAMING_STT_URL=http://localhost:30091 \
 	go test -v -count=1 -timeout 600s -run TestScale ./tests/e2e/...
 
 lint:

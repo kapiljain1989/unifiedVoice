@@ -102,6 +102,12 @@ data:
       preprocess_failed_topic: preprocessing.failed
       stt_completed_topic: stt.completed
       stt_failed_topic: stt.failed
+      langdetect_completed_topic: langdetect.completed
+      langdetect_failed_topic: langdetect.failed
+      diarization_completed_topic: diarization.completed
+      diarization_failed_topic: diarization.failed
+      translation_completed_topic: translation.completed
+      translation_failed_topic: translation.failed
       group_id: orchestrator
     jwt:
       public_key_path: /keys/jwt-public.pem
@@ -219,3 +225,149 @@ data:
       public_key_path: /keys/jwt-public.pem
       issuer: unifiedvoice
       audience: unifiedvoice-api
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: langdetect-config
+  namespace: unifiedvoice
+data:
+  config.yaml: |
+    server:
+      port: 8087
+    obs:
+      service_name: langdetect
+      environment: dev
+      log_level: info
+      otlp_endpoint: otel-collector:4317
+    storage:
+      grpc_addr: storage-svc:9050
+    whisper:
+      base_url: http://whisper:8000
+      model: Systran/faster-whisper-base
+    kafka:
+      brokers:
+        - kafka-0.kafka.unifiedvoice.svc.cluster.local:9092
+      dispatch_topic: dispatch.langdetect
+      completed_topic: langdetect.completed
+      failed_topic: langdetect.failed
+      group_id: langdetect
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: diarization-config
+  namespace: unifiedvoice
+data:
+  config.yaml: |
+    server:
+      port: 8088
+    obs:
+      service_name: diarization
+      environment: dev
+      log_level: info
+      otlp_endpoint: otel-collector:4317
+    database:
+      host: postgres
+      port: 5432
+      database: unifiedvoice_diarization
+      user: unifiedvoice
+      password: dev_password
+      max_conns: 10
+    kafka:
+      brokers:
+        - kafka-0.kafka.unifiedvoice.svc.cluster.local:9092
+      dispatch_topic: dispatch.diarization
+      completed_topic: diarization.completed
+      failed_topic: diarization.failed
+      group_id: diarization
+    provider:
+      type: stub
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: translation-config
+  namespace: unifiedvoice
+data:
+  config.yaml: |
+    server:
+      port: 8089
+    obs:
+      service_name: translation
+      environment: dev
+      log_level: info
+      otlp_endpoint: otel-collector:4317
+    database:
+      host: postgres
+      port: 5432
+      database: unifiedvoice_translation
+      user: unifiedvoice
+      password: dev_password
+      max_conns: 10
+    kafka:
+      brokers:
+        - kafka-0.kafka.unifiedvoice.svc.cluster.local:9092
+      dispatch_topic: dispatch.translation
+      completed_topic: translation.completed
+      failed_topic: translation.failed
+      group_id: translation
+    provider:
+      type: stub
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: notification-config
+  namespace: unifiedvoice
+data:
+  config.yaml: |
+    server:
+      port: 8090
+    obs:
+      service_name: notification
+      environment: dev
+      log_level: info
+      otlp_endpoint: otel-collector:4317
+    database:
+      host: postgres
+      port: 5432
+      database: unifiedvoice_notification
+      user: unifiedvoice
+      password: dev_password
+      max_conns: 10
+    kafka:
+      brokers:
+        - kafka-0.kafka.unifiedvoice.svc.cluster.local:9092
+      lifecycle_topic: jobs.lifecycle
+      group_id: notification
+    auth:
+      jwt_public_key_path: /keys/jwt-public.pem
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: streaming-stt-config
+  namespace: unifiedvoice
+data:
+  config.yaml: |
+    server:
+      port: 8091
+    obs:
+      service_name: streaming-stt
+      environment: dev
+      log_level: info
+      otlp_endpoint: otel-collector:4317
+    database:
+      host: postgres
+      port: 5432
+      database: unifiedvoice_streaming
+      user: unifiedvoice
+      password: dev_password
+      max_conns: 10
+    auth:
+      jwt_public_key_path: /keys/jwt-public.pem
+    provider:
+      type: stub
+    max_concurrent_streams: 10
+    max_session_duration_seconds: 3600

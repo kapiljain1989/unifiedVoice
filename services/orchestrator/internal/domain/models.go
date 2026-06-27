@@ -37,17 +37,18 @@ const (
 )
 
 type JobPipeline struct {
-	JobID         string         `json:"job_id" db:"job_id"`
-	TenantID      string         `json:"tenant_id" db:"tenant_id"`
-	Status        PipelineStatus `json:"status" db:"status"`
-	Steps         []PipelineStep `json:"steps" db:"steps"`
-	CurrentStep   StepName       `json:"current_step" db:"current_step"`
-	Priority      string         `json:"priority" db:"priority"`
-	RetryCount    int            `json:"retry_count" db:"retry_count"`
-	MaxRetries    int            `json:"max_retries" db:"max_retries"`
-	CreatedAt     time.Time      `json:"created_at" db:"created_at"`
-	UpdatedAt     time.Time      `json:"updated_at" db:"updated_at"`
-	CompletedAt   *time.Time     `json:"completed_at,omitempty" db:"completed_at"`
+	JobID          string            `json:"job_id" db:"job_id"`
+	TenantID       string            `json:"tenant_id" db:"tenant_id"`
+	Status         PipelineStatus    `json:"status" db:"status"`
+	Steps          []PipelineStep    `json:"steps" db:"steps"`
+	CurrentStep    StepName          `json:"current_step" db:"current_step"`
+	Priority       string            `json:"priority" db:"priority"`
+	RetryCount     int               `json:"retry_count" db:"retry_count"`
+	MaxRetries     int               `json:"max_retries" db:"max_retries"`
+	DispatchParams map[string]string `json:"dispatch_params" db:"dispatch_params"`
+	CreatedAt      time.Time         `json:"created_at" db:"created_at"`
+	UpdatedAt      time.Time         `json:"updated_at" db:"updated_at"`
+	CompletedAt    *time.Time        `json:"completed_at,omitempty" db:"completed_at"`
 }
 
 type PipelineStep struct {

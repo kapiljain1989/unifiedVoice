@@ -1,0 +1,24 @@
+server:
+  port: 8090
+
+obs:
+  service_name: notification
+  environment: dev
+  log_level: info
+
+database:
+  host: localhost
+  port: 5433
+  user: unifiedvoice
+  password: dev_password
+  database: unifiedvoice_notification
+  max_conns: 10
+
+kafka:
+  brokers:
+    - localhost:9094
+  lifecycle_topic: jobs.lifecycle
+  group_id: notification
+
+auth:
+  jwt_public_key_path: .keys/jwt-public.pem

@@ -1,6 +1,6 @@
 # UnifiedVoice — Feature Status
 
-> Last updated: 2026-06-27 | API version: 1.2.0
+> Last updated: 2026-06-27 | API version: 1.3.0
 
 ## MVP Batch STT Pipeline
 
@@ -17,7 +17,11 @@ End-to-end audio transcription pipeline: upload audio → preprocess → STT →
 | Preprocessing | 8084 | Done | 3 |
 | STT Engine | 8085 | Done | 4 |
 | Transcript Management | 8086 | Done | 4 |
-| API Docs (Swagger UI) | 8090 | Done | 3 |
+| Language Detection | 8087 | Done | 6 |
+| Speaker Diarization | 8088 | Done | 6 |
+| Translation | 8089 | Done | 6 |
+| Notification | 8090 | Done | 6 |
+| Streaming STT | 8091 | Done | 6 |
 
 ### Sprint 1 — Foundation
 
@@ -100,6 +104,32 @@ End-to-end audio transcription pipeline: upload audio → preprocess → STT →
 | Seed data script | Done | `scripts/seed.sh` — demo user + sample audio upload |
 | Makefile targets | Done | kind-up, kind-down, kind-deploy, kind-status, seed |
 
+## Phase 2 — Core AI Services
+
+Expandable pipeline with language detection, speaker diarization, translation, notifications, and streaming STT.
+
+| Service | Port | Status | Details |
+|---------|------|--------|---------|
+| Language Detection | 8087 | Done | Kafka worker, no DB |
+| Speaker Diarization | 8088 | Done | Kafka worker, PostgreSQL |
+| Translation | 8089 | Done | Kafka worker, PostgreSQL |
+| Notification | 8090 | Done | Kafka consumer + REST API, PostgreSQL, NodePort 30090 |
+| Streaming STT | 8091 | Done | WebSocket server, PostgreSQL, NodePort 30091 |
+
+### Phase 2 Features
+
+| Feature | Status | Details |
+|---------|--------|---------|
+| Language detection worker | Done | Kafka dispatch → langdetect.completed/langdetect.failed |
+| Speaker diarization worker | Done | Kafka dispatch → diarization.completed/diarization.failed |
+| Translation worker | Done | Kafka dispatch → translation.completed/translation.failed |
+| Notification service | Done | Kafka lifecycle consumer + REST notifications API |
+| Streaming STT service | Done | WebSocket server for real-time speech transcription |
+| Orchestrator integration | Done | Routes to new dispatch topics based on pipeline config |
+| Database setup | Done | 4 new DBs: diarization, translation, notification, streaming |
+| K8s deployment | Done | All services in K8s with HPAs, PDBs, ConfigMaps |
+| CI/CD pipeline | Done | Docker build matrix includes all 5 new services |
+
 ---
 
 ## Kafka Topics
@@ -109,15 +139,21 @@ End-to-end audio transcription pipeline: upload audio → preprocess → STT →
 | `ingestion.jobs.created` | Ingestion | Orchestrator | `JobCreatedEvent` |
 | `dispatch.preprocessing` | Orchestrator | Preprocessing | `DispatchEvent` |
 | `dispatch.stt` | Orchestrator | STT Engine | `DispatchEvent` |
-| `dispatch.langdetect` | Orchestrator | — (future) | `DispatchEvent` |
-| `dispatch.diarization` | Orchestrator | — (future) | `DispatchEvent` |
+| `dispatch.langdetect` | Orchestrator | Language Detection | `DispatchEvent` |
+| `dispatch.diarization` | Orchestrator | Diarization | `DispatchEvent` |
 | `dispatch.llm` | Orchestrator | — (future) | `DispatchEvent` |
-| `dispatch.translation` | Orchestrator | — (future) | `DispatchEvent` |
+| `dispatch.translation` | Orchestrator | Translation | `DispatchEvent` |
 | `dispatch.notification` | Orchestrator | — (future) | `DispatchEvent` |
 | `preprocessing.completed` | Preprocessing | Orchestrator | `PreprocessingCompletedEvent` |
 | `preprocessing.failed` | Preprocessing | Orchestrator | `PreprocessingFailedEvent` |
 | `stt.completed` | STT Engine | Orchestrator, Transcript | `STTCompletedEvent` |
 | `stt.failed` | STT Engine | Orchestrator | `STTFailedEvent` |
+| `langdetect.completed` | Language Detection | Orchestrator | `LangDetectCompletedEvent` |
+| `langdetect.failed` | Language Detection | Orchestrator | `LangDetectFailedEvent` |
+| `diarization.completed` | Diarization | Orchestrator | `DiarizationCompletedEvent` |
+| `diarization.failed` | Diarization | Orchestrator | `DiarizationFailedEvent` |
+| `translation.completed` | Translation | Orchestrator | `TranslationCompletedEvent` |
+| `translation.failed` | Translation | Orchestrator | `TranslationFailedEvent` |
 
 ## REST API Summary
 
@@ -141,6 +177,11 @@ End-to-end audio transcription pipeline: upload audio → preprocess → STT →
 | GET | `/v1/transcripts/job/:job_id` | Transcript | Get by job ID |
 | PUT | `/v1/transcripts/:id` | Transcript | Update transcript |
 | GET | `/v1/transcripts/:id/export` | Transcript | Export (txt/srt/vtt/json) |
+| POST | `/v1/webhooks` | Notification | Register webhook |
+| GET | `/v1/webhooks` | Notification | List webhooks |
+| DELETE | `/v1/webhooks/:id` | Notification | Delete webhook |
+| GET | `/v1/webhooks/:id/deliveries` | Notification | Get delivery log |
+| WS | `/v1/stream/stt?token=JWT` | Streaming STT | Real-time speech-to-text WebSocket |
 
 ## STT Providers
 
@@ -181,3 +222,37 @@ End-to-end audio transcription pipeline: upload audio → preprocess → STT →
 | unifiedvoice_ingestion | Ingestion | jobs |
 | unifiedvoice_orchestrator | Orchestrator | pipelines |
 | unifiedvoice_transcript | Transcript | transcripts |
+| unifiedvoice_diarization | Diarization | diarization_results |
+| unifiedvoice_translation | Translation | translations |
+| unifiedvoice_notification | Notification | webhook_registrations, webhook_deliveries |
+| unifiedvoice_streaming | Streaming STT | streaming_sessions |
+
+## Frontend UI
+
+Next.js 16 App Router with React 19, shadcn/ui, Tailwind CSS 4, Zustand 5, TanStack React Query v5.
+
+| Page | Route | Status | Details |
+|------|-------|--------|---------|
+| Login | `/login` | Done | Email/password, JWT token storage |
+| Register | `/register` | Done | User + org creation |
+| Dashboard | `/dashboard` | Done | KPI stat cards, recent jobs table |
+| Upload | `/upload` | Done | Drag-and-drop, pipeline/language/priority config |
+| Jobs | `/jobs` | Done | Paginated job list, status filters, cancel |
+| Job Detail | `/jobs/[id]` | Done | Pipeline step viewer, step-level progress |
+| Transcripts | `/transcripts` | Done | Paginated transcript list |
+| Transcript Detail | `/transcripts/[id]` | Done | Text editor, segment viewer, SRT/VTT/TXT/JSON export |
+| Settings — Profile | `/settings/profile` | Done | User profile CRUD |
+| Settings — Webhooks | `/settings/webhooks` | Done | Create/list/delete webhooks, delivery log viewer |
+| Live Transcription | `/live` | Done | Mic capture, WebSocket streaming, real-time transcript display |
+
+### Frontend Features
+
+| Feature | Status | Details |
+|---------|--------|---------|
+| JWT auth with refresh | Done | Axios interceptor, automatic token rotation |
+| API proxy rewrites | Done | Next.js rewrites to backend services (auth, ingestion, orchestrator, transcript, notification) |
+| Pipeline step viewer | Done | Visual step-by-step progress with labels for all enrichment steps |
+| Webhook management UI | Done | CRUD + event selection (job.created, job.completed, job.failed, pipeline.completed) |
+| Webhook delivery log | Done | Per-webhook delivery history with status, HTTP code, latency |
+| Live mic transcription | Done | Browser MediaRecorder → WebSocket → real-time partial + final results |
+| Responsive sidebar | Done | Collapsible desktop sidebar + mobile sheet, 6 nav items |

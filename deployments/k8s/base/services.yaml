@@ -474,3 +474,341 @@ spec:
       targetPort: 8086
       nodePort: 30086
   type: NodePort
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: langdetect
+  namespace: unifiedvoice
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: langdetect
+  template:
+    metadata:
+      labels:
+        app: langdetect
+    spec:
+      initContainers:
+        - name: wait-kafka
+          image: busybox:1.36
+          command: ['sh', '-c', 'until nc -z kafka-0.kafka.unifiedvoice.svc.cluster.local 9092; do sleep 2; done']
+      containers:
+        - name: langdetect
+          image: unifiedvoice/langdetect:latest
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8087
+          env:
+            - name: LANGDETECT_CONFIG_PATH
+              value: /etc/config/config.yaml
+          volumeMounts:
+            - name: config
+              mountPath: /etc/config
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8087
+            initialDelaySeconds: 5
+            periodSeconds: 5
+      volumes:
+        - name: config
+          configMap:
+            name: langdetect-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: langdetect
+  namespace: unifiedvoice
+spec:
+  selector:
+    app: langdetect
+  ports:
+    - port: 8087
+      targetPort: 8087
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: diarization
+  namespace: unifiedvoice
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: diarization
+  template:
+    metadata:
+      labels:
+        app: diarization
+    spec:
+      initContainers:
+        - name: wait-postgres
+          image: postgres:16-alpine
+          command: ['sh', '-c', 'until pg_isready -h postgres -U unifiedvoice; do sleep 2; done']
+        - name: wait-kafka
+          image: busybox:1.36
+          command: ['sh', '-c', 'until nc -z kafka-0.kafka.unifiedvoice.svc.cluster.local 9092; do sleep 2; done']
+      containers:
+        - name: diarization
+          image: unifiedvoice/diarization:latest
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8088
+          env:
+            - name: DIARIZATION_CONFIG_PATH
+              value: /etc/config/config.yaml
+            - name: DIARIZATION_MIGRATIONS_PATH
+              value: /migrations/diarization
+          volumeMounts:
+            - name: config
+              mountPath: /etc/config
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8088
+            initialDelaySeconds: 5
+            periodSeconds: 5
+      volumes:
+        - name: config
+          configMap:
+            name: diarization-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: diarization
+  namespace: unifiedvoice
+spec:
+  selector:
+    app: diarization
+  ports:
+    - port: 8088
+      targetPort: 8088
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: translation
+  namespace: unifiedvoice
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: translation
+  template:
+    metadata:
+      labels:
+        app: translation
+    spec:
+      initContainers:
+        - name: wait-postgres
+          image: postgres:16-alpine
+          command: ['sh', '-c', 'until pg_isready -h postgres -U unifiedvoice; do sleep 2; done']
+        - name: wait-kafka
+          image: busybox:1.36
+          command: ['sh', '-c', 'until nc -z kafka-0.kafka.unifiedvoice.svc.cluster.local 9092; do sleep 2; done']
+      containers:
+        - name: translation
+          image: unifiedvoice/translation:latest
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8089
+          env:
+            - name: TRANSLATION_CONFIG_PATH
+              value: /etc/config/config.yaml
+            - name: TRANSLATION_MIGRATIONS_PATH
+              value: /migrations/translation
+          volumeMounts:
+            - name: config
+              mountPath: /etc/config
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8089
+            initialDelaySeconds: 5
+            periodSeconds: 5
+      volumes:
+        - name: config
+          configMap:
+            name: translation-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: translation
+  namespace: unifiedvoice
+spec:
+  selector:
+    app: translation
+  ports:
+    - port: 8089
+      targetPort: 8089
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: notification
+  namespace: unifiedvoice
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: notification
+  template:
+    metadata:
+      labels:
+        app: notification
+    spec:
+      initContainers:
+        - name: wait-postgres
+          image: postgres:16-alpine
+          command: ['sh', '-c', 'until pg_isready -h postgres -U unifiedvoice; do sleep 2; done']
+        - name: wait-kafka
+          image: busybox:1.36
+          command: ['sh', '-c', 'until nc -z kafka-0.kafka.unifiedvoice.svc.cluster.local 9092; do sleep 2; done']
+      containers:
+        - name: notification
+          image: unifiedvoice/notification:latest
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8090
+          env:
+            - name: NOTIFICATION_CONFIG_PATH
+              value: /etc/config/config.yaml
+            - name: NOTIFICATION_MIGRATIONS_PATH
+              value: /migrations/notification
+          volumeMounts:
+            - name: config
+              mountPath: /etc/config
+            - name: jwt-keys
+              mountPath: /keys
+              readOnly: true
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8090
+            initialDelaySeconds: 5
+            periodSeconds: 5
+      volumes:
+        - name: config
+          configMap:
+            name: notification-config
+        - name: jwt-keys
+          secret:
+            secretName: jwt-keys
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: notification
+  namespace: unifiedvoice
+spec:
+  selector:
+    app: notification
+  ports:
+    - port: 8090
+      targetPort: 8090
+      nodePort: 30090
+  type: NodePort
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: streaming-stt
+  namespace: unifiedvoice
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: streaming-stt
+  template:
+    metadata:
+      labels:
+        app: streaming-stt
+    spec:
+      initContainers:
+        - name: wait-postgres
+          image: postgres:16-alpine
+          command: ['sh', '-c', 'until pg_isready -h postgres -U unifiedvoice; do sleep 2; done']
+      containers:
+        - name: streaming-stt
+          image: unifiedvoice/streaming-stt:latest
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8091
+          env:
+            - name: STREAMING_STT_CONFIG_PATH
+              value: /etc/config/config.yaml
+            - name: STREAMING_STT_MIGRATIONS_PATH
+              value: /migrations/streaming-stt
+          volumeMounts:
+            - name: config
+              mountPath: /etc/config
+            - name: jwt-keys
+              mountPath: /keys
+              readOnly: true
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8091
+            initialDelaySeconds: 5
+            periodSeconds: 5
+      volumes:
+        - name: config
+          configMap:
+            name: streaming-stt-config
+        - name: jwt-keys
+          secret:
+            secretName: jwt-keys
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: streaming-stt
+  namespace: unifiedvoice
+spec:
+  selector:
+    app: streaming-stt
+  ports:
+    - port: 8091
+      targetPort: 8091
+      nodePort: 30091
+  type: NodePort

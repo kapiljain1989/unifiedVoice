@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 
 const tabs = [
   { label: "Profile", href: "/settings/profile" },
+  { label: "Webhooks", href: "/settings/webhooks" },
 ];
 
 export default function SettingsLayout({

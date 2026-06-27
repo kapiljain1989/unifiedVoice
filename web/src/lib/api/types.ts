@@ -199,3 +199,35 @@ export interface TranscriptFilters {
   sort_by?: string;
   sort_order?: "asc" | "desc";
 }
+
+// Webhook domain types — mirrors services/notification/internal/domain
+export interface Webhook {
+  webhook_id: string;
+  tenant_id: string;
+  url: string;
+  events: string[];
+  enabled: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WebhookDelivery {
+  delivery_id: string;
+  webhook_id: string;
+  event_type: string;
+  status: string;
+  http_status: number;
+  attempt: number;
+  payload_size: number;
+  response_time_ms: number;
+  error: string;
+  next_retry_at: string | null;
+  delivered_at: string | null;
+  created_at: string;
+}
+
+export interface CreateWebhookRequest {
+  url: string;
+  events: string[];
+  secret: string;
+}

@@ -43,6 +43,13 @@ func (s *orchestratorService) HandleJobCreated(ctx context.Context, event *inges
 		Steps:      steps,
 		Priority:   event.Priority,
 		MaxRetries: 3,
+		DispatchParams: map[string]string{
+			"job_id":    event.JobId,
+			"tenant_id": event.TenantId,
+			"file_path": event.FilePath,
+			"language":  event.Language,
+			"provider":  event.Provider,
+		},
 	}
 
 	if err := s.repo.Create(ctx, pipeline); err != nil {
@@ -62,7 +69,7 @@ func (s *orchestratorService) HandleJobCreated(ctx context.Context, event *inges
 	return s.dispatchStep(ctx, pipeline, *next, event)
 }
 
-func (s *orchestratorService) HandleStepCompleted(ctx context.Context, jobID, tenantID string, step domain.StepName) error {
+func (s *orchestratorService) HandleStepCompleted(ctx context.Context, jobID, tenantID string, step domain.StepName, extraParams ...map[string]string) error {
 	pipeline, err := s.repo.GetByID(ctx, tenantID, jobID)
 	if err != nil {
 		return fmt.Errorf("fetching pipeline: %w", err)
@@ -74,6 +81,12 @@ func (s *orchestratorService) HandleStepCompleted(ctx context.Context, jobID, te
 			pipeline.Steps[i].Status = domain.StepCompleted
 			pipeline.Steps[i].CompletedAt = &now
 			break
+		}
+	}
+
+	for _, ep := range extraParams {
+		for k, v := range ep {
+			pipeline.DispatchParams[k] = v
 		}
 	}
 
@@ -92,15 +105,21 @@ func (s *orchestratorService) HandleStepCompleted(ctx context.Context, jobID, te
 
 	pipeline.CurrentStep = *next
 	pipeline.Status = domain.PipelineProcessing
+
+	for i := range pipeline.Steps {
+		if pipeline.Steps[i].Step == *next {
+			pipeline.Steps[i].Status = domain.StepDispatched
+			now := time.Now()
+			pipeline.Steps[i].StartedAt = &now
+			break
+		}
+	}
+
 	if err := s.repo.Update(ctx, pipeline); err != nil {
 		return fmt.Errorf("updating pipeline: %w", err)
 	}
 
-	params := map[string]string{
-		"job_id":    jobID,
-		"tenant_id": tenantID,
-	}
-	return s.dispatcher.Dispatch(ctx, jobID, tenantID, *next, params)
+	return s.dispatcher.Dispatch(ctx, jobID, tenantID, *next, pipeline.DispatchParams)
 }
 
 func (s *orchestratorService) HandleStepFailed(ctx context.Context, jobID, tenantID string, step domain.StepName, errMsg string) error {
@@ -148,11 +167,7 @@ func (s *orchestratorService) HandleStepFailed(ctx context.Context, jobID, tenan
 			return fmt.Errorf("updating pipeline for retry: %w", err)
 		}
 
-		params := map[string]string{
-			"job_id":    jobID,
-			"tenant_id": tenantID,
-		}
-		return s.dispatcher.Dispatch(ctx, jobID, tenantID, step, params)
+		return s.dispatcher.Dispatch(ctx, jobID, tenantID, step, pipeline.DispatchParams)
 	}
 
 	now := time.Now()

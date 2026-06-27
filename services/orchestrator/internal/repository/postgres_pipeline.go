@@ -24,11 +24,16 @@ func (r *PostgresPipelineRepo) Create(ctx context.Context, pipeline *domain.JobP
 		return fmt.Errorf("marshaling steps: %w", err)
 	}
 
+	paramsJSON, err := json.Marshal(pipeline.DispatchParams)
+	if err != nil {
+		return fmt.Errorf("marshaling dispatch_params: %w", err)
+	}
+
 	_, err = r.pool.Exec(ctx, `
-		INSERT INTO job_pipelines (job_id, tenant_id, status, steps, current_step, priority, max_retries)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		INSERT INTO job_pipelines (job_id, tenant_id, status, steps, current_step, priority, max_retries, dispatch_params)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
 		pipeline.JobID, pipeline.TenantID, pipeline.Status, stepsJSON,
-		pipeline.CurrentStep, pipeline.Priority, pipeline.MaxRetries,
+		pipeline.CurrentStep, pipeline.Priority, pipeline.MaxRetries, paramsJSON,
 	)
 	if err != nil {
 		return fmt.Errorf("inserting pipeline: %w", err)
@@ -39,16 +44,17 @@ func (r *PostgresPipelineRepo) Create(ctx context.Context, pipeline *domain.JobP
 func (r *PostgresPipelineRepo) GetByID(ctx context.Context, tenantID, jobID string) (*domain.JobPipeline, error) {
 	var p domain.JobPipeline
 	var stepsJSON []byte
+	var paramsJSON []byte
 
 	err := r.pool.QueryRow(ctx, `
 		SELECT job_id, tenant_id, status, steps, COALESCE(current_step, ''),
-			priority, retry_count, max_retries, created_at, updated_at, completed_at
+			priority, retry_count, max_retries, COALESCE(dispatch_params, '{}'), created_at, updated_at, completed_at
 		FROM job_pipelines
 		WHERE job_id = $1 AND tenant_id = $2`,
 		jobID, tenantID,
 	).Scan(
 		&p.JobID, &p.TenantID, &p.Status, &stepsJSON, &p.CurrentStep,
-		&p.Priority, &p.RetryCount, &p.MaxRetries, &p.CreatedAt, &p.UpdatedAt, &p.CompletedAt,
+		&p.Priority, &p.RetryCount, &p.MaxRetries, &paramsJSON, &p.CreatedAt, &p.UpdatedAt, &p.CompletedAt,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("querying pipeline: %w", err)
@@ -56,6 +62,10 @@ func (r *PostgresPipelineRepo) GetByID(ctx context.Context, tenantID, jobID stri
 
 	if err := json.Unmarshal(stepsJSON, &p.Steps); err != nil {
 		return nil, fmt.Errorf("unmarshaling steps: %w", err)
+	}
+
+	if err := json.Unmarshal(paramsJSON, &p.DispatchParams); err != nil {
+		return nil, fmt.Errorf("unmarshaling dispatch_params: %w", err)
 	}
 
 	return &p, nil
@@ -67,12 +77,17 @@ func (r *PostgresPipelineRepo) Update(ctx context.Context, pipeline *domain.JobP
 		return fmt.Errorf("marshaling steps: %w", err)
 	}
 
+	paramsJSON, err := json.Marshal(pipeline.DispatchParams)
+	if err != nil {
+		return fmt.Errorf("marshaling dispatch_params: %w", err)
+	}
+
 	_, err = r.pool.Exec(ctx, `
 		UPDATE job_pipelines
-		SET status = $1, steps = $2, current_step = $3, retry_count = $4, completed_at = $5
-		WHERE job_id = $6`,
+		SET status = $1, steps = $2, current_step = $3, retry_count = $4, completed_at = $5, dispatch_params = $6
+		WHERE job_id = $7`,
 		pipeline.Status, stepsJSON, pipeline.CurrentStep,
-		pipeline.RetryCount, pipeline.CompletedAt, pipeline.JobID,
+		pipeline.RetryCount, pipeline.CompletedAt, paramsJSON, pipeline.JobID,
 	)
 	if err != nil {
 		return fmt.Errorf("updating pipeline: %w", err)
@@ -108,7 +123,7 @@ func (r *PostgresPipelineRepo) ListByTenant(ctx context.Context, tenantID string
 
 	query := `
 		SELECT job_id, tenant_id, status, steps, COALESCE(current_step, ''),
-			priority, retry_count, max_retries, created_at, updated_at, completed_at
+			priority, retry_count, max_retries, COALESCE(dispatch_params, '{}'), created_at, updated_at, completed_at
 		FROM job_pipelines
 		WHERE tenant_id = $1`
 
@@ -144,16 +159,21 @@ func (r *PostgresPipelineRepo) ListByTenant(ctx context.Context, tenantID string
 	for rows.Next() {
 		var p domain.JobPipeline
 		var stepsJSON []byte
+		var paramsJSON []byte
 
 		if err := rows.Scan(
 			&p.JobID, &p.TenantID, &p.Status, &stepsJSON, &p.CurrentStep,
-			&p.Priority, &p.RetryCount, &p.MaxRetries, &p.CreatedAt, &p.UpdatedAt, &p.CompletedAt,
+			&p.Priority, &p.RetryCount, &p.MaxRetries, &paramsJSON, &p.CreatedAt, &p.UpdatedAt, &p.CompletedAt,
 		); err != nil {
 			return nil, 0, fmt.Errorf("scanning pipeline: %w", err)
 		}
 
 		if err := json.Unmarshal(stepsJSON, &p.Steps); err != nil {
 			return nil, 0, fmt.Errorf("unmarshaling steps: %w", err)
+		}
+
+		if err := json.Unmarshal(paramsJSON, &p.DispatchParams); err != nil {
+			return nil, 0, fmt.Errorf("unmarshaling dispatch_params: %w", err)
 		}
 
 		pipelines = append(pipelines, p)

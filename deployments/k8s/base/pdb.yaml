@@ -85,3 +85,58 @@ spec:
   selector:
     matchLabels:
       app: web
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: langdetect-pdb
+  namespace: unifiedvoice
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: langdetect
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: diarization-pdb
+  namespace: unifiedvoice
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: diarization
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: translation-pdb
+  namespace: unifiedvoice
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: translation
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: notification-pdb
+  namespace: unifiedvoice
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: notification
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: streaming-stt-pdb
+  namespace: unifiedvoice
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: streaming-stt

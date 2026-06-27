@@ -28,6 +28,10 @@ const nextConfig: NextConfig = {
         source: "/api/transcripts/:path*",
         destination: `${process.env.API_TRANSCRIPT_URL || "http://localhost:8086"}/v1/transcripts/:path*`,
       },
+      {
+        source: "/api/webhooks/:path*",
+        destination: `${process.env.API_NOTIFICATION_URL || "http://localhost:8090"}/v1/webhooks/:path*`,
+      },
     ];
   },
 };

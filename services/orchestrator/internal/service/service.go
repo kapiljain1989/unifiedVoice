@@ -10,7 +10,7 @@ import (
 
 type OrchestratorService interface {
 	HandleJobCreated(ctx context.Context, event *ingestionv1.JobCreatedEvent) error
-	HandleStepCompleted(ctx context.Context, jobID, tenantID string, step domain.StepName) error
+	HandleStepCompleted(ctx context.Context, jobID, tenantID string, step domain.StepName, extraParams ...map[string]string) error
 	HandleStepFailed(ctx context.Context, jobID, tenantID string, step domain.StepName, errMsg string) error
 	GetPipeline(ctx context.Context, tenantID, jobID string) (*domain.JobPipeline, error)
 	ListPipelines(ctx context.Context, tenantID string, filter ListFilter) ([]domain.JobPipeline, int, error)

@@ -1,6 +1,6 @@
 # UnifiedVoice — Quick Start Guide
 
-Batch STT pipeline: upload audio → preprocess → transcribe (Whisper) → view/edit/export transcript.
+Batch STT pipeline: upload audio → preprocess → detect language → transcribe (Whisper) → diarize speakers → translate → view/edit/export transcript. Plus webhook notifications and real-time streaming transcription.
 
 ## Prerequisites
 
@@ -27,7 +27,12 @@ unifiedVoice/
 │   ├── orchestrator/       # Pipeline state machine (port 8083)
 │   ├── preprocessing/      # FFmpeg transcoding + chunking (port 8084)
 │   ├── stt-engine/         # Whisper STT provider (port 8085)
-│   └── transcript/         # Transcript CRUD + export (port 8086)
+│   ├── transcript/         # Transcript CRUD + export (port 8086)
+│   ├── langdetect/         # Language detection via Whisper (port 8087)
+│   ├── diarization/        # Speaker diarization (port 8088)
+│   ├── translation/        # Transcript translation (port 8089)
+│   ├── notification/       # Webhook notifications (port 8090)
+│   └── streaming-stt/      # Real-time WebSocket STT (port 8091)
 ├── migrations/             # Per-service SQL migrations
 ├── deployments/
 │   ├── kind/               # Kind cluster config
@@ -52,16 +57,24 @@ This generates JWT keys (`.keys/`), starts Docker Compose (PostgreSQL, Redis, Ka
 
 ### 2. Start Services
 
-Open 7 terminal tabs/panes and run one service each:
+Open terminal tabs/panes and run one service each:
 
 ```bash
-make run-auth           # Terminal 1 — port 8081
-make run-storage        # Terminal 2 — port 9050
-make run-ingestion      # Terminal 3 — port 8082
-make run-orchestrator   # Terminal 4 — port 8083
-make run-preprocessing  # Terminal 5 — port 8084
-make run-stt-engine     # Terminal 6 — port 8085
-make run-transcript     # Terminal 7 — port 8086
+# Core services (required)
+make run-auth           # Terminal 1  — port 8081
+make run-storage        # Terminal 2  — port 9050
+make run-ingestion      # Terminal 3  — port 8082
+make run-orchestrator   # Terminal 4  — port 8083
+make run-preprocessing  # Terminal 5  — port 8084
+make run-stt-engine     # Terminal 6  — port 8085
+make run-transcript     # Terminal 7  — port 8086
+
+# Enrichment services (optional, needed for standard/full pipelines)
+make run-langdetect     # Terminal 8  — port 8087
+make run-diarization    # Terminal 9  — port 8088
+make run-translation    # Terminal 10 — port 8089
+make run-notification   # Terminal 11 — port 8090
+make run-streaming-stt  # Terminal 12 — port 8091
 ```
 
 **Note:** STT Engine requires a running Whisper server. If you have faster-whisper locally:
@@ -73,10 +86,15 @@ make run-transcript     # Terminal 7 — port 8086
 ### 3. Verify
 
 ```bash
-curl http://localhost:8081/healthz   # {"status":"UP"}
-curl http://localhost:8082/healthz   # {"status":"UP"}
-curl http://localhost:8083/healthz   # {"status":"UP"}
-curl http://localhost:8086/healthz   # {"status":"UP"}
+curl http://localhost:8081/healthz   # Auth         — {"status":"UP"}
+curl http://localhost:8082/healthz   # Ingestion    — {"status":"UP"}
+curl http://localhost:8083/healthz   # Orchestrator — {"status":"UP"}
+curl http://localhost:8086/healthz   # Transcript   — {"status":"UP"}
+curl http://localhost:8087/healthz   # LangDetect   — {"status":"UP"}
+curl http://localhost:8088/healthz   # Diarization  — {"status":"UP"}
+curl http://localhost:8089/healthz   # Translation  — {"status":"UP"}
+curl http://localhost:8090/healthz   # Notification — {"status":"UP"}
+curl http://localhost:8091/healthz   # Streaming    — {"status":"UP"}
 ```
 
 ### 4. Start Frontend (Optional)
@@ -109,11 +127,11 @@ make kind-deploy    # Builds Docker images, loads into Kind, deploys all manifes
 ```
 
 This single command:
-- Builds all 7 service Docker images
+- Builds all 12 service Docker images
 - Loads images into the Kind cluster
 - Creates namespace, ConfigMaps, Secrets (JWT keys)
 - Deploys PostgreSQL, Redis, Kafka, MinIO, Whisper
-- Deploys all 7 application services with init containers for startup ordering
+- Deploys all 12 application services with init containers for startup ordering
 
 ### 2. Verify
 
@@ -121,7 +139,7 @@ This single command:
 make kind-status
 ```
 
-Expected: 13 pods all `Running` with `1/1` ready (7 application + 5 infra + 1 web).
+Expected: 18 pods all `Running` with `1/1` ready (12 application + 5 infra + 1 web).
 
 ```bash
 curl http://localhost:30080/api/health # Web UI
@@ -129,6 +147,8 @@ curl http://localhost:30081/healthz    # Auth
 curl http://localhost:30082/healthz    # Ingestion
 curl http://localhost:30083/healthz    # Orchestrator
 curl http://localhost:30086/healthz    # Transcript
+curl http://localhost:30090/healthz    # Notification
+curl http://localhost:30091/healthz    # Streaming STT
 ```
 
 Open **http://localhost:30080** in a browser to access the UI.
@@ -207,14 +227,14 @@ curl -s "$TRANS/v1/transcripts/TRANSCRIPT_ID/export?format=srt" \
 | `make setup` | Generate JWT keys, start Docker Compose, run migrations |
 | `make dev` | Start Docker Compose infrastructure only |
 | `make dev-down` | Stop Docker Compose |
-| `make run-<service>` | Run a service locally (auth, storage, ingestion, orchestrator, preprocessing, stt-engine, transcript) |
+| `make run-<service>` | Run a service locally (auth, storage, ingestion, orchestrator, preprocessing, stt-engine, transcript, langdetect, diarization, translation, notification, streaming-stt) |
 | `make build` | Build all service binaries to `bin/` |
 | `make test` | Run unit tests for all packages and services |
 | `make e2e-test` | Run E2E tests against local services (ports 8081-8086) |
 | `make e2e-test-kind` | Run E2E tests against Kind cluster (ports 30081-30086) |
 | `make lint` | Run golangci-lint |
 | `make proto` | Regenerate protobuf Go code |
-| `make docker-build-all` | Build Docker images for all 7 services |
+| `make docker-build-all` | Build Docker images for all 12 services |
 | `make kind-up` | Create Kind cluster |
 | `make kind-down` | Delete Kind cluster |
 | `make kind-deploy` | Build images + load + deploy to Kind |
@@ -232,9 +252,14 @@ curl -s "$TRANS/v1/transcripts/TRANSCRIPT_ID/export?format=srt" \
 | Ingestion | 8082 | 30082 |
 | Orchestrator | 8083 | 30083 |
 | Transcript | 8086 | 30086 |
+| Notification | 8090 | 30090 |
+| Streaming STT | 8091 | 30091 |
 | Storage (gRPC) | 9050 | ClusterIP only |
 | Preprocessing | 8084 | ClusterIP only |
 | STT Engine | 8085 | ClusterIP only |
+| Language Detection | 8087 | ClusterIP only |
+| Diarization | 8088 | ClusterIP only |
+| Translation | 8089 | ClusterIP only |
 | Web UI | 3000 | 30080 |
 
 ## Troubleshooting

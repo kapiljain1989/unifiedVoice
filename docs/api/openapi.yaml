@@ -17,8 +17,12 @@ info:
     | Preprocessing | 8084 | Kafka | FFmpeg transcoding (16 kHz mono WAV), chunking |
     | STT Engine | 8085 | Kafka | Speech-to-text via local Whisper (faster-whisper) |
     | Transcript | 8086 | REST + Kafka | Transcript CRUD, export (SRT/VTT/TXT/JSON) |
+    | Language Detection | 8087 | Kafka | Auto-detect audio language via Whisper |
+    | Diarization | 8088 | Kafka | Speaker identification and segmentation |
+    | Translation | 8089 | Kafka | Transcript translation to target languages |
+    | Notification | 8090 | REST + Kafka | Webhook registration, HMAC-signed delivery |
+    | Streaming STT | 8091 | WebSocket | Real-time speech-to-text streaming |
     | Storage | 9050 | gRPC | MinIO wrapper for object storage operations |
-    | Docs | 8090 | REST | This Swagger UI |
 
     ## Authentication
     All protected endpoints require a Bearer JWT token in the `Authorization` header.
@@ -47,7 +51,7 @@ info:
     |-------|----------|----------|--------------------|
     | `ingestion.jobs.created` | Ingestion | Orchestrator | `JobCreatedEvent` |
     | `dispatch.preprocessing` | Orchestrator | Preprocessing | `DispatchEvent` |
-    | `dispatch.langdetect` | Orchestrator | Language Detect | `DispatchEvent` |
+    | `dispatch.langdetect` | Orchestrator | Language Detection | `DispatchEvent` |
     | `dispatch.stt` | Orchestrator | STT Engine | `DispatchEvent` |
     | `dispatch.diarization` | Orchestrator | Diarization | `DispatchEvent` |
     | `dispatch.llm` | Orchestrator | LLM Enrichment | `DispatchEvent` |
@@ -57,6 +61,12 @@ info:
     | `preprocessing.failed` | Preprocessing | Orchestrator | `PreprocessingFailedEvent` |
     | `stt.completed` | STT Engine | Orchestrator, Transcript | `STTCompletedEvent` |
     | `stt.failed` | STT Engine | Orchestrator | `STTFailedEvent` |
+    | `langdetect.completed` | Language Detection | Orchestrator | `LangDetectCompletedEvent` |
+    | `langdetect.failed` | Language Detection | Orchestrator | `LangDetectFailedEvent` |
+    | `diarization.completed` | Diarization | Orchestrator | `DiarizationCompletedEvent` |
+    | `diarization.failed` | Diarization | Orchestrator | `DiarizationFailedEvent` |
+    | `translation.completed` | Translation | Orchestrator | `TranslationCompletedEvent` |
+    | `translation.failed` | Translation | Orchestrator | `TranslationFailedEvent` |
 
     ## Pipeline Flow (Quick Pipeline — MVP)
     ```
@@ -74,12 +84,22 @@ info:
                                               word-level timestamps
     ```
 
-    ## Pipeline Flow (Standard Pipeline — Full)
+    ## Pipeline Flow (Standard Pipeline)
     ```
     Orchestrator ──► dispatch.preprocessing ──► Preprocessing
-                 ──► dispatch.langdetect    ──► Language Detection (future)
+                 ──► dispatch.langdetect    ──► Language Detection
                  ──► dispatch.stt           ──► STT Engine
-                 ──► dispatch.diarization   ──► Diarization (future)
+                 ──► dispatch.diarization   ──► Diarization
+                 ──► dispatch.llm           ──► LLM Enrichment (future)
+    ```
+
+    ## Pipeline Flow (Full Pipeline)
+    ```
+    Orchestrator ──► dispatch.preprocessing ──► Preprocessing
+                 ──► dispatch.langdetect    ──► Language Detection
+                 ──► dispatch.stt           ──► STT Engine
+                 ──► dispatch.diarization   ──► Diarization
+                 ──► dispatch.translation   ──► Translation
                  ──► dispatch.llm           ──► LLM Enrichment (future)
     ```
 
@@ -99,7 +119,7 @@ info:
     | faster-whisper | Systran/faster-whisper-small | Local (port 8000) | Available |
     | faster-whisper | Systran/faster-whisper-large-v3 | Local (port 8000) | Available |
     | OpenAI | whisper-1 | Cloud API | Configurable |
-  version: 1.2.0
+  version: 1.3.0
   contact:
     name: UnifiedVoice Team
 
@@ -116,6 +136,10 @@ servers:
     description: STT Engine Service (dev, health only)
   - url: http://localhost:8086
     description: Transcript Service (dev)
+  - url: http://localhost:8090
+    description: Notification Service (dev)
+  - url: ws://localhost:8091
+    description: Streaming STT Service (dev, WebSocket)
 
 tags:
   - name: Auth
@@ -128,6 +152,10 @@ tags:
     description: Pipeline state machine, step-level progress, and lifecycle management (Orchestrator)
   - name: Transcripts
     description: Transcript CRUD, text editing, status management, and multi-format export (SRT, VTT, TXT, JSON)
+  - name: Webhooks
+    description: Webhook registration and delivery management (Notification service)
+  - name: Streaming STT
+    description: Real-time speech-to-text via WebSocket (Streaming STT service)
   - name: Health
     description: Liveness and readiness probes (all services)
 
@@ -781,6 +809,148 @@ components:
           type: integer
           format: int64
           example: 1800000
+
+    # --- Webhook Schemas ---
+
+    WebhookRegistration:
+      type: object
+      properties:
+        webhook_id:
+          type: string
+          example: wh_a3b1c9d2-e4f5-6789
+        tenant_id:
+          type: string
+          example: tenant_cf7964b8-84b9-4b93-8
+        url:
+          type: string
+          format: uri
+          example: https://example.com/webhook
+        events:
+          type: array
+          items:
+            type: string
+          example: [job.created, job.completed, job.failed]
+        enabled:
+          type: boolean
+          example: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    CreateWebhookRequest:
+      type: object
+      required: [url, events, secret]
+      properties:
+        url:
+          type: string
+          format: uri
+          description: HTTPS endpoint to receive webhook events
+          example: https://example.com/webhook
+        events:
+          type: array
+          items:
+            type: string
+            enum: [job.created, job.completed, job.failed, pipeline.completed]
+          description: Event types to subscribe to
+          example: [job.completed, job.failed]
+        secret:
+          type: string
+          description: Shared secret for HMAC-SHA256 signature verification (X-UnifiedVoice-Signature header)
+          example: whsec_my_secret_key
+
+    WebhookDelivery:
+      type: object
+      properties:
+        delivery_id:
+          type: string
+          example: del_f1e2d3c4-b5a6-7890
+        webhook_id:
+          type: string
+        event_type:
+          type: string
+          example: job.completed
+        status:
+          type: string
+          enum: [pending, delivered, failed]
+          example: delivered
+        http_status:
+          type: integer
+          example: 200
+        attempt:
+          type: integer
+          description: Delivery attempt number (max 5, retry at 30s/5m/30m/2h/12h)
+          example: 1
+        payload_size:
+          type: integer
+          description: Request body size in bytes
+          example: 256
+        response_time_ms:
+          type: integer
+          format: int64
+          description: Round-trip time in milliseconds
+          example: 42
+        error:
+          type: string
+          description: Error message if delivery failed
+        next_retry_at:
+          type: string
+          format: date-time
+          nullable: true
+        delivered_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+
+    # --- Streaming STT Schemas ---
+
+    StreamingSessionConfig:
+      type: object
+      description: Initial WebSocket control message to configure the streaming session
+      properties:
+        type:
+          type: string
+          example: session_config
+        language:
+          type: string
+          description: ISO 639-1 language code or "auto"
+          example: en
+
+    StreamingPartialResult:
+      type: object
+      description: Partial (interim) transcription result sent as the user speaks
+      properties:
+        type:
+          type: string
+          example: partial
+        text:
+          type: string
+          example: "Hello wor"
+
+    StreamingFinalResult:
+      type: object
+      description: Final transcription result for a completed utterance
+      properties:
+        type:
+          type: string
+          example: final
+        text:
+          type: string
+          example: "Hello world"
+        start_ms:
+          type: integer
+          format: int64
+        end_ms:
+          type: integer
+          format: int64
+        confidence:
+          type: number
+          format: double
 
   parameters:
     PageParam:
@@ -1753,6 +1923,182 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  # ==================== WEBHOOKS (NOTIFICATION SERVICE) ====================
+
+  /v1/webhooks:
+    post:
+      tags: [Webhooks]
+      summary: Register a webhook
+      description: |
+        Registers a webhook endpoint to receive HTTP callbacks when events occur.
+        Events are delivered with an HMAC-SHA256 signature in the `X-UnifiedVoice-Signature` header.
+        Failed deliveries are retried up to 5 times (30s, 5m, 30m, 2h, 12h).
+      operationId: createWebhook
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateWebhookRequest'
+      responses:
+        '201':
+          description: Webhook registered
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/WebhookRegistration'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400':
+          description: Invalid URL or missing fields
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    get:
+      tags: [Webhooks]
+      summary: List webhooks
+      description: Returns all webhook registrations for the authenticated user's tenant.
+      operationId: listWebhooks
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: List of webhooks
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/WebhookRegistration'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+
+  /v1/webhooks/{id}:
+    delete:
+      tags: [Webhooks]
+      summary: Delete a webhook
+      description: Removes a webhook registration. Pending deliveries for this webhook are cancelled.
+      operationId: deleteWebhook
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Webhook deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      webhook_id:
+                        type: string
+                      deleted:
+                        type: boolean
+                        example: true
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '404':
+          description: Webhook not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /v1/webhooks/{id}/deliveries:
+    get:
+      tags: [Webhooks]
+      summary: Get webhook delivery log
+      description: Returns the delivery history for a specific webhook, including status, HTTP response code, latency, and retry attempts.
+      operationId: getWebhookDeliveries
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Delivery log
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/WebhookDelivery'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '404':
+          description: Webhook not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  # ==================== STREAMING STT ====================
+
+  /v1/stream/stt:
+    get:
+      tags: [Streaming STT]
+      summary: Real-time speech-to-text (WebSocket)
+      description: |
+        WebSocket endpoint for real-time speech-to-text streaming.
+
+        **Connection:** `ws://localhost:8091/v1/stream/stt?token=JWT`
+
+        **Protocol:**
+        1. Connect with JWT token as query parameter
+        2. Send `SessionConfig` JSON message (language preference)
+        3. Receive `session_started` confirmation with session ID
+        4. Send binary audio frames (PCM s16le, 16kHz, mono)
+        5. Receive `partial` results (interim text) and `final` results (completed utterances)
+        6. Send `{"type": "end_of_stream"}` to close the session
+        7. Receive `session_end` summary
+
+        **Audio format:** Raw PCM signed 16-bit little-endian, 16kHz sample rate, mono channel.
+        Send chunks of 4096 samples (~256ms) as binary WebSocket frames.
+
+        **Message types (server → client):**
+        - `session_started` — `{"type":"session_started","session_id":"..."}`
+        - `partial` — `{"type":"partial","text":"Hello wor"}`
+        - `final` — `{"type":"final","text":"Hello world","start_ms":0,"end_ms":1200,"confidence":0.95}`
+        - `session_end` — `{"type":"session_end","session_id":"...","total_duration_ms":30000}`
+        - `error` — `{"type":"error","code":"...","message":"..."}`
+      operationId: streamSTT
+      parameters:
+        - name: token
+          in: query
+          required: true
+          schema:
+            type: string
+          description: JWT access token for authentication
+      responses:
+        '101':
+          description: WebSocket upgrade successful
+        '401':
+          description: Invalid or missing token
+
   # ==================== HEALTH ====================
 
   /healthz:
@@ -1761,7 +2107,7 @@ paths:
       summary: Liveness probe
       description: |
         Returns 200 if the service process is alive.
-        Available on all services (Auth :8081, Ingestion :8082, Orchestrator :8083, Preprocessing :8084, STT Engine :8085, Transcript :8086).
+        Available on all services (Auth :8081, Ingestion :8082, Orchestrator :8083, Preprocessing :8084, STT Engine :8085, Transcript :8086, Language Detection :8087, Diarization :8088, Translation :8089, Notification :8090, Streaming STT :8091).
       operationId: healthz
       responses:
         '200':

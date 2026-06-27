@@ -20,10 +20,15 @@ const (
 
 func TestHealthChecks(t *testing.T) {
 	services := map[string]string{
-		"auth":         authURL,
-		"ingestion":    ingestionURL,
-		"orchestrator": orchestratorURL,
-		"transcript":   transcriptURL,
+		"auth":          authURL,
+		"ingestion":     ingestionURL,
+		"orchestrator":  orchestratorURL,
+		"transcript":    transcriptURL,
+		"langdetect":    langdetectURL,
+		"diarization":   diarizationURL,
+		"translation":   translationURL,
+		"notification":  notificationURL,
+		"streaming-stt": streamingSTTURL,
 	}
 
 	for name, url := range services {

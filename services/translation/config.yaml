@@ -1,0 +1,26 @@
+server:
+  port: 8089
+
+obs:
+  service_name: translation
+  environment: dev
+  log_level: info
+
+database:
+  host: localhost
+  port: 5433
+  user: unifiedvoice
+  password: dev_password
+  database: unifiedvoice_translation
+  max_conns: 10
+
+kafka:
+  brokers:
+    - localhost:9094
+  dispatch_topic: dispatch.translation
+  completed_topic: translation.completed
+  failed_topic: translation.failed
+  group_id: translation
+
+provider:
+  type: stub

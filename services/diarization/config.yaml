@@ -1,0 +1,26 @@
+server:
+  port: 8088
+
+obs:
+  service_name: diarization
+  environment: dev
+  log_level: info
+
+database:
+  host: localhost
+  port: 5433
+  user: unifiedvoice
+  password: dev_password
+  database: unifiedvoice_diarization
+  max_conns: 10
+
+kafka:
+  brokers:
+    - localhost:9094
+  dispatch_topic: dispatch.diarization
+  completed_topic: diarization.completed
+  failed_topic: diarization.failed
+  group_id: diarization
+
+provider:
+  type: stub

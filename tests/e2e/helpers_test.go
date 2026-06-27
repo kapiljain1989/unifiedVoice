@@ -14,10 +14,15 @@ import (
 )
 
 var (
-	authURL         = envOr("AUTH_URL", "http://localhost:8081")
-	ingestionURL    = envOr("INGESTION_URL", "http://localhost:8082")
-	orchestratorURL = envOr("ORCHESTRATOR_URL", "http://localhost:8083")
-	transcriptURL   = envOr("TRANSCRIPT_URL", "http://localhost:8086")
+	authURL          = envOr("AUTH_URL", "http://localhost:8081")
+	ingestionURL     = envOr("INGESTION_URL", "http://localhost:8082")
+	orchestratorURL  = envOr("ORCHESTRATOR_URL", "http://localhost:8083")
+	transcriptURL    = envOr("TRANSCRIPT_URL", "http://localhost:8086")
+	langdetectURL    = envOr("LANGDETECT_URL", "http://localhost:8087")
+	diarizationURL   = envOr("DIARIZATION_URL", "http://localhost:8088")
+	translationURL   = envOr("TRANSLATION_URL", "http://localhost:8089")
+	notificationURL  = envOr("NOTIFICATION_URL", "http://localhost:8090")
+	streamingSTTURL  = envOr("STREAMING_STT_URL", "http://localhost:8091")
 )
 
 var httpClient = &http.Client{Timeout: 30 * time.Second}
