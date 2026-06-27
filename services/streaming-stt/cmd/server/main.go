@@ -1,0 +1,167 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
+
+	pkgauth "github.com/unifiedvoice/pkg/auth"
+	pkgconfig "github.com/unifiedvoice/pkg/config"
+	pkgdb "github.com/unifiedvoice/pkg/database"
+	"github.com/unifiedvoice/pkg/health"
+	"github.com/unifiedvoice/pkg/observability"
+	"github.com/unifiedvoice/services/streaming-stt/internal/handler"
+	"github.com/unifiedvoice/services/streaming-stt/internal/repository"
+	"github.com/unifiedvoice/services/streaming-stt/internal/service"
+)
+
+type Config struct {
+	Server struct {
+		Port int `mapstructure:"port"`
+	} `mapstructure:"server"`
+	Obs                       observability.Config `mapstructure:"obs"`
+	Database                  pkgdb.Config         `mapstructure:"database"`
+	Auth                      AuthConfig           `mapstructure:"auth"`
+	Provider                  ProviderConfig       `mapstructure:"provider"`
+	MaxConcurrentStreams      int                  `mapstructure:"max_concurrent_streams"`
+	MaxSessionDurationSeconds int                  `mapstructure:"max_session_duration_seconds"`
+}
+
+type AuthConfig struct {
+	JWTPublicKeyPath string `mapstructure:"jwt_public_key_path"`
+}
+
+type ProviderConfig struct {
+	Type string `mapstructure:"type"`
+}
+
+func main() {
+	configPath := os.Getenv("STREAMING_STT_CONFIG_PATH")
+	if configPath == "" {
+		configPath = "services/streaming-stt/config.yaml"
+	}
+
+	cfg := pkgconfig.MustLoad[Config]("STREAMING_STT", configPath)
+
+	if cfg.Server.Port == 0 {
+		cfg.Server.Port = 8091
+	}
+
+	cfg.Obs.ServiceName = "streaming-stt"
+	cleanup, err := observability.Init(cfg.Obs)
+	if err != nil {
+		panic(fmt.Sprintf("failed to init observability: %v", err))
+	}
+	defer cleanup()
+
+	logger := observability.Logger()
+	logger.Info("starting streaming-stt service")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// Initialize database
+	pool, err := pkgdb.NewPool(ctx, cfg.Database)
+	if err != nil {
+		logger.Fatal("failed to create database pool", zap.Error(err))
+	}
+	defer pool.Close()
+
+	// Run migrations
+	migrationsDir := "migrations/streaming"
+	if err := pkgdb.Migrate(cfg.Database.DSN(), migrationsDir); err != nil {
+		logger.Fatal("failed to run migrations", zap.Error(err))
+	}
+
+	// Load JWT public key
+	var jwtValidator pkgauth.TokenValidator
+	if cfg.Auth.JWTPublicKeyPath != "" {
+		publicKeyPEM, err := os.ReadFile(cfg.Auth.JWTPublicKeyPath)
+		if err != nil {
+			logger.Fatal("failed to read JWT public key", zap.Error(err))
+		}
+
+		publicKey, err := pkgauth.LoadRSAPublicKey(publicKeyPEM)
+		if err != nil {
+			logger.Fatal("failed to parse JWT public key", zap.Error(err))
+		}
+
+		jwtValidator = pkgauth.NewLocalJWTValidator(publicKey, "unifiedvoice", "unifiedvoice-api")
+	} else {
+		// Fallback: create a stub validator for testing
+		jwtValidator = &stubValidator{}
+	}
+
+	// Initialize repository
+	sessionRepo := repository.NewPostgresSessionRepository(pool)
+
+	// Initialize service
+	streamingSvc := service.NewStreamingService(sessionRepo, cfg.Provider.Type)
+
+	// Set up Gin router
+	gin.SetMode(gin.ReleaseMode)
+	router := gin.New()
+	router.Use(gin.Recovery())
+
+	// Register WebSocket routes
+	handler.RegisterRoutes(router, streamingSvc, jwtValidator)
+
+	// Health checks
+	healthRegistry := health.NewRegistry()
+	health.GinHandler(router, healthRegistry)
+
+	srv := &http.Server{
+		Addr:         fmt.Sprintf(":%d", cfg.Server.Port),
+		Handler:      router,
+		ReadTimeout:  0,            // No timeout for WebSocket
+		WriteTimeout: 60 * time.Second,
+	}
+
+	go func() {
+		logger.Info("streaming-stt service listening", zap.Int("port", cfg.Server.Port))
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			logger.Fatal("server error", zap.Error(err))
+		}
+	}()
+
+	// Graceful shutdown
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+	<-quit
+
+	logger.Info("shutting down streaming-stt service")
+	cancel()
+
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer shutdownCancel()
+
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		logger.Error("server forced shutdown", zap.Error(err))
+	}
+
+	logger.Info("streaming-stt service stopped")
+}
+
+// stubValidator is a fallback JWT validator for testing without a real public key
+type stubValidator struct{}
+
+func (s *stubValidator) ValidateJWT(token string) (*pkgauth.UserContext, error) {
+	// For stub, accept any non-empty token and return a test user context
+	if token == "" {
+		return nil, fmt.Errorf("empty token")
+	}
+	return &pkgauth.UserContext{
+		UserID:      "test-user",
+		TenantID:    "test-tenant",
+		OrgID:       "test-org",
+		Roles:       []string{"user"},
+		Permissions: []string{},
+	}, nil
+}
