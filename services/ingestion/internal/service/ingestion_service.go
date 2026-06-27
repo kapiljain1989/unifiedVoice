@@ -12,6 +12,7 @@ import (
 	"go.uber.org/zap"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	apperrors "github.com/unifiedvoice/pkg/errors"
 	"github.com/unifiedvoice/pkg/observability"
 	"github.com/unifiedvoice/services/ingestion/internal/domain"
 	"github.com/unifiedvoice/services/ingestion/internal/repository"
@@ -53,7 +54,7 @@ func (s *ingestionService) UploadFile(ctx context.Context, req UploadRequest) (*
 
 	ext := strings.ToLower(filepath.Ext(req.FileName))
 	if !domain.AllowedExtensions[ext] {
-		return nil, fmt.Errorf("unsupported file extension: %s", ext)
+		return nil, apperrors.InvalidInput(fmt.Sprintf("unsupported file extension: %s", ext))
 	}
 
 	jobID := "job_" + uuid.New().String()[:21]
@@ -84,7 +85,7 @@ func (s *ingestionService) UploadFile(ctx context.Context, req UploadRequest) (*
 
 	data, err := io.ReadAll(req.File)
 	if err != nil {
-		return nil, fmt.Errorf("reading file: %w", err)
+		return nil, apperrors.Internal("failed to read file", err)
 	}
 
 	contentType := req.ContentType
@@ -93,7 +94,7 @@ func (s *ingestionService) UploadFile(ctx context.Context, req UploadRequest) (*
 	}
 
 	if _, err := s.uploader.Upload(ctx, s.bucket, objectPath, data, contentType); err != nil {
-		return nil, fmt.Errorf("uploading to storage: %w", err)
+		return nil, apperrors.Internal("failed to upload file", err)
 	}
 
 	logger.Info("file uploaded to storage", zap.String("job_id", jobID), zap.String("path", objectPath))
@@ -119,7 +120,7 @@ func (s *ingestionService) UploadFile(ctx context.Context, req UploadRequest) (*
 	}
 
 	if err := s.jobRepo.Create(ctx, job); err != nil {
-		return nil, fmt.Errorf("creating job record: %w", err)
+		return nil, apperrors.Internal("failed to create job", err)
 	}
 
 	event := &ingestionv1.JobCreatedEvent{
@@ -188,11 +189,11 @@ func (s *ingestionService) ListJobs(ctx context.Context, tenantID string, filter
 func (s *ingestionService) CancelJob(ctx context.Context, tenantID, jobID string) error {
 	job, err := s.jobRepo.GetByID(ctx, tenantID, jobID)
 	if err != nil {
-		return fmt.Errorf("getting job: %w", err)
+		return apperrors.Wrap(err, "getting job")
 	}
 
 	if job.Status != domain.JobStatusQueued && job.Status != domain.JobStatusProcessing {
-		return fmt.Errorf("cannot cancel job in status: %s", job.Status)
+		return apperrors.InvalidInput(fmt.Sprintf("cannot cancel job in status: %s", job.Status))
 	}
 
 	return s.jobRepo.UpdateStatus(ctx, jobID, domain.JobStatusCancelled, "cancelled by user")

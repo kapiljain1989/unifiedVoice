@@ -103,6 +103,17 @@ func (r *PostgresJobRepo) UpdateStatus(ctx context.Context, jobID string, status
 	return nil
 }
 
+func (r *PostgresJobRepo) UpdateJobCompletion(ctx context.Context, jobID string, status domain.JobStatus, errMsg, transcriptID string) error {
+	_, err := r.pool.Exec(ctx, `
+		UPDATE jobs SET status = $1, error_message = $2, transcript_id = $3, updated_at = NOW() WHERE id = $4`,
+		status, errMsg, transcriptID, jobID,
+	)
+	if err != nil {
+		return fmt.Errorf("updating job completion: %w", err)
+	}
+	return nil
+}
+
 func (r *PostgresJobRepo) ListByTenant(ctx context.Context, tenantID string, filter JobFilter) ([]domain.Job, int, error) {
 	countQuery := "SELECT COUNT(*) FROM jobs WHERE tenant_id = $1"
 	args := []interface{}{tenantID}

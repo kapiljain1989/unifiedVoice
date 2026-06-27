@@ -19,9 +19,10 @@ func NewHTTPHandler(svc service.OrchestratorService) *HTTPHandler {
 	return &HTTPHandler{svc: svc}
 }
 
-func (h *HTTPHandler) RegisterRoutes(r *gin.Engine, validator auth.TokenValidator) {
+func (h *HTTPHandler) RegisterRoutes(r *gin.Engine, validator auth.TokenValidator, middlewares ...gin.HandlerFunc) {
 	v1 := r.Group("/v1")
 	v1.Use(auth.GinMiddleware(validator))
+	v1.Use(middlewares...)
 	{
 		v1.GET("/pipelines", h.ListPipelines)
 		v1.GET("/pipelines/:job_id", h.GetPipeline)
@@ -39,7 +40,7 @@ func (h *HTTPHandler) GetPipeline(c *gin.Context) {
 	jobID := c.Param("job_id")
 	pipeline, err := h.svc.GetPipeline(c.Request.Context(), uc.TenantID, jobID)
 	if err != nil {
-		httputil.Error(c, apperrors.NotFound("pipeline", jobID))
+		httputil.Error(c, apperrors.Wrap(err, "get pipeline"))
 		return
 	}
 
@@ -82,7 +83,7 @@ func (h *HTTPHandler) ListPipelines(c *gin.Context) {
 
 	pipelines, total, err := h.svc.ListPipelines(c.Request.Context(), uc.TenantID, filter)
 	if err != nil {
-		httputil.Error(c, apperrors.Internal("listing pipelines", err))
+		httputil.Error(c, apperrors.Wrap(err, "listing pipelines"))
 		return
 	}
 
@@ -116,7 +117,7 @@ func (h *HTTPHandler) CancelPipeline(c *gin.Context) {
 
 	jobID := c.Param("job_id")
 	if err := h.svc.CancelPipeline(c.Request.Context(), uc.TenantID, jobID); err != nil {
-		httputil.Error(c, apperrors.Internal("cancel failed", err))
+		httputil.Error(c, apperrors.Wrap(err, "cancel failed"))
 		return
 	}
 

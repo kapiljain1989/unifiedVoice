@@ -5,6 +5,7 @@ import (
 
 	"github.com/unifiedvoice/services/orchestrator/internal/domain"
 	ingestionv1 "github.com/unifiedvoice/proto/gen/ingestion/v1"
+	orchestratorv1 "github.com/unifiedvoice/proto/gen/orchestrator/v1"
 )
 
 type OrchestratorService interface {
@@ -18,6 +19,10 @@ type OrchestratorService interface {
 
 type StepDispatcher interface {
 	Dispatch(ctx context.Context, jobID, tenantID string, step domain.StepName, params map[string]string) error
+}
+
+type LifecyclePublisher interface {
+	PublishLifecycleEvent(ctx context.Context, event *orchestratorv1.JobLifecycleEvent) error
 }
 
 type ListFilter struct {

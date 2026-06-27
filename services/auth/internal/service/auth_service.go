@@ -260,10 +260,10 @@ func (s *authServiceImpl) ValidateToken(ctx context.Context, token string) (*aut
 func (s *authServiceImpl) findUserMembership(ctx context.Context, userID string) (*domain.OrgMember, error) {
 	members, err := s.memberRepo.ListByUser(ctx, userID)
 	if err != nil {
-		return nil, fmt.Errorf("querying memberships for user %s: %w", userID, err)
+		return nil, apperrors.Internal(fmt.Sprintf("querying memberships for user %s", userID), err)
 	}
 	if len(members) == 0 {
-		return nil, fmt.Errorf("no membership found for user %s", userID)
+		return nil, apperrors.NotFound("membership", userID)
 	}
 	return &members[0], nil
 }

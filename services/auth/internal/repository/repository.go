@@ -43,3 +43,12 @@ type LoginAttemptRepository interface {
 	Record(ctx context.Context, attempt *domain.LoginAttempt) error
 	CountRecentFailures(ctx context.Context, email string, since time.Time) (int, error)
 }
+
+// APIKeyRepository defines data access for API keys.
+type APIKeyRepository interface {
+	Create(ctx context.Context, key *domain.APIKey) error
+	GetByHash(ctx context.Context, hash string) (*domain.APIKey, error)
+	ListByUser(ctx context.Context, userID string) ([]domain.APIKey, error)
+	Revoke(ctx context.Context, keyID string) error
+	UpdateLastUsed(ctx context.Context, keyID string) error
+}

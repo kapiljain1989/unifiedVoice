@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"fmt"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
@@ -20,9 +19,10 @@ func NewHTTPHandler(svc service.TranscriptService) *HTTPHandler {
 	return &HTTPHandler{svc: svc}
 }
 
-func (h *HTTPHandler) RegisterRoutes(r *gin.Engine, validator auth.TokenValidator) {
+func (h *HTTPHandler) RegisterRoutes(r *gin.Engine, validator auth.TokenValidator, middlewares ...gin.HandlerFunc) {
 	v1 := r.Group("/v1")
 	v1.Use(auth.GinMiddleware(validator))
+	v1.Use(middlewares...)
 	{
 		v1.GET("/transcripts", h.List)
 		v1.GET("/transcripts/:id", h.Get)
@@ -42,7 +42,7 @@ func (h *HTTPHandler) Get(c *gin.Context) {
 	id := c.Param("id")
 	t, err := h.svc.GetByID(c.Request.Context(), uc.TenantID, id)
 	if err != nil {
-		httputil.Error(c, apperrors.NotFound("transcript", id))
+		httputil.Error(c, apperrors.Wrap(err, "get transcript"))
 		return
 	}
 
@@ -59,7 +59,7 @@ func (h *HTTPHandler) GetByJobID(c *gin.Context) {
 	jobID := c.Param("job_id")
 	t, err := h.svc.GetByJobID(c.Request.Context(), uc.TenantID, jobID)
 	if err != nil {
-		httputil.Error(c, apperrors.NotFound("transcript", jobID))
+		httputil.Error(c, apperrors.Wrap(err, "get transcript by job"))
 		return
 	}
 
@@ -92,7 +92,7 @@ func (h *HTTPHandler) List(c *gin.Context) {
 
 	transcripts, total, err := h.svc.List(c.Request.Context(), uc.TenantID, filter)
 	if err != nil {
-		httputil.Error(c, apperrors.Internal("listing transcripts", err))
+		httputil.Error(c, apperrors.Wrap(err, "listing transcripts"))
 		return
 	}
 
@@ -112,15 +112,15 @@ func (h *HTTPHandler) Update(c *gin.Context) {
 	}
 
 	id := c.Param("id")
-	var req service.UpdateRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		httputil.Error(c, apperrors.InvalidInput("invalid request body"))
+	req, err := httputil.BindAndValidate[service.UpdateRequest](c)
+	if err != nil {
+		httputil.Error(c, err)
 		return
 	}
 
 	t, err := h.svc.Update(c.Request.Context(), uc.TenantID, id, req)
 	if err != nil {
-		httputil.Error(c, apperrors.Internal(fmt.Sprintf("update failed: %v", err), err))
+		httputil.Error(c, apperrors.Wrap(err, "update failed"))
 		return
 	}
 
@@ -139,7 +139,7 @@ func (h *HTTPHandler) Export(c *gin.Context) {
 
 	data, contentType, err := h.svc.Export(c.Request.Context(), uc.TenantID, id, format)
 	if err != nil {
-		httputil.Error(c, apperrors.Internal(fmt.Sprintf("export failed: %v", err), err))
+		httputil.Error(c, apperrors.Wrap(err, "export failed"))
 		return
 	}
 

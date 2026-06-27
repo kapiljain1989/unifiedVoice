@@ -1,0 +1,27 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: whisper
+  namespace: unifiedvoice
+spec:
+  template:
+    spec:
+      containers:
+        - name: whisper
+          image: fedirz/faster-whisper-server:latest-cuda
+          resources:
+            requests:
+              nvidia.com/gpu: 1
+              memory: "2Gi"
+            limits:
+              nvidia.com/gpu: 1
+              memory: "4Gi"
+          env:
+            - name: WHISPER__MODEL
+              value: Systran/faster-whisper-large-v3
+      nodeSelector:
+        gpu: "true"
+      tolerations:
+        - key: nvidia.com/gpu
+          operator: Exists
+          effect: NoSchedule

@@ -9,7 +9,10 @@ resources:
   - infra/kafka.yaml
   - infra/minio.yaml
   - infra/whisper.yaml
+  - infra/otel-collector.yaml
   # Application
   - base/configmaps.yaml
   - base/services.yaml
   - base/web.yaml
+  - base/hpa.yaml
+  - base/pdb.yaml

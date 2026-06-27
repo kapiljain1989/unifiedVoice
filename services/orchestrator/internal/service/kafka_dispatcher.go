@@ -23,9 +23,12 @@ var stepTopicMap = map[domain.StepName]string{
 	domain.StepNotification:  "dispatch.notification",
 }
 
+const lifecycleTopic = "jobs.lifecycle"
+
 type kafkaDispatcher struct {
-	producers map[string]*kafka.Producer
-	logger    *zap.Logger
+	producers         map[string]*kafka.Producer
+	lifecycleProducer *kafka.Producer
+	logger            *zap.Logger
 }
 
 func NewKafkaDispatcher(brokers []string) (*kafkaDispatcher, error) {
@@ -38,9 +41,15 @@ func NewKafkaDispatcher(brokers []string) (*kafkaDispatcher, error) {
 		})
 	}
 
+	lifecycleProducer := kafka.NewProducer(kafka.ProducerConfig{
+		Brokers: brokers,
+		Topic:   lifecycleTopic,
+	})
+
 	return &kafkaDispatcher{
-		producers: producers,
-		logger:    observability.Logger().Named("dispatcher"),
+		producers:         producers,
+		lifecycleProducer: lifecycleProducer,
+		logger:            observability.Logger().Named("dispatcher"),
 	}, nil
 }
 
@@ -72,8 +81,17 @@ func (d *kafkaDispatcher) Dispatch(ctx context.Context, jobID, tenantID string, 
 	return producer.PublishProto(ctx, jobID, event)
 }
 
+func (d *kafkaDispatcher) PublishLifecycleEvent(ctx context.Context, event *orchestratorv1.JobLifecycleEvent) error {
+	d.logger.Info("publishing lifecycle event",
+		zap.String("job_id", event.JobId),
+		zap.String("status", event.Status),
+	)
+	return d.lifecycleProducer.PublishProto(ctx, event.JobId, event)
+}
+
 func (d *kafkaDispatcher) Close() {
 	for _, p := range d.producers {
 		p.Close()
 	}
+	d.lifecycleProducer.Close()
 }

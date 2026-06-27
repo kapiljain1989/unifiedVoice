@@ -34,6 +34,13 @@ spec:
             - name: jwt-keys
               mountPath: /keys
               readOnly: true
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
           readinessProbe:
             httpGet:
               path: /healthz
@@ -93,6 +100,13 @@ spec:
           volumeMounts:
             - name: config
               mountPath: /etc/config
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
           readinessProbe:
             tcpSocket:
               port: 9050
@@ -154,6 +168,13 @@ spec:
             - name: jwt-keys
               mountPath: /keys
               readOnly: true
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
           readinessProbe:
             httpGet:
               path: /healthz
@@ -221,6 +242,13 @@ spec:
             - name: jwt-keys
               mountPath: /keys
               readOnly: true
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
           readinessProbe:
             httpGet:
               path: /healthz
@@ -280,6 +308,13 @@ spec:
           volumeMounts:
             - name: config
               mountPath: /etc/config
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
           readinessProbe:
             httpGet:
               path: /healthz
@@ -336,6 +371,13 @@ spec:
           volumeMounts:
             - name: config
               mountPath: /etc/config
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
           readinessProbe:
             httpGet:
               path: /healthz
@@ -398,6 +440,13 @@ spec:
             - name: jwt-keys
               mountPath: /keys
               readOnly: true
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
           readinessProbe:
             httpGet:
               path: /healthz

@@ -28,6 +28,12 @@ kafka:
     - localhost:9094
   topic: ingestion.jobs.created
 
+kafka_consumer:
+  brokers:
+    - localhost:9094
+  lifecycle_topic: jobs.lifecycle
+  group_id: ingestion-lifecycle
+
 jwt:
   public_key_path: .keys/jwt-public.pem
   issuer: unifiedvoice

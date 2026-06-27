@@ -45,3 +45,10 @@ type UserService interface {
 	UpdateProfile(ctx context.Context, userID, fullName string) error
 	ChangePassword(ctx context.Context, userID, oldPassword, newPassword string) error
 }
+
+// APIKeyService defines API key management operations.
+type APIKeyService interface {
+	CreateAPIKey(ctx context.Context, userID, orgID, tenantID, name string) (*domain.APIKey, string, error)
+	ListAPIKeys(ctx context.Context, userID string) ([]domain.APIKey, error)
+	RevokeAPIKey(ctx context.Context, keyID string) error
+}

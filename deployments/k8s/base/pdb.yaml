@@ -1,0 +1,87 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: auth-pdb
+  namespace: unifiedvoice
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: auth
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: ingestion-pdb
+  namespace: unifiedvoice
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: ingestion
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: orchestrator-pdb
+  namespace: unifiedvoice
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: orchestrator
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: transcript-pdb
+  namespace: unifiedvoice
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: transcript
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: storage-svc-pdb
+  namespace: unifiedvoice
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: storage-svc
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: preprocessing-pdb
+  namespace: unifiedvoice
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: preprocessing
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: stt-engine-pdb
+  namespace: unifiedvoice
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: stt-engine
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: web-pdb
+  namespace: unifiedvoice
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: web

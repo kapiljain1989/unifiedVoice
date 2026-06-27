@@ -7,22 +7,28 @@ import (
 
 	"go.uber.org/zap"
 
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	apperrors "github.com/unifiedvoice/pkg/errors"
 	"github.com/unifiedvoice/pkg/observability"
 	"github.com/unifiedvoice/services/orchestrator/internal/domain"
 	"github.com/unifiedvoice/services/orchestrator/internal/repository"
 	ingestionv1 "github.com/unifiedvoice/proto/gen/ingestion/v1"
+	orchestratorv1 "github.com/unifiedvoice/proto/gen/orchestrator/v1"
 )
 
 type orchestratorService struct {
 	repo       repository.PipelineRepository
 	dispatcher StepDispatcher
+	lifecycle  LifecyclePublisher
 	logger     *zap.Logger
 }
 
-func NewOrchestratorService(repo repository.PipelineRepository, dispatcher StepDispatcher) OrchestratorService {
+func NewOrchestratorService(repo repository.PipelineRepository, dispatcher StepDispatcher, lifecycle LifecyclePublisher) OrchestratorService {
 	return &orchestratorService{
 		repo:       repo,
 		dispatcher: dispatcher,
+		lifecycle:  lifecycle,
 		logger:     observability.Logger().Named("orchestrator"),
 	}
 }
@@ -159,7 +165,13 @@ func (s *orchestratorService) HandleStepFailed(ctx context.Context, jobID, tenan
 		zap.String("error", errMsg),
 	)
 
-	return s.repo.Update(ctx, pipeline)
+	if err := s.repo.Update(ctx, pipeline); err != nil {
+		return err
+	}
+
+	durationMs := now.Sub(pipeline.CreatedAt).Milliseconds()
+	s.publishLifecycle(ctx, pipeline, "failed", errMsg, durationMs)
+	return nil
 }
 
 func (s *orchestratorService) GetPipeline(ctx context.Context, tenantID, jobID string) (*domain.JobPipeline, error) {
@@ -184,7 +196,7 @@ func (s *orchestratorService) CancelPipeline(ctx context.Context, tenantID, jobI
 	}
 
 	if pipeline.Status == domain.PipelineCompleted || pipeline.Status == domain.PipelineFailed {
-		return fmt.Errorf("cannot cancel pipeline in %s state", pipeline.Status)
+		return apperrors.InvalidInput(fmt.Sprintf("cannot cancel pipeline in %s state", pipeline.Status))
 	}
 
 	now := time.Now()
@@ -198,7 +210,13 @@ func (s *orchestratorService) CancelPipeline(ctx context.Context, tenantID, jobI
 		}
 	}
 
-	return s.repo.Update(ctx, pipeline)
+	if err := s.repo.Update(ctx, pipeline); err != nil {
+		return err
+	}
+
+	durationMs := now.Sub(pipeline.CreatedAt).Milliseconds()
+	s.publishLifecycle(ctx, pipeline, "cancelled", "", durationMs)
+	return nil
 }
 
 func (s *orchestratorService) completePipeline(ctx context.Context, pipeline *domain.JobPipeline) error {
@@ -208,7 +226,14 @@ func (s *orchestratorService) completePipeline(ctx context.Context, pipeline *do
 	pipeline.CurrentStep = ""
 
 	s.logger.Info("pipeline completed", zap.String("job_id", pipeline.JobID))
-	return s.repo.Update(ctx, pipeline)
+
+	if err := s.repo.Update(ctx, pipeline); err != nil {
+		return err
+	}
+
+	durationMs := now.Sub(pipeline.CreatedAt).Milliseconds()
+	s.publishLifecycle(ctx, pipeline, "completed", "", durationMs)
+	return nil
 }
 
 func (s *orchestratorService) dispatchStep(ctx context.Context, pipeline *domain.JobPipeline, step domain.StepName, event *ingestionv1.JobCreatedEvent) error {
@@ -237,4 +262,25 @@ func (s *orchestratorService) dispatchStep(ctx context.Context, pipeline *domain
 	}
 
 	return s.dispatcher.Dispatch(ctx, event.JobId, event.TenantId, step, params)
+}
+
+func (s *orchestratorService) publishLifecycle(ctx context.Context, pipeline *domain.JobPipeline, status, errMsg string, durationMs int64) {
+	event := &orchestratorv1.JobLifecycleEvent{
+		JobId:           pipeline.JobID,
+		TenantId:        pipeline.TenantID,
+		Status:          status,
+		CurrentStep:     string(pipeline.CurrentStep),
+		ProgressPercent: int32(pipeline.ProgressPercent()),
+		ErrorMessage:    errMsg,
+		TotalDurationMs: durationMs,
+		Timestamp:       timestamppb.Now(),
+	}
+
+	if err := s.lifecycle.PublishLifecycleEvent(ctx, event); err != nil {
+		s.logger.Error("failed to publish lifecycle event",
+			zap.String("job_id", pipeline.JobID),
+			zap.String("status", status),
+			zap.Error(err),
+		)
+	}
 }

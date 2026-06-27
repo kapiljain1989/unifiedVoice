@@ -16,6 +16,10 @@ obs:
   environment: dev
   log_level: info
 
+redis:
+  addrs:
+    - localhost:6380
+
 kafka:
   brokers:
     - localhost:9094

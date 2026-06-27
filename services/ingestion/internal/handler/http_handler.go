@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"fmt"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
@@ -20,9 +19,10 @@ func NewHTTPHandler(ingestionSvc service.IngestionService) *HTTPHandler {
 	return &HTTPHandler{ingestionSvc: ingestionSvc}
 }
 
-func (h *HTTPHandler) RegisterRoutes(r *gin.Engine, validator auth.TokenValidator) {
+func (h *HTTPHandler) RegisterRoutes(r *gin.Engine, validator auth.TokenValidator, middlewares ...gin.HandlerFunc) {
 	v1 := r.Group("/v1")
 	v1.Use(auth.GinMiddleware(validator))
+	v1.Use(middlewares...)
 	{
 		v1.POST("/audio/upload", h.Upload)
 		v1.GET("/jobs", h.ListJobs)
@@ -77,7 +77,7 @@ func (h *HTTPHandler) Upload(c *gin.Context) {
 
 	resp, err := h.ingestionSvc.UploadFile(c.Request.Context(), req)
 	if err != nil {
-		httputil.Error(c, apperrors.Internal(fmt.Sprintf("upload failed: %v", err), err))
+		httputil.Error(c, apperrors.Wrap(err, "upload failed"))
 		return
 	}
 
@@ -94,7 +94,7 @@ func (h *HTTPHandler) GetJob(c *gin.Context) {
 	jobID := c.Param("job_id")
 	job, err := h.ingestionSvc.GetJob(c.Request.Context(), uc.TenantID, jobID)
 	if err != nil {
-		httputil.Error(c, apperrors.Internal(fmt.Sprintf("get job: %v", err), err))
+		httputil.Error(c, apperrors.Wrap(err, "get job"))
 		return
 	}
 
@@ -127,7 +127,7 @@ func (h *HTTPHandler) ListJobs(c *gin.Context) {
 
 	jobs, total, err := h.ingestionSvc.ListJobs(c.Request.Context(), uc.TenantID, filter)
 	if err != nil {
-		httputil.Error(c, apperrors.Internal(fmt.Sprintf("listing jobs: %v", err), err))
+		httputil.Error(c, apperrors.Wrap(err, "listing jobs"))
 		return
 	}
 
@@ -148,7 +148,7 @@ func (h *HTTPHandler) CancelJob(c *gin.Context) {
 
 	jobID := c.Param("job_id")
 	if err := h.ingestionSvc.CancelJob(c.Request.Context(), uc.TenantID, jobID); err != nil {
-		httputil.Error(c, apperrors.Internal("cancel failed", err))
+		httputil.Error(c, apperrors.Wrap(err, "cancel failed"))
 		return
 	}
 

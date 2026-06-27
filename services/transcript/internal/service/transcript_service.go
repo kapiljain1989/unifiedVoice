@@ -7,6 +7,7 @@ import (
 
 	"go.uber.org/zap"
 
+	apperrors "github.com/unifiedvoice/pkg/errors"
 	"github.com/unifiedvoice/pkg/observability"
 	"github.com/unifiedvoice/services/transcript/internal/domain"
 	"github.com/unifiedvoice/services/transcript/internal/repository"
@@ -39,7 +40,7 @@ func (s *transcriptService) GetByJobID(ctx context.Context, tenantID, jobID stri
 func (s *transcriptService) Update(ctx context.Context, tenantID, id string, req UpdateRequest) (*domain.Transcript, error) {
 	t, err := s.repo.GetByID(ctx, tenantID, id)
 	if err != nil {
-		return nil, fmt.Errorf("fetching transcript: %w", err)
+		return nil, apperrors.Wrap(err, "fetching transcript")
 	}
 
 	if req.Status != nil {
@@ -68,7 +69,7 @@ func (s *transcriptService) Update(ctx context.Context, tenantID, id string, req
 	}
 
 	if err := s.repo.Update(ctx, t); err != nil {
-		return nil, fmt.Errorf("updating transcript: %w", err)
+		return nil, apperrors.Wrap(err, "updating transcript")
 	}
 
 	return t, nil
@@ -89,7 +90,7 @@ func (s *transcriptService) List(ctx context.Context, tenantID string, filter Li
 func (s *transcriptService) Export(ctx context.Context, tenantID, id, format string) ([]byte, string, error) {
 	t, err := s.repo.GetByID(ctx, tenantID, id)
 	if err != nil {
-		return nil, "", fmt.Errorf("fetching transcript: %w", err)
+		return nil, "", apperrors.Wrap(err, "fetching transcript")
 	}
 
 	switch format {
@@ -102,6 +103,6 @@ func (s *transcriptService) Export(ctx context.Context, tenantID, id, format str
 	case "json":
 		return exportJSON(t), "application/json", nil
 	default:
-		return nil, "", fmt.Errorf("unsupported format: %s", format)
+		return nil, "", apperrors.InvalidInput(fmt.Sprintf("unsupported export format: %s", format))
 	}
 }

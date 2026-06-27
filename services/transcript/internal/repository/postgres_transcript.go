@@ -3,10 +3,13 @@ package repository
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	apperrors "github.com/unifiedvoice/pkg/errors"
 	"github.com/unifiedvoice/services/transcript/internal/domain"
 )
 
@@ -53,6 +56,9 @@ func (r *PostgresTranscriptRepo) GetByID(ctx context.Context, tenantID, id strin
 		&t.AudioDurationMs, &t.WordCount, &t.Confidence, &t.Status, &t.CreatedAt, &t.UpdatedAt,
 	)
 	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, apperrors.NotFound("transcript", id)
+		}
 		return nil, fmt.Errorf("querying transcript: %w", err)
 	}
 
@@ -79,6 +85,9 @@ func (r *PostgresTranscriptRepo) GetByJobID(ctx context.Context, tenantID, jobID
 		&t.AudioDurationMs, &t.WordCount, &t.Confidence, &t.Status, &t.CreatedAt, &t.UpdatedAt,
 	)
 	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, apperrors.NotFound("transcript", jobID)
+		}
 		return nil, fmt.Errorf("querying transcript by job: %w", err)
 	}
 
