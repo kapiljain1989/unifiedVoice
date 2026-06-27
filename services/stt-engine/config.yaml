@@ -1,0 +1,23 @@
+server:
+  port: 8085
+
+obs:
+  service_name: stt-engine
+  environment: dev
+  log_level: info
+
+storage:
+  grpc_addr: localhost:9050
+
+kafka:
+  brokers:
+    - localhost:9094
+  dispatch_topic: dispatch.stt
+  completed_topic: stt.completed
+  failed_topic: stt.failed
+  group_id: stt-engine
+
+openai:
+  api_key: "${OPENAI_API_KEY}"
+  model: Systran/faster-whisper-base
+  base_url: http://localhost:8000/v1

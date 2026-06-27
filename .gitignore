@@ -1,0 +1,46 @@
+# Binaries
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+bin/
+dist/
+server
+
+# Go
+*.test
+*.out
+vendor/
+go.work.sum
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Environment & secrets
+.env
+.env.*
+*.pem
+*.key
+.keys/
+
+# Docker
+docker-compose.override.yml
+
+# Generated
+proto/gen/
+
+# Test & coverage
+coverage.out
+coverage.html
+
+# Logs
+*.log

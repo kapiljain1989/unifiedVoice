@@ -1,0 +1,74 @@
+syntax = "proto3";
+package unifiedvoice.storage.v1;
+
+option go_package = "github.com/unifiedvoice/proto/gen/storage/v1;storagev1";
+
+import "google/protobuf/timestamp.proto";
+
+service StorageService {
+  rpc Upload(UploadRequest) returns (UploadResponse);
+  rpc Download(DownloadRequest) returns (DownloadResponse);
+  rpc GeneratePresignedURL(PresignedURLRequest) returns (PresignedURLResponse);
+  rpc Delete(DeleteRequest) returns (DeleteResponse);
+  rpc Stat(StatRequest) returns (StatResponse);
+}
+
+message UploadRequest {
+  string bucket = 1;
+  string object_path = 2;
+  bytes data = 3;
+  string content_type = 4;
+  map<string, string> metadata = 5;
+}
+
+message UploadResponse {
+  string bucket = 1;
+  string object_path = 2;
+  int64 size_bytes = 3;
+  string etag = 4;
+}
+
+message DownloadRequest {
+  string bucket = 1;
+  string object_path = 2;
+}
+
+message DownloadResponse {
+  bytes data = 1;
+  string content_type = 2;
+  int64 size_bytes = 3;
+}
+
+message PresignedURLRequest {
+  string bucket = 1;
+  string object_path = 2;
+  string method = 3;
+  int64 expiry_seconds = 4;
+}
+
+message PresignedURLResponse {
+  string url = 1;
+  google.protobuf.Timestamp expires_at = 2;
+}
+
+message DeleteRequest {
+  string bucket = 1;
+  string object_path = 2;
+}
+
+message DeleteResponse {}
+
+message StatRequest {
+  string bucket = 1;
+  string object_path = 2;
+}
+
+message StatResponse {
+  string bucket = 1;
+  string object_path = 2;
+  int64 size_bytes = 3;
+  string content_type = 4;
+  string etag = 5;
+  google.protobuf.Timestamp last_modified = 6;
+  map<string, string> metadata = 7;
+}

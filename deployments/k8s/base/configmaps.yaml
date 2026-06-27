@@ -1,0 +1,203 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: auth-config
+  namespace: unifiedvoice
+data:
+  config.yaml: |
+    server:
+      port: 8081
+      mode: release
+    database:
+      host: postgres
+      port: 5432
+      database: unifiedvoice_auth
+      user: unifiedvoice
+      password: dev_password
+      max_conns: 10
+      min_conns: 2
+    cache:
+      addr: redis:6379
+    obs:
+      service_name: auth
+      environment: kind
+      log_level: info
+    jwt:
+      private_key_path: /keys/jwt-private.pem
+      public_key_path: /keys/jwt-public.pem
+      issuer: unifiedvoice
+      audience: unifiedvoice-api
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ingestion-config
+  namespace: unifiedvoice
+data:
+  config.yaml: |
+    server:
+      port: 8082
+      mode: release
+    database:
+      host: postgres
+      port: 5432
+      database: unifiedvoice_ingestion
+      user: unifiedvoice
+      password: dev_password
+      max_conns: 10
+      min_conns: 2
+    obs:
+      service_name: ingestion
+      environment: kind
+      log_level: info
+    storage:
+      grpc_addr: storage-svc:9050
+    kafka:
+      brokers:
+        - kafka-0.kafka.unifiedvoice.svc.cluster.local:9092
+      topic: ingestion.jobs.created
+    jwt:
+      public_key_path: /keys/jwt-public.pem
+      issuer: unifiedvoice
+      audience: unifiedvoice-api
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: orchestrator-config
+  namespace: unifiedvoice
+data:
+  config.yaml: |
+    server:
+      port: 8083
+      mode: release
+    database:
+      host: postgres
+      port: 5432
+      database: unifiedvoice_orchestrator
+      user: unifiedvoice
+      password: dev_password
+      max_conns: 10
+      min_conns: 2
+    obs:
+      service_name: orchestrator
+      environment: kind
+      log_level: info
+    kafka:
+      brokers:
+        - kafka-0.kafka.unifiedvoice.svc.cluster.local:9092
+      job_created_topic: ingestion.jobs.created
+      preprocess_done_topic: preprocessing.completed
+      preprocess_failed_topic: preprocessing.failed
+      stt_completed_topic: stt.completed
+      stt_failed_topic: stt.failed
+      group_id: orchestrator
+    jwt:
+      public_key_path: /keys/jwt-public.pem
+      issuer: unifiedvoice
+      audience: unifiedvoice-api
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: preprocessing-config
+  namespace: unifiedvoice
+data:
+  config.yaml: |
+    server:
+      port: 8084
+    obs:
+      service_name: preprocessing
+      environment: kind
+      log_level: info
+    storage:
+      grpc_addr: storage-svc:9050
+    kafka:
+      brokers:
+        - kafka-0.kafka.unifiedvoice.svc.cluster.local:9092
+      dispatch_topic: dispatch.preprocessing
+      completed_topic: preprocessing.completed
+      failed_topic: preprocessing.failed
+      group_id: preprocessing
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: storage-svc-config
+  namespace: unifiedvoice
+data:
+  config.yaml: |
+    server:
+      grpc_port: 9050
+    obs:
+      service_name: storage-svc
+      environment: kind
+      log_level: info
+    minio:
+      endpoint: minio:9000
+      access_key: minioadmin
+      secret_key: minioadmin
+      use_ssl: false
+    buckets:
+      - audio-raw
+      - audio-processed
+      - transcripts
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: stt-engine-config
+  namespace: unifiedvoice
+data:
+  config.yaml: |
+    server:
+      port: 8085
+    obs:
+      service_name: stt-engine
+      environment: kind
+      log_level: info
+    storage:
+      grpc_addr: storage-svc:9050
+    kafka:
+      brokers:
+        - kafka-0.kafka.unifiedvoice.svc.cluster.local:9092
+      dispatch_topic: dispatch.stt
+      completed_topic: stt.completed
+      failed_topic: stt.failed
+      group_id: stt-engine
+    openai:
+      api_key: "not-needed"
+      model: Systran/faster-whisper-base
+      base_url: http://whisper:8000/v1
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: transcript-config
+  namespace: unifiedvoice
+data:
+  config.yaml: |
+    server:
+      port: 8086
+      mode: release
+    database:
+      host: postgres
+      port: 5432
+      database: unifiedvoice_transcript
+      user: unifiedvoice
+      password: dev_password
+      max_conns: 10
+      min_conns: 2
+    obs:
+      service_name: transcript
+      environment: kind
+      log_level: info
+    kafka:
+      brokers:
+        - kafka-0.kafka.unifiedvoice.svc.cluster.local:9092
+      completed_topic: stt.completed
+      group_id: transcript
+    jwt:
+      public_key_path: /keys/jwt-public.pem
+      issuer: unifiedvoice
+      audience: unifiedvoice-api

@@ -1,0 +1,38 @@
+syntax = "proto3";
+package unifiedvoice.ingestion.v1;
+
+option go_package = "github.com/unifiedvoice/proto/gen/ingestion/v1;ingestionv1";
+
+import "google/protobuf/timestamp.proto";
+
+message AudioMetadata {
+  int64 duration_ms = 1;
+  string codec = 2;
+  int32 sample_rate = 3;
+  int32 channels = 4;
+  int32 bit_depth = 5;
+  int64 file_size_bytes = 6;
+}
+
+message PipelineConfig {
+  repeated string steps = 1;
+  bool diarization = 2;
+  int32 expected_speakers = 3;
+  repeated string translation_targets = 4;
+  repeated string llm_enrichments = 5;
+}
+
+// Published to Kafka topic: ingestion.jobs.created
+message JobCreatedEvent {
+  string job_id = 1;
+  string tenant_id = 2;
+  string user_id = 3;
+  string file_path = 4;
+  AudioMetadata metadata = 5;
+  PipelineConfig pipeline_config = 6;
+  string priority = 7;
+  string provider = 8;
+  string language = 9;
+  string callback_url = 10;
+  google.protobuf.Timestamp created_at = 11;
+}

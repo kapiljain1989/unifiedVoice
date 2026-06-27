@@ -1,0 +1,255 @@
+package service
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"go.uber.org/zap"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/unifiedvoice/pkg/observability"
+	"github.com/unifiedvoice/services/ingestion/internal/domain"
+	"github.com/unifiedvoice/services/ingestion/internal/repository"
+
+	ingestionv1 "github.com/unifiedvoice/proto/gen/ingestion/v1"
+)
+
+type FileUploader interface {
+	Upload(ctx context.Context, bucket, objectPath string, data []byte, contentType string) (etag string, err error)
+}
+
+type EventPublisher interface {
+	PublishJobCreated(ctx context.Context, event *ingestionv1.JobCreatedEvent) error
+}
+
+type ingestionService struct {
+	jobRepo   repository.JobRepository
+	uploader  FileUploader
+	publisher EventPublisher
+	bucket    string
+}
+
+func NewIngestionService(
+	jobRepo repository.JobRepository,
+	uploader FileUploader,
+	publisher EventPublisher,
+	bucket string,
+) IngestionService {
+	return &ingestionService{
+		jobRepo:   jobRepo,
+		uploader:  uploader,
+		publisher: publisher,
+		bucket:    bucket,
+	}
+}
+
+func (s *ingestionService) UploadFile(ctx context.Context, req UploadRequest) (*UploadResponse, error) {
+	logger := observability.ContextLogger(ctx)
+
+	ext := strings.ToLower(filepath.Ext(req.FileName))
+	if !domain.AllowedExtensions[ext] {
+		return nil, fmt.Errorf("unsupported file extension: %s", ext)
+	}
+
+	jobID := "job_" + uuid.New().String()[:21]
+
+	pipeline := domain.PipelineStandard
+	if req.Pipeline != "" {
+		pipeline = domain.PipelinePreset(req.Pipeline)
+	}
+
+	priority := domain.PriorityNormal
+	if req.Priority != "" {
+		priority = domain.Priority(req.Priority)
+	}
+
+	provider := "auto"
+	if req.Provider != "" {
+		provider = req.Provider
+	}
+
+	language := "auto"
+	if req.Language != "" {
+		language = req.Language
+	}
+
+	pipelineCfg := buildPipelineConfig(pipeline, req.Diarization, req.ExpectedSpeakers, req.TranslationTargets)
+
+	objectPath := fmt.Sprintf("%s/raw/%s/%s", req.TenantID, jobID, req.FileName)
+
+	data, err := io.ReadAll(req.File)
+	if err != nil {
+		return nil, fmt.Errorf("reading file: %w", err)
+	}
+
+	contentType := req.ContentType
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+
+	if _, err := s.uploader.Upload(ctx, s.bucket, objectPath, data, contentType); err != nil {
+		return nil, fmt.Errorf("uploading to storage: %w", err)
+	}
+
+	logger.Info("file uploaded to storage", zap.String("job_id", jobID), zap.String("path", objectPath))
+
+	now := time.Now()
+	job := &domain.Job{
+		ID:             jobID,
+		TenantID:       req.TenantID,
+		UserID:         req.UserID,
+		Status:         domain.JobStatusQueued,
+		FileName:       req.FileName,
+		FilePath:       objectPath,
+		FileSizeBytes:  int64(len(data)),
+		Language:       language,
+		Pipeline:       pipeline,
+		Priority:       priority,
+		Provider:       provider,
+		PipelineConfig: pipelineCfg,
+		CallbackURL:    req.CallbackURL,
+		CustomMetadata: req.Metadata,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	}
+
+	if err := s.jobRepo.Create(ctx, job); err != nil {
+		return nil, fmt.Errorf("creating job record: %w", err)
+	}
+
+	event := &ingestionv1.JobCreatedEvent{
+		JobId:    jobID,
+		TenantId: req.TenantID,
+		UserId:   req.UserID,
+		FilePath: objectPath,
+		Metadata: &ingestionv1.AudioMetadata{
+			FileSizeBytes: int64(len(data)),
+		},
+		PipelineConfig: &ingestionv1.PipelineConfig{
+			Steps:              pipelineCfg.Steps,
+			Diarization:        pipelineCfg.Diarization,
+			ExpectedSpeakers:   int32(pipelineCfg.ExpectedSpeakers),
+			TranslationTargets: pipelineCfg.TranslationTargets,
+			LlmEnrichments:     pipelineCfg.LLMEnrichments,
+		},
+		Priority:    string(priority),
+		Provider:    provider,
+		Language:    language,
+		CallbackUrl: req.CallbackURL,
+		CreatedAt:   timestamppb.New(now),
+	}
+
+	if err := s.publisher.PublishJobCreated(ctx, event); err != nil {
+		logger.Error("failed to publish job created event", zap.String("job_id", jobID), zap.Error(err))
+	}
+
+	return &UploadResponse{
+		JobID:         jobID,
+		Status:        string(domain.JobStatusQueued),
+		FileName:      req.FileName,
+		FileSizeBytes: int64(len(data)),
+		Pipeline:      string(pipeline),
+		Priority:      string(priority),
+		Provider:      provider,
+		Language:      language,
+		CreatedAt:     now,
+	}, nil
+}
+
+func (s *ingestionService) GetJob(ctx context.Context, tenantID, jobID string) (*domain.Job, error) {
+	return s.jobRepo.GetByID(ctx, tenantID, jobID)
+}
+
+func (s *ingestionService) ListJobs(ctx context.Context, tenantID string, filter ListFilter) ([]domain.Job, int, error) {
+	repoFilter := repository.JobFilter{
+		Page:      filter.Page,
+		PageSize:  filter.PageSize,
+		SortBy:    filter.SortBy,
+		SortOrder: filter.SortOrder,
+	}
+
+	if filter.Status != nil {
+		s := domain.JobStatus(*filter.Status)
+		repoFilter.Status = &s
+	}
+	if filter.Priority != nil {
+		p := domain.Priority(*filter.Priority)
+		repoFilter.Priority = &p
+	}
+
+	return s.jobRepo.ListByTenant(ctx, tenantID, repoFilter)
+}
+
+func (s *ingestionService) CancelJob(ctx context.Context, tenantID, jobID string) error {
+	job, err := s.jobRepo.GetByID(ctx, tenantID, jobID)
+	if err != nil {
+		return fmt.Errorf("getting job: %w", err)
+	}
+
+	if job.Status != domain.JobStatusQueued && job.Status != domain.JobStatusProcessing {
+		return fmt.Errorf("cannot cancel job in status: %s", job.Status)
+	}
+
+	return s.jobRepo.UpdateStatus(ctx, jobID, domain.JobStatusCancelled, "cancelled by user")
+}
+
+func buildPipelineConfig(preset domain.PipelinePreset, diarization *bool, speakers *int, translations []string) domain.PipelineConfig {
+	cfg := domain.PipelineConfig{}
+
+	switch preset {
+	case domain.PipelineQuick:
+		cfg.Steps = []string{"preprocess", "stt"}
+	case domain.PipelineFull:
+		cfg.Steps = []string{"preprocess", "langdetect", "stt", "diarize", "translate", "llm"}
+		cfg.Diarization = true
+	default:
+		cfg.Steps = []string{"preprocess", "langdetect", "stt", "diarize", "llm"}
+		cfg.Diarization = true
+	}
+
+	if diarization != nil {
+		cfg.Diarization = *diarization
+		if !*diarization {
+			var filtered []string
+			for _, step := range cfg.Steps {
+				if step != "diarize" {
+					filtered = append(filtered, step)
+				}
+			}
+			cfg.Steps = filtered
+		}
+	}
+
+	if speakers != nil {
+		cfg.ExpectedSpeakers = *speakers
+	}
+
+	if len(translations) > 0 {
+		cfg.TranslationTargets = translations
+		hasTranslate := false
+		for _, step := range cfg.Steps {
+			if step == "translate" {
+				hasTranslate = true
+				break
+			}
+		}
+		if !hasTranslate {
+			insertIdx := len(cfg.Steps)
+			for i, step := range cfg.Steps {
+				if step == "llm" {
+					insertIdx = i
+					break
+				}
+			}
+			cfg.Steps = append(cfg.Steps[:insertIdx+1], cfg.Steps[insertIdx:]...)
+			cfg.Steps[insertIdx] = "translate"
+		}
+	}
+
+	return cfg
+}

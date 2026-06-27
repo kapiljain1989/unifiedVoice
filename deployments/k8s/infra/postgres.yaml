@@ -1,0 +1,95 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-init
+  namespace: unifiedvoice
+data:
+  init-databases.sql: |
+    DO $$
+    BEGIN
+      IF NOT EXISTS (SELECT FROM pg_database WHERE datname = 'unifiedvoice_auth') THEN
+        PERFORM dblink_exec('dbname=postgres', 'CREATE DATABASE unifiedvoice_auth');
+      END IF;
+      IF NOT EXISTS (SELECT FROM pg_database WHERE datname = 'unifiedvoice_ingestion') THEN
+        PERFORM dblink_exec('dbname=postgres', 'CREATE DATABASE unifiedvoice_ingestion');
+      END IF;
+      IF NOT EXISTS (SELECT FROM pg_database WHERE datname = 'unifiedvoice_orchestrator') THEN
+        PERFORM dblink_exec('dbname=postgres', 'CREATE DATABASE unifiedvoice_orchestrator');
+      END IF;
+      IF NOT EXISTS (SELECT FROM pg_database WHERE datname = 'unifiedvoice_transcript') THEN
+        PERFORM dblink_exec('dbname=postgres', 'CREATE DATABASE unifiedvoice_transcript');
+      END IF;
+    END
+    $$;
+  init-databases.sh: |
+    #!/bin/bash
+    set -e
+    for db in unifiedvoice_auth unifiedvoice_ingestion unifiedvoice_orchestrator unifiedvoice_transcript; do
+      psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres -c "SELECT 1 FROM pg_database WHERE datname = '$db'" | grep -q 1 || \
+        psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres -c "CREATE DATABASE $db;"
+      echo "Database $db: OK"
+    done
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: unifiedvoice
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          ports:
+            - containerPort: 5432
+          env:
+            - name: POSTGRES_USER
+              value: unifiedvoice
+            - name: POSTGRES_PASSWORD
+              value: dev_password
+            - name: POSTGRES_DB
+              value: postgres
+          volumeMounts:
+            - name: pgdata
+              mountPath: /var/lib/postgresql/data
+            - name: init-scripts
+              mountPath: /docker-entrypoint-initdb.d
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "unifiedvoice"]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+      volumes:
+        - name: init-scripts
+          configMap:
+            name: postgres-init
+  volumeClaimTemplates:
+    - metadata:
+        name: pgdata
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: unifiedvoice
+spec:
+  selector:
+    app: postgres
+  ports:
+    - port: 5432
+      targetPort: 5432
+  clusterIP: None

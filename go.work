@@ -1,0 +1,15 @@
+go 1.23
+
+use (
+	./pkg
+	./proto/gen
+	./services/auth
+	./services/storage-svc
+	./services/ingestion
+	./services/orchestrator
+	./services/preprocessing
+	./services/stt-engine
+	./services/transcript
+	./cmd/docs
+	./tests/e2e
+)

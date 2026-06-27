@@ -1,0 +1,10 @@
+.git
+.claude
+bin/
+docs/
+tests/
+deployments/
+*.md
+.keys/
+.env
+cmd/docs/

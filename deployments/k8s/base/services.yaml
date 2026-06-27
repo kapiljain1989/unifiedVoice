@@ -1,0 +1,427 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: auth
+  namespace: unifiedvoice
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: auth
+  template:
+    metadata:
+      labels:
+        app: auth
+    spec:
+      initContainers:
+        - name: wait-postgres
+          image: postgres:16-alpine
+          command: ['sh', '-c', 'until pg_isready -h postgres -U unifiedvoice; do sleep 2; done']
+      containers:
+        - name: auth
+          image: unifiedvoice/auth:latest
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8081
+          env:
+            - name: AUTH_CONFIG_PATH
+              value: /etc/config/config.yaml
+            - name: AUTH_MIGRATIONS_PATH
+              value: /migrations/auth
+          volumeMounts:
+            - name: config
+              mountPath: /etc/config
+            - name: jwt-keys
+              mountPath: /keys
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8081
+            initialDelaySeconds: 5
+            periodSeconds: 5
+      volumes:
+        - name: config
+          configMap:
+            name: auth-config
+        - name: jwt-keys
+          secret:
+            secretName: jwt-keys
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: auth
+  namespace: unifiedvoice
+spec:
+  selector:
+    app: auth
+  ports:
+    - port: 8081
+      targetPort: 8081
+      nodePort: 30081
+  type: NodePort
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: storage-svc
+  namespace: unifiedvoice
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: storage-svc
+  template:
+    metadata:
+      labels:
+        app: storage-svc
+    spec:
+      initContainers:
+        - name: wait-minio
+          image: busybox:1.36
+          command: ['sh', '-c', 'until nc -z minio 9000; do sleep 2; done']
+      containers:
+        - name: storage-svc
+          image: unifiedvoice/storage-svc:latest
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 9050
+          env:
+            - name: STORAGE_CONFIG_PATH
+              value: /etc/config/config.yaml
+          volumeMounts:
+            - name: config
+              mountPath: /etc/config
+          readinessProbe:
+            tcpSocket:
+              port: 9050
+            initialDelaySeconds: 5
+            periodSeconds: 5
+      volumes:
+        - name: config
+          configMap:
+            name: storage-svc-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: storage-svc
+  namespace: unifiedvoice
+spec:
+  selector:
+    app: storage-svc
+  ports:
+    - port: 9050
+      targetPort: 9050
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ingestion
+  namespace: unifiedvoice
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: ingestion
+  template:
+    metadata:
+      labels:
+        app: ingestion
+    spec:
+      initContainers:
+        - name: wait-postgres
+          image: postgres:16-alpine
+          command: ['sh', '-c', 'until pg_isready -h postgres -U unifiedvoice; do sleep 2; done']
+        - name: wait-kafka
+          image: busybox:1.36
+          command: ['sh', '-c', 'until nc -z kafka-0.kafka.unifiedvoice.svc.cluster.local 9092; do sleep 2; done']
+      containers:
+        - name: ingestion
+          image: unifiedvoice/ingestion:latest
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8082
+          env:
+            - name: INGESTION_CONFIG_PATH
+              value: /etc/config/config.yaml
+            - name: INGESTION_MIGRATIONS_PATH
+              value: /migrations/ingestion
+          volumeMounts:
+            - name: config
+              mountPath: /etc/config
+            - name: jwt-keys
+              mountPath: /keys
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8082
+            initialDelaySeconds: 5
+            periodSeconds: 5
+      volumes:
+        - name: config
+          configMap:
+            name: ingestion-config
+        - name: jwt-keys
+          secret:
+            secretName: jwt-keys
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ingestion
+  namespace: unifiedvoice
+spec:
+  selector:
+    app: ingestion
+  ports:
+    - port: 8082
+      targetPort: 8082
+      nodePort: 30082
+  type: NodePort
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orchestrator
+  namespace: unifiedvoice
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: orchestrator
+  template:
+    metadata:
+      labels:
+        app: orchestrator
+    spec:
+      initContainers:
+        - name: wait-postgres
+          image: postgres:16-alpine
+          command: ['sh', '-c', 'until pg_isready -h postgres -U unifiedvoice; do sleep 2; done']
+        - name: wait-kafka
+          image: busybox:1.36
+          command: ['sh', '-c', 'until nc -z kafka-0.kafka.unifiedvoice.svc.cluster.local 9092; do sleep 2; done']
+      containers:
+        - name: orchestrator
+          image: unifiedvoice/orchestrator:latest
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8083
+          env:
+            - name: ORCHESTRATOR_CONFIG_PATH
+              value: /etc/config/config.yaml
+            - name: ORCHESTRATOR_MIGRATIONS_PATH
+              value: /migrations/orchestrator
+          volumeMounts:
+            - name: config
+              mountPath: /etc/config
+            - name: jwt-keys
+              mountPath: /keys
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8083
+            initialDelaySeconds: 5
+            periodSeconds: 5
+      volumes:
+        - name: config
+          configMap:
+            name: orchestrator-config
+        - name: jwt-keys
+          secret:
+            secretName: jwt-keys
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: orchestrator
+  namespace: unifiedvoice
+spec:
+  selector:
+    app: orchestrator
+  ports:
+    - port: 8083
+      targetPort: 8083
+      nodePort: 30083
+  type: NodePort
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: preprocessing
+  namespace: unifiedvoice
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: preprocessing
+  template:
+    metadata:
+      labels:
+        app: preprocessing
+    spec:
+      initContainers:
+        - name: wait-kafka
+          image: busybox:1.36
+          command: ['sh', '-c', 'until nc -z kafka-0.kafka.unifiedvoice.svc.cluster.local 9092; do sleep 2; done']
+      containers:
+        - name: preprocessing
+          image: unifiedvoice/preprocessing:latest
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8084
+          env:
+            - name: PREPROCESSING_CONFIG_PATH
+              value: /etc/config/config.yaml
+          volumeMounts:
+            - name: config
+              mountPath: /etc/config
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8084
+            initialDelaySeconds: 5
+            periodSeconds: 5
+      volumes:
+        - name: config
+          configMap:
+            name: preprocessing-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: preprocessing
+  namespace: unifiedvoice
+spec:
+  selector:
+    app: preprocessing
+  ports:
+    - port: 8084
+      targetPort: 8084
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: stt-engine
+  namespace: unifiedvoice
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: stt-engine
+  template:
+    metadata:
+      labels:
+        app: stt-engine
+    spec:
+      initContainers:
+        - name: wait-kafka
+          image: busybox:1.36
+          command: ['sh', '-c', 'until nc -z kafka-0.kafka.unifiedvoice.svc.cluster.local 9092; do sleep 2; done']
+      containers:
+        - name: stt-engine
+          image: unifiedvoice/stt-engine:latest
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8085
+          env:
+            - name: STT_CONFIG_PATH
+              value: /etc/config/config.yaml
+            - name: OPENAI_API_KEY
+              value: not-needed
+          volumeMounts:
+            - name: config
+              mountPath: /etc/config
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8085
+            initialDelaySeconds: 5
+            periodSeconds: 5
+      volumes:
+        - name: config
+          configMap:
+            name: stt-engine-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: stt-engine
+  namespace: unifiedvoice
+spec:
+  selector:
+    app: stt-engine
+  ports:
+    - port: 8085
+      targetPort: 8085
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: transcript
+  namespace: unifiedvoice
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: transcript
+  template:
+    metadata:
+      labels:
+        app: transcript
+    spec:
+      initContainers:
+        - name: wait-postgres
+          image: postgres:16-alpine
+          command: ['sh', '-c', 'until pg_isready -h postgres -U unifiedvoice; do sleep 2; done']
+        - name: wait-kafka
+          image: busybox:1.36
+          command: ['sh', '-c', 'until nc -z kafka-0.kafka.unifiedvoice.svc.cluster.local 9092; do sleep 2; done']
+      containers:
+        - name: transcript
+          image: unifiedvoice/transcript:latest
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8086
+          env:
+            - name: TRANSCRIPT_CONFIG_PATH
+              value: /etc/config/config.yaml
+            - name: TRANSCRIPT_MIGRATIONS_PATH
+              value: /migrations/transcript
+          volumeMounts:
+            - name: config
+              mountPath: /etc/config
+            - name: jwt-keys
+              mountPath: /keys
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8086
+            initialDelaySeconds: 5
+            periodSeconds: 5
+      volumes:
+        - name: config
+          configMap:
+            name: transcript-config
+        - name: jwt-keys
+          secret:
+            secretName: jwt-keys
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: transcript
+  namespace: unifiedvoice
+spec:
+  selector:
+    app: transcript
+  ports:
+    - port: 8086
+      targetPort: 8086
+      nodePort: 30086
+  type: NodePort

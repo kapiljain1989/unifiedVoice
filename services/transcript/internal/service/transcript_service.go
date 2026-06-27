@@ -1,0 +1,107 @@
+package service
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"go.uber.org/zap"
+
+	"github.com/unifiedvoice/pkg/observability"
+	"github.com/unifiedvoice/services/transcript/internal/domain"
+	"github.com/unifiedvoice/services/transcript/internal/repository"
+)
+
+type transcriptService struct {
+	repo   repository.TranscriptRepository
+	logger *zap.Logger
+}
+
+func NewTranscriptService(repo repository.TranscriptRepository) TranscriptService {
+	return &transcriptService{
+		repo:   repo,
+		logger: observability.Logger().Named("transcript"),
+	}
+}
+
+func (s *transcriptService) Create(ctx context.Context, t *domain.Transcript) error {
+	return s.repo.Create(ctx, t)
+}
+
+func (s *transcriptService) GetByID(ctx context.Context, tenantID, id string) (*domain.Transcript, error) {
+	return s.repo.GetByID(ctx, tenantID, id)
+}
+
+func (s *transcriptService) GetByJobID(ctx context.Context, tenantID, jobID string) (*domain.Transcript, error) {
+	return s.repo.GetByJobID(ctx, tenantID, jobID)
+}
+
+func (s *transcriptService) Update(ctx context.Context, tenantID, id string, req UpdateRequest) (*domain.Transcript, error) {
+	t, err := s.repo.GetByID(ctx, tenantID, id)
+	if err != nil {
+		return nil, fmt.Errorf("fetching transcript: %w", err)
+	}
+
+	if req.Status != nil {
+		s := domain.TranscriptStatus(*req.Status)
+		if s == domain.StatusDraft || s == domain.StatusFinalized {
+			t.Status = s
+		}
+	}
+
+	if req.FullText != nil {
+		t.FullText = *req.FullText
+		t.WordCount = len(strings.Fields(*req.FullText))
+	}
+
+	if len(req.Segments) > 0 {
+		t.Segments = req.Segments
+		var fullText strings.Builder
+		for _, seg := range req.Segments {
+			if fullText.Len() > 0 {
+				fullText.WriteString(" ")
+			}
+			fullText.WriteString(strings.TrimSpace(seg.Text))
+		}
+		t.FullText = fullText.String()
+		t.WordCount = len(strings.Fields(t.FullText))
+	}
+
+	if err := s.repo.Update(ctx, t); err != nil {
+		return nil, fmt.Errorf("updating transcript: %w", err)
+	}
+
+	return t, nil
+}
+
+func (s *transcriptService) List(ctx context.Context, tenantID string, filter ListFilter) ([]domain.Transcript, int, error) {
+	repoFilter := repository.TranscriptFilter{
+		Status:    filter.Status,
+		Language:  filter.Language,
+		Page:      filter.Page,
+		PageSize:  filter.PageSize,
+		SortBy:    filter.SortBy,
+		SortOrder: filter.SortOrder,
+	}
+	return s.repo.ListByTenant(ctx, tenantID, repoFilter)
+}
+
+func (s *transcriptService) Export(ctx context.Context, tenantID, id, format string) ([]byte, string, error) {
+	t, err := s.repo.GetByID(ctx, tenantID, id)
+	if err != nil {
+		return nil, "", fmt.Errorf("fetching transcript: %w", err)
+	}
+
+	switch format {
+	case "txt":
+		return []byte(t.FullText), "text/plain", nil
+	case "srt":
+		return exportSRT(t), "text/srt", nil
+	case "vtt":
+		return exportVTT(t), "text/vtt", nil
+	case "json":
+		return exportJSON(t), "application/json", nil
+	default:
+		return nil, "", fmt.Errorf("unsupported format: %s", format)
+	}
+}

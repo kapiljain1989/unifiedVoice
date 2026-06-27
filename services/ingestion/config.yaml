@@ -1,0 +1,36 @@
+server:
+  port: 8082
+  mode: debug
+
+database:
+  host: localhost
+  port: 5433
+  database: unifiedvoice_ingestion
+  user: unifiedvoice
+  password: dev_password
+  max_conns: 20
+  min_conns: 5
+
+redis:
+  addrs:
+    - localhost:6380
+
+obs:
+  service_name: ingestion
+  environment: dev
+  log_level: info
+
+storage:
+  grpc_addr: localhost:9050
+
+kafka:
+  brokers:
+    - localhost:9094
+  topic: ingestion.jobs.created
+
+jwt:
+  public_key_path: .keys/jwt-public.pem
+  issuer: unifiedvoice
+  audience: unifiedvoice-api
+
+bucket: audio-raw

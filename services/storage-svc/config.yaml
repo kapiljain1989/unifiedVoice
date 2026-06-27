@@ -1,0 +1,18 @@
+server:
+  grpc_port: 9050
+
+minio:
+  endpoint: localhost:9000
+  access_key: minioadmin
+  secret_key: minioadmin
+  use_ssl: false
+
+obs:
+  service_name: storage-svc
+  environment: dev
+  log_level: info
+
+buckets:
+  - audio-raw
+  - audio-processed
+  - transcripts

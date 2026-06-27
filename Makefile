@@ -1,0 +1,184 @@
+.PHONY: setup dev dev-down migrate build test lint clean proto docker-build \
+       docker-build-all kind-up kind-down kind-deploy kind-status kind-logs seed
+
+SERVICES := auth ingestion orchestrator transcript
+ALL_SERVICES := auth storage-svc ingestion orchestrator preprocessing stt-engine transcript
+
+# ──────────────────────────────────────────────────────────
+# Dev environment
+# ──────────────────────────────────────────────────────────
+
+setup:
+	@./scripts/setup-dev.sh
+
+dev:
+	docker compose up -d
+	@echo "Infrastructure running. Start services with: make run-auth"
+
+dev-down:
+	docker compose down
+
+# ──────────────────────────────────────────────────────────
+# Database
+# ──────────────────────────────────────────────────────────
+
+migrate:
+	@for svc in $(SERVICES); do \
+		echo "Migrating unifiedvoice_$$svc..."; \
+		migrate -path migrations/$$svc \
+			-database "postgres://unifiedvoice:dev_password@localhost:5433/unifiedvoice_$$svc?sslmode=disable" \
+			up 2>/dev/null || true; \
+	done
+
+migrate-down:
+	@for svc in $(SERVICES); do \
+		echo "Rolling back unifiedvoice_$$svc..."; \
+		migrate -path migrations/$$svc \
+			-database "postgres://unifiedvoice:dev_password@localhost:5433/unifiedvoice_$$svc?sslmode=disable" \
+			down 1 2>/dev/null || true; \
+	done
+
+# ──────────────────────────────────────────────────────────
+# Build
+# ──────────────────────────────────────────────────────────
+
+build:
+	@for svc in $(SERVICES); do \
+		echo "Building $$svc..."; \
+		go build -o bin/$$svc ./services/$$svc/cmd/server; \
+	done
+	@echo "Building storage-svc..."
+	@go build -o bin/storage-svc ./services/storage-svc/cmd/server
+	@echo "Building preprocessing..."
+	@go build -o bin/preprocessing ./services/preprocessing/cmd/server
+	@echo "Building stt-engine..."
+	@go build -o bin/stt-engine ./services/stt-engine/cmd/server
+
+# ──────────────────────────────────────────────────────────
+# Run
+# ──────────────────────────────────────────────────────────
+
+run-auth:
+	go run ./services/auth/cmd/server
+
+run-storage:
+	go run ./services/storage-svc/cmd/server
+
+run-ingestion:
+	go run ./services/ingestion/cmd/server
+
+run-orchestrator:
+	go run ./services/orchestrator/cmd/server
+
+run-preprocessing:
+	go run ./services/preprocessing/cmd/server
+
+run-stt-engine:
+	go run ./services/stt-engine/cmd/server
+
+run-transcript:
+	go run ./services/transcript/cmd/server
+
+run-docs:
+	@echo "API docs at http://localhost:8090"
+	DOCS_DIR=$(CURDIR)/docs/api go run github.com/unifiedvoice/cmd/docs
+
+# ──────────────────────────────────────────────────────────
+# Test & Lint
+# ──────────────────────────────────────────────────────────
+
+test:
+	go test ./pkg/... ./services/auth/... ./services/ingestion/... ./services/orchestrator/... ./services/preprocessing/... ./services/stt-engine/... ./services/transcript/...
+
+e2e-test:
+	go test -v -count=1 -timeout 300s ./tests/e2e/...
+
+e2e-test-kind:
+	AUTH_URL=http://localhost:30081 \
+	INGESTION_URL=http://localhost:30082 \
+	ORCHESTRATOR_URL=http://localhost:30083 \
+	TRANSCRIPT_URL=http://localhost:30086 \
+	go test -v -count=1 -timeout 300s -run 'Test(Health|Auth|Full|Upload|Pipeline|Job|Transcript)' ./tests/e2e/...
+
+e2e-scale:
+	go test -v -count=1 -timeout 600s -run TestScale ./tests/e2e/...
+
+e2e-scale-kind:
+	AUTH_URL=http://localhost:30081 \
+	INGESTION_URL=http://localhost:30082 \
+	ORCHESTRATOR_URL=http://localhost:30083 \
+	TRANSCRIPT_URL=http://localhost:30086 \
+	go test -v -count=1 -timeout 600s -run TestScale ./tests/e2e/...
+
+lint:
+	@if command -v golangci-lint > /dev/null; then \
+		golangci-lint run ./pkg/... ./services/auth/...; \
+	else \
+		echo "golangci-lint not installed. Install: go install github.com/golangci/golangci-lint/cmd/golangci-lint@latest"; \
+	fi
+
+# ──────────────────────────────────────────────────────────
+# Protobuf
+# ──────────────────────────────────────────────────────────
+
+proto:
+	protoc --proto_path=proto \
+		--go_out=proto/gen --go_opt=paths=source_relative \
+		--go-grpc_out=proto/gen --go-grpc_opt=paths=source_relative \
+		common/v1/common.proto storage/v1/storage.proto ingestion/v1/ingestion.proto \
+		orchestrator/v1/orchestrator.proto events/v1/preprocessing.proto \
+		stt/v1/stt.proto
+
+# ──────────────────────────────────────────────────────────
+# Docker
+# ──────────────────────────────────────────────────────────
+
+docker-build:
+	@for svc in $(SERVICES); do \
+		echo "Building Docker image for $$svc..."; \
+		docker build -t unifiedvoice/$$svc:latest -f services/$$svc/Dockerfile .; \
+	done
+
+docker-build-web:
+	@echo "Building Docker image for web..."
+	docker build -t unifiedvoice/web:latest ./web
+
+docker-build-all: docker-build-web
+	@for svc in $(ALL_SERVICES); do \
+		echo "Building Docker image for $$svc..."; \
+		docker build -t unifiedvoice/$$svc:latest -f services/$$svc/Dockerfile .; \
+	done
+
+# ──────────────────────────────────────────────────────────
+# Kind Cluster
+# ──────────────────────────────────────────────────────────
+
+kind-up:
+	@./scripts/kind-deploy.sh up
+
+kind-down:
+	@./scripts/kind-deploy.sh down
+
+kind-deploy: docker-build-all
+	@./scripts/kind-deploy.sh load-images
+	@./scripts/kind-deploy.sh deploy
+
+kind-status:
+	@./scripts/kind-deploy.sh status
+
+kind-logs:
+	@./scripts/kind-deploy.sh logs $(SVC)
+
+# ──────────────────────────────────────────────────────────
+# Seed
+# ──────────────────────────────────────────────────────────
+
+seed:
+	@./scripts/seed.sh
+
+# ──────────────────────────────────────────────────────────
+# Clean
+# ──────────────────────────────────────────────────────────
+
+clean:
+	rm -rf bin/

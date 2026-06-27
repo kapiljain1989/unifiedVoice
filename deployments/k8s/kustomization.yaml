@@ -1,0 +1,15 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - namespace.yaml
+  # Infrastructure
+  - infra/postgres.yaml
+  - infra/redis.yaml
+  - infra/kafka.yaml
+  - infra/minio.yaml
+  - infra/whisper.yaml
+  # Application
+  - base/configmaps.yaml
+  - base/services.yaml
+  - base/web.yaml

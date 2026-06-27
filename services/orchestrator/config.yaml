@@ -1,0 +1,32 @@
+server:
+  port: 8083
+  mode: debug
+
+database:
+  host: localhost
+  port: 5433
+  database: unifiedvoice_orchestrator
+  user: unifiedvoice
+  password: dev_password
+  max_conns: 20
+  min_conns: 5
+
+obs:
+  service_name: orchestrator
+  environment: dev
+  log_level: info
+
+kafka:
+  brokers:
+    - localhost:9094
+  job_created_topic: ingestion.jobs.created
+  preprocess_done_topic: preprocessing.completed
+  preprocess_failed_topic: preprocessing.failed
+  stt_completed_topic: stt.completed
+  stt_failed_topic: stt.failed
+  group_id: orchestrator
+
+jwt:
+  public_key_path: .keys/jwt-public.pem
+  issuer: unifiedvoice
+  audience: unifiedvoice-api

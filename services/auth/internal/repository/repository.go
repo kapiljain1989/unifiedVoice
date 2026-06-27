@@ -1,0 +1,45 @@
+package repository
+
+import (
+	"context"
+	"time"
+
+	"github.com/unifiedvoice/services/auth/internal/domain"
+)
+
+// UserRepository defines data access for users (Interface Segregation — focused on user operations only).
+type UserRepository interface {
+	Create(ctx context.Context, user *domain.User) error
+	GetByID(ctx context.Context, userID string) (*domain.User, error)
+	GetByEmail(ctx context.Context, email string) (*domain.User, error)
+	Update(ctx context.Context, user *domain.User) error
+}
+
+// OrganizationRepository defines data access for organizations.
+type OrganizationRepository interface {
+	Create(ctx context.Context, org *domain.Organization) error
+	GetByID(ctx context.Context, orgID string) (*domain.Organization, error)
+}
+
+// OrgMemberRepository defines data access for org membership.
+type OrgMemberRepository interface {
+	Add(ctx context.Context, member *domain.OrgMember) error
+	GetByUserAndOrg(ctx context.Context, userID, orgID string) (*domain.OrgMember, error)
+	ListByOrg(ctx context.Context, orgID string) ([]domain.OrgMember, error)
+	ListByUser(ctx context.Context, userID string) ([]domain.OrgMember, error)
+}
+
+// RefreshTokenRepository defines data access for refresh tokens.
+type RefreshTokenRepository interface {
+	Create(ctx context.Context, token *domain.RefreshToken) error
+	GetByHash(ctx context.Context, tokenHash string) (*domain.RefreshToken, error)
+	Revoke(ctx context.Context, tokenID string) error
+	RevokeAllForUser(ctx context.Context, userID string) error
+	DeleteExpired(ctx context.Context, before time.Time) error
+}
+
+// LoginAttemptRepository defines data access for login attempt tracking.
+type LoginAttemptRepository interface {
+	Record(ctx context.Context, attempt *domain.LoginAttempt) error
+	CountRecentFailures(ctx context.Context, email string, since time.Time) (int, error)
+}

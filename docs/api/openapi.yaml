@@ -1,0 +1,1812 @@
+openapi: 3.0.3
+info:
+  title: UnifiedVoice API
+  description: |
+    Enterprise Speech-to-Text & Text-to-Speech Platform.
+
+    ## Architecture
+
+    UnifiedVoice is composed of loosely coupled microservices communicating
+    via REST (client-facing), gRPC (inter-service), and Kafka (event-driven pipelines).
+
+    | Service | Port | Protocol | Purpose |
+    |---------|------|----------|---------|
+    | Auth | 8081 | REST | JWT authentication, user/org management, RBAC |
+    | Ingestion | 8082 | REST | Audio upload, job creation, Kafka event publishing |
+    | Orchestrator | 8083 | REST + Kafka | Pipeline state machine, step dispatch, retry logic |
+    | Preprocessing | 8084 | Kafka | FFmpeg transcoding (16 kHz mono WAV), chunking |
+    | STT Engine | 8085 | Kafka | Speech-to-text via local Whisper (faster-whisper) |
+    | Transcript | 8086 | REST + Kafka | Transcript CRUD, export (SRT/VTT/TXT/JSON) |
+    | Storage | 9050 | gRPC | MinIO wrapper for object storage operations |
+    | Docs | 8090 | REST | This Swagger UI |
+
+    ## Authentication
+    All protected endpoints require a Bearer JWT token in the `Authorization` header.
+    Obtain a token via `POST /v1/auth/login`. Tokens are RS256-signed with a 15-minute TTL.
+
+    ## Standard Response Envelope
+    ```json
+    {
+      "data": { ... },
+      "meta": { "request_id": "req_...", "timestamp": "2026-06-27T12:00:00Z" },
+      "pagination": { "total": 42, "page": 1, "page_size": 20, "total_pages": 3 }
+    }
+    ```
+
+    ## Error Format
+    ```json
+    {
+      "error": { "code": "ERROR_CODE", "message": "..." },
+      "meta": { "request_id": "req_...", "timestamp": "..." }
+    }
+    ```
+
+    ## Kafka Event Topics
+
+    | Topic | Producer | Consumer | Payload (Protobuf) |
+    |-------|----------|----------|--------------------|
+    | `ingestion.jobs.created` | Ingestion | Orchestrator | `JobCreatedEvent` |
+    | `dispatch.preprocessing` | Orchestrator | Preprocessing | `DispatchEvent` |
+    | `dispatch.langdetect` | Orchestrator | Language Detect | `DispatchEvent` |
+    | `dispatch.stt` | Orchestrator | STT Engine | `DispatchEvent` |
+    | `dispatch.diarization` | Orchestrator | Diarization | `DispatchEvent` |
+    | `dispatch.llm` | Orchestrator | LLM Enrichment | `DispatchEvent` |
+    | `dispatch.translation` | Orchestrator | Translation | `DispatchEvent` |
+    | `dispatch.notification` | Orchestrator | Notification | `DispatchEvent` |
+    | `preprocessing.completed` | Preprocessing | Orchestrator | `PreprocessingCompletedEvent` |
+    | `preprocessing.failed` | Preprocessing | Orchestrator | `PreprocessingFailedEvent` |
+    | `stt.completed` | STT Engine | Orchestrator, Transcript | `STTCompletedEvent` |
+    | `stt.failed` | STT Engine | Orchestrator | `STTFailedEvent` |
+
+    ## Pipeline Flow (Quick Pipeline — MVP)
+    ```
+    Upload Audio ──► Ingestion ──► Kafka ──► Orchestrator ──► dispatch.preprocessing
+                                                                      │
+                     Orchestrator ◄── preprocessing.completed ◄── Preprocessing (FFmpeg)
+                         │
+                         └──► dispatch.stt ──► STT Engine (faster-whisper)
+                                                      │
+                     Orchestrator ◄── stt.completed ◄──┘
+                         │                             │
+                    Pipeline COMPLETED       Transcript Service ◄── stt.completed
+                                                      │
+                                              Creates transcript with
+                                              word-level timestamps
+    ```
+
+    ## Pipeline Flow (Standard Pipeline — Full)
+    ```
+    Orchestrator ──► dispatch.preprocessing ──► Preprocessing
+                 ──► dispatch.langdetect    ──► Language Detection (future)
+                 ──► dispatch.stt           ──► STT Engine
+                 ──► dispatch.diarization   ──► Diarization (future)
+                 ──► dispatch.llm           ──► LLM Enrichment (future)
+    ```
+
+    ## Object Storage (MinIO)
+
+    | Bucket | Content |
+    |--------|---------|
+    | `audio-raw` | Original uploaded files |
+    | `audio-processed` | Transcoded WAV 16 kHz mono + chunks |
+    | `transcripts` | Final transcript output |
+
+    ## STT Providers
+
+    | Provider | Model | Deployment | Status |
+    |----------|-------|------------|--------|
+    | faster-whisper | Systran/faster-whisper-base | Local (port 8000) | Active |
+    | faster-whisper | Systran/faster-whisper-small | Local (port 8000) | Available |
+    | faster-whisper | Systran/faster-whisper-large-v3 | Local (port 8000) | Available |
+    | OpenAI | whisper-1 | Cloud API | Configurable |
+  version: 1.2.0
+  contact:
+    name: UnifiedVoice Team
+
+servers:
+  - url: http://localhost:8081
+    description: Auth Service (dev)
+  - url: http://localhost:8082
+    description: Ingestion Service (dev)
+  - url: http://localhost:8083
+    description: Orchestrator Service (dev)
+  - url: http://localhost:8084
+    description: Preprocessing Service (dev, health only)
+  - url: http://localhost:8085
+    description: STT Engine Service (dev, health only)
+  - url: http://localhost:8086
+    description: Transcript Service (dev)
+
+tags:
+  - name: Auth
+    description: Authentication, registration, and token management
+  - name: Users
+    description: User profile management
+  - name: Audio Ingestion
+    description: Upload audio files and manage transcription jobs
+  - name: Pipelines
+    description: Pipeline state machine, step-level progress, and lifecycle management (Orchestrator)
+  - name: Transcripts
+    description: Transcript CRUD, text editing, status management, and multi-format export (SRT, VTT, TXT, JSON)
+  - name: Health
+    description: Liveness and readiness probes (all services)
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: RS256 JWT token obtained from POST /v1/auth/login
+
+  schemas:
+    Meta:
+      type: object
+      properties:
+        request_id:
+          type: string
+          example: req_fd982182-7fe
+        timestamp:
+          type: string
+          format: date-time
+          example: "2026-06-27T12:29:16Z"
+
+    PaginationMeta:
+      type: object
+      properties:
+        total:
+          type: integer
+          example: 42
+        page:
+          type: integer
+          example: 1
+        page_size:
+          type: integer
+          example: 20
+        total_pages:
+          type: integer
+          example: 3
+
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+              enum:
+                - INVALID_INPUT
+                - UNAUTHORIZED
+                - FORBIDDEN
+                - NOT_FOUND
+                - CONFLICT
+                - INTERNAL_ERROR
+            message:
+              type: string
+            details:
+              type: object
+        meta:
+          $ref: '#/components/schemas/Meta'
+
+    # --- Auth Schemas ---
+
+    RegisterRequest:
+      type: object
+      required: [email, password, full_name, organization_name]
+      properties:
+        email:
+          type: string
+          format: email
+          example: admin@acme.com
+        password:
+          type: string
+          format: password
+          minLength: 8
+          example: SecureP@ss123
+        full_name:
+          type: string
+          example: John Smith
+        organization_name:
+          type: string
+          example: Acme Corp
+
+    RegisterResponse:
+      type: object
+      properties:
+        user_id:
+          type: string
+          example: user_2f80b3ad-5c58-40c5-9
+        email:
+          type: string
+          example: admin@acme.com
+        full_name:
+          type: string
+          example: John Smith
+        organization:
+          type: object
+          properties:
+            org_id:
+              type: string
+              example: org_e0798603-fbc0-4f74-9
+            name:
+              type: string
+              example: Acme Corp
+            tenant_id:
+              type: string
+              example: tenant_cf7964b8-84b9-4b93-8
+        role:
+          type: string
+          example: owner
+        created_at:
+          type: string
+          format: date-time
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          example: admin@acme.com
+        password:
+          type: string
+          format: password
+          example: SecureP@ss123
+
+    LoginResponse:
+      type: object
+      properties:
+        access_token:
+          type: string
+          description: RS256 JWT token (15-minute TTL)
+        refresh_token:
+          type: string
+          description: Opaque refresh token (7-day TTL, single-use)
+        token_type:
+          type: string
+          example: Bearer
+        expires_in:
+          type: integer
+          description: Seconds until access token expires
+          example: 900
+        user:
+          type: object
+          properties:
+            user_id:
+              type: string
+            email:
+              type: string
+            full_name:
+              type: string
+
+    RefreshRequest:
+      type: object
+      required: [refresh_token]
+      properties:
+        refresh_token:
+          type: string
+
+    RefreshResponse:
+      type: object
+      properties:
+        access_token:
+          type: string
+        expires_in:
+          type: integer
+          example: 900
+
+    UserProfile:
+      type: object
+      properties:
+        user_id:
+          type: string
+        email:
+          type: string
+        full_name:
+          type: string
+        status:
+          type: string
+          enum: [active, suspended, deactivated]
+
+    UpdateProfileRequest:
+      type: object
+      required: [full_name]
+      properties:
+        full_name:
+          type: string
+
+    # --- Ingestion Schemas ---
+
+    UploadResponse:
+      type: object
+      properties:
+        job_id:
+          type: string
+          example: job_ff5dca75-6991-4b33-b6
+        status:
+          type: string
+          example: queued
+        file_name:
+          type: string
+          example: meeting-recording.wav
+        file_size_bytes:
+          type: integer
+          format: int64
+          example: 160078
+        pipeline:
+          type: string
+          enum: [standard, quick, full]
+          example: standard
+        priority:
+          type: string
+          enum: [critical, high, normal, low]
+          example: normal
+        provider:
+          type: string
+          example: auto
+        language:
+          type: string
+          example: en
+        created_at:
+          type: string
+          format: date-time
+
+    Job:
+      type: object
+      properties:
+        job_id:
+          type: string
+        tenant_id:
+          type: string
+        user_id:
+          type: string
+        status:
+          type: string
+          enum: [queued, processing, completed, failed, cancelled]
+        file_name:
+          type: string
+        file_size_bytes:
+          type: integer
+          format: int64
+        duration_ms:
+          type: integer
+          format: int64
+        codec:
+          type: string
+        sample_rate:
+          type: integer
+        channels:
+          type: integer
+        language:
+          type: string
+        pipeline:
+          type: string
+          enum: [standard, quick, full]
+        priority:
+          type: string
+          enum: [critical, high, normal, low]
+        provider:
+          type: string
+        pipeline_config:
+          $ref: '#/components/schemas/PipelineConfig'
+        error_message:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    PipelineConfig:
+      type: object
+      properties:
+        steps:
+          type: array
+          items:
+            type: string
+          example: [preprocess, langdetect, stt, diarize, llm]
+        diarization:
+          type: boolean
+        expected_speakers:
+          type: integer
+        translation_targets:
+          type: array
+          items:
+            type: string
+        llm_enrichments:
+          type: array
+          items:
+            type: string
+
+    # --- Orchestrator Schemas ---
+
+    JobPipeline:
+      type: object
+      properties:
+        job_id:
+          type: string
+          example: job_ff5dca75-6991-4b33-b6
+        tenant_id:
+          type: string
+          example: tenant_cf7964b8-84b9-4b93-8
+        status:
+          type: string
+          enum: [pending, processing, completed, failed, cancelled]
+          description: |
+            Pipeline lifecycle states:
+            - `pending` — pipeline created, no step dispatched yet
+            - `processing` — at least one step dispatched or in progress
+            - `completed` — all steps finished successfully
+            - `failed` — a step failed after exhausting retries (max 3)
+            - `cancelled` — user cancelled; remaining steps marked `skipped`
+        current_step:
+          type: string
+          enum: [ingestion, preprocessing, language_detection, stt_inference, diarization, llm_enrichment, translation, notification, ""]
+          description: The step currently being processed, or empty string when completed/cancelled
+        progress_percent:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: Percentage of steps completed (only counts `completed` status, not `skipped`)
+          example: 33
+        steps:
+          type: array
+          items:
+            $ref: '#/components/schemas/PipelineStep'
+        priority:
+          type: string
+          enum: [critical, high, normal, low]
+        retry_count:
+          type: integer
+          description: Number of retries attempted so far
+          example: 0
+        max_retries:
+          type: integer
+          description: Maximum retry attempts before marking pipeline as failed
+          example: 3
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        completed_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    PipelineStep:
+      type: object
+      properties:
+        step:
+          type: string
+          enum: [ingestion, preprocessing, language_detection, stt_inference, diarization, llm_enrichment, translation, notification]
+        status:
+          type: string
+          enum: [pending, dispatched, in_progress, completed, failed, skipped]
+          description: |
+            Step lifecycle states:
+            - `pending` — waiting to be dispatched
+            - `dispatched` — event sent to the step's Kafka topic
+            - `in_progress` — step worker acknowledged and processing
+            - `completed` — step finished successfully
+            - `failed` — step encountered an error (may trigger retry)
+            - `skipped` — step was bypassed (e.g., pipeline cancelled)
+        progress_percent:
+          type: integer
+        provider:
+          type: string
+          description: The provider used for this step (e.g., openai, local)
+        model:
+          type: string
+          description: The model used (e.g., whisper-large-v3)
+        duration_ms:
+          type: integer
+          format: int64
+          description: Time taken for this step in milliseconds
+        error_message:
+          type: string
+          description: Error details if the step failed
+        started_at:
+          type: string
+          format: date-time
+          nullable: true
+        completed_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    PipelineSummary:
+      type: object
+      description: Compact pipeline representation used in list responses
+      properties:
+        job_id:
+          type: string
+          example: job_ff5dca75-6991-4b33-b6
+        status:
+          type: string
+          enum: [pending, processing, completed, failed, cancelled]
+        current_step:
+          type: string
+        progress_percent:
+          type: integer
+          example: 33
+        priority:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    CancelResponse:
+      type: object
+      properties:
+        job_id:
+          type: string
+          example: job_ff5dca75-6991-4b33-b6
+        status:
+          type: string
+          example: cancelled
+
+    # --- Transcript Schemas ---
+
+    Transcript:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 59f74004-ba1b-48f0-b142-60ac74eac48f
+        job_id:
+          type: string
+          example: job_eb229947-bb3a-42b8-a1
+        tenant_id:
+          type: string
+          example: tenant_3fa3cd27-fb76-4608-8
+        language:
+          type: string
+          example: en
+        full_text:
+          type: string
+          example: "Hello World, this is a Test of the Unified Voice Transcription Pipeline."
+        segments:
+          type: array
+          items:
+            $ref: '#/components/schemas/TranscriptSegment'
+        provider:
+          type: string
+          description: STT provider used (e.g., openai for Whisper-compatible APIs)
+          example: openai
+        model:
+          type: string
+          description: STT model used
+          example: Systran/faster-whisper-base
+        audio_duration_ms:
+          type: integer
+          format: int64
+          description: Original audio duration in milliseconds
+          example: 4293
+        word_count:
+          type: integer
+          description: Number of words in full_text
+          example: 12
+        confidence:
+          type: number
+          format: double
+          description: Average confidence score across all segments (0.0 - 1.0)
+          example: 0.95
+        status:
+          type: string
+          enum: [draft, finalized]
+          description: |
+            Transcript lifecycle:
+            - `draft` — auto-created from STT output, editable
+            - `finalized` — reviewed and locked by user
+          example: draft
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    TranscriptSegment:
+      type: object
+      properties:
+        index:
+          type: integer
+          description: Zero-based segment index
+          example: 0
+        text:
+          type: string
+          example: " Hello World, this is a Test of the Unified Voice Transcription Pipeline."
+        start_ms:
+          type: integer
+          format: int64
+          description: Segment start time in milliseconds
+          example: 0
+        end_ms:
+          type: integer
+          format: int64
+          description: Segment end time in milliseconds
+          example: 4140
+        confidence:
+          type: number
+          format: double
+          example: 0.95
+        speaker:
+          type: string
+          description: Speaker label (from diarization, if available)
+        language:
+          type: string
+          example: en
+        words:
+          type: array
+          items:
+            $ref: '#/components/schemas/WordTimestamp'
+
+    WordTimestamp:
+      type: object
+      properties:
+        word:
+          type: string
+          example: " Hello"
+        start_ms:
+          type: integer
+          format: int64
+          example: 0
+        end_ms:
+          type: integer
+          format: int64
+          example: 260
+        confidence:
+          type: number
+          format: double
+          example: 0.95
+
+    TranscriptUpdateRequest:
+      type: object
+      description: Update transcript text, segments, or status. All fields are optional.
+      properties:
+        full_text:
+          type: string
+          description: Replace the full transcript text (recalculates word_count)
+        segments:
+          type: array
+          description: Replace segments (also rebuilds full_text from segment texts)
+          items:
+            $ref: '#/components/schemas/TranscriptSegment'
+        status:
+          type: string
+          enum: [draft, finalized]
+          description: Change transcript status
+
+    # --- STT Engine Schemas (internal, for documentation) ---
+
+    STTCompletedEvent:
+      type: object
+      description: Internal Kafka event published by STT Engine on successful transcription
+      properties:
+        job_id:
+          type: string
+        tenant_id:
+          type: string
+        segments:
+          type: array
+          items:
+            $ref: '#/components/schemas/TranscriptSegment'
+        language:
+          type: string
+          example: en
+        provider:
+          type: string
+          example: openai
+        model:
+          type: string
+          example: Systran/faster-whisper-base
+        audio_duration_ms:
+          type: integer
+          format: int64
+        processing_duration_ms:
+          type: integer
+          format: int64
+
+    STTFailedEvent:
+      type: object
+      description: Internal Kafka event published by STT Engine on transcription failure
+      properties:
+        job_id:
+          type: string
+        tenant_id:
+          type: string
+        step:
+          type: string
+          example: stt_inference
+        error_message:
+          type: string
+
+    # --- Preprocessing Schemas (internal, for documentation) ---
+
+    PreprocessingResult:
+      type: object
+      description: Internal result produced by the Preprocessing service (published to Kafka, not exposed via REST)
+      properties:
+        processed_path:
+          type: string
+          description: MinIO object path in `audio-processed` bucket
+          example: tenant_abc/job_123/processed.wav
+        chunks:
+          type: array
+          items:
+            $ref: '#/components/schemas/AudioChunk'
+        total_duration_ms:
+          type: integer
+          format: int64
+          example: 5000
+        sample_rate:
+          type: integer
+          example: 16000
+        channels:
+          type: integer
+          example: 1
+        codec:
+          type: string
+          example: pcm_s16le
+
+    AudioChunk:
+      type: object
+      description: A segment of audio produced by chunking long files (>30 min)
+      properties:
+        index:
+          type: integer
+          example: 0
+        path:
+          type: string
+          description: MinIO object path for this chunk
+          example: tenant_abc/job_123/chunk_000.wav
+        duration_ms:
+          type: integer
+          format: int64
+          example: 1800000
+        start_ms:
+          type: integer
+          format: int64
+          example: 0
+        end_ms:
+          type: integer
+          format: int64
+          example: 1800000
+
+  parameters:
+    PageParam:
+      name: page
+      in: query
+      schema:
+        type: integer
+        default: 1
+        minimum: 1
+    PageSizeParam:
+      name: page_size
+      in: query
+      schema:
+        type: integer
+        default: 20
+        minimum: 1
+        maximum: 100
+    SortByParam:
+      name: sort_by
+      in: query
+      schema:
+        type: string
+        default: created_at
+        enum: [created_at, updated_at, priority, status]
+    SortOrderParam:
+      name: sort_order
+      in: query
+      schema:
+        type: string
+        enum: [asc, desc]
+        default: desc
+
+paths:
+  # ==================== AUTH ====================
+
+  /v1/auth/register:
+    post:
+      tags: [Auth]
+      summary: Register a new user and organization
+      description: |
+        Creates a new user account, organization, and tenant.
+        The registering user becomes the organization owner with all permissions.
+
+        **RBAC Roles:** Owner, Admin, Member, Viewer (15 permissions).
+      operationId: register
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+            example:
+              email: admin@acme.com
+              password: SecureP@ss123
+              full_name: John Smith
+              organization_name: Acme Corp
+      responses:
+        '201':
+          description: User registered successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/RegisterResponse'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '409':
+          description: Email already registered
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /v1/auth/login:
+    post:
+      tags: [Auth]
+      summary: Login and obtain JWT tokens
+      description: |
+        Authenticates with email/password and returns an RS256 JWT access token (15-min TTL)
+        and a single-use refresh token (7-day TTL).
+
+        **Brute-force protection:** Account locked for 15 minutes after 5 failed attempts.
+      operationId: login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/LoginResponse'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '401':
+          description: Invalid credentials or account locked
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /v1/auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Refresh access token
+      description: |
+        Uses a single-use refresh token to obtain a new access token.
+        The refresh token is rotated on each use (old token revoked, new one issued).
+      operationId: refreshToken
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshRequest'
+      responses:
+        '200':
+          description: Token refreshed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/RefreshResponse'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '401':
+          description: Invalid or expired refresh token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /v1/auth/logout:
+    post:
+      tags: [Auth]
+      summary: Logout and revoke all tokens
+      description: Revokes all refresh tokens for the authenticated user.
+      operationId: logout
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Logged out
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      revoked:
+                        type: boolean
+                        example: true
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+
+  # ==================== USERS ====================
+
+  /v1/users/me:
+    get:
+      tags: [Users]
+      summary: Get current user profile
+      operationId: getProfile
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: User profile
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/UserProfile'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+    put:
+      tags: [Users]
+      summary: Update current user profile
+      operationId: updateProfile
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateProfileRequest'
+      responses:
+        '200':
+          description: Profile updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      updated:
+                        type: boolean
+                        example: true
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+
+  # ==================== AUDIO INGESTION ====================
+
+  /v1/audio/upload:
+    post:
+      tags: [Audio Ingestion]
+      summary: Upload audio file for transcription
+      description: |
+        Uploads an audio or video file for transcription processing.
+        The file is stored in MinIO (`audio-raw` bucket) via the Storage gRPC service,
+        a job record is created in PostgreSQL, and a `ingestion.jobs.created` Kafka event
+        is published for the Orchestrator to pick up.
+
+        **Supported formats:** WAV, MP3, FLAC, OGG, M4A, WebM, MP4, WMA
+
+        **Pipeline presets:**
+        - `standard` — preprocess, langdetect, stt, diarize, llm (5 steps)
+        - `quick` — preprocess, stt (2 steps, fastest)
+        - `full` — preprocess, langdetect, stt, diarize, llm, translate (6 steps)
+
+        **What happens after upload:**
+        1. Ingestion publishes `JobCreatedEvent` to Kafka topic `ingestion.jobs.created`
+        2. Orchestrator creates a pipeline with the configured steps
+        3. Orchestrator dispatches `preprocessing` as the first step
+        4. Preprocessing downloads the raw file, transcodes to WAV 16 kHz mono
+        5. Pipeline advances through each step sequentially
+      operationId: uploadAudio
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: Audio/video file (max 5GB)
+                language:
+                  type: string
+                  default: auto
+                  description: ISO 639-1 language code or "auto" for detection
+                  example: en
+                pipeline:
+                  type: string
+                  enum: [standard, quick, full]
+                  default: standard
+                priority:
+                  type: string
+                  enum: [critical, high, normal, low]
+                  default: normal
+                provider:
+                  type: string
+                  default: auto
+                  description: STT provider preference (auto, local, openai, google, azure)
+                diarization:
+                  type: boolean
+                  description: Enable speaker diarization (overrides pipeline default)
+                expected_speakers:
+                  type: integer
+                  minimum: 1
+                  maximum: 20
+                  description: Hint for speaker diarization
+                callback_url:
+                  type: string
+                  format: uri
+                  description: Webhook URL for job completion notification
+      responses:
+        '201':
+          description: Upload accepted, job created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/UploadResponse'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+              example:
+                data:
+                  job_id: job_ff5dca75-6991-4b33-b6
+                  status: queued
+                  file_name: test-sprint3.wav
+                  file_size_bytes: 160078
+                  pipeline: standard
+                  priority: normal
+                  provider: auto
+                  language: en
+                  created_at: "2026-06-27T08:29:16.465615-04:00"
+                meta:
+                  request_id: req_fd982182-7fe
+                  timestamp: "2026-06-27T12:29:16Z"
+        '400':
+          description: Invalid file format or missing file
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /v1/jobs:
+    get:
+      tags: [Audio Ingestion]
+      summary: List transcription jobs
+      description: Returns paginated list of jobs for the authenticated user's tenant.
+      operationId: listJobs
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/PageSizeParam'
+        - $ref: '#/components/parameters/SortByParam'
+        - $ref: '#/components/parameters/SortOrderParam'
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [queued, processing, completed, failed, cancelled]
+        - name: priority
+          in: query
+          schema:
+            type: string
+            enum: [critical, high, normal, low]
+      responses:
+        '200':
+          description: List of jobs
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Job'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+                  pagination:
+                    $ref: '#/components/schemas/PaginationMeta'
+
+  /v1/jobs/{job_id}:
+    get:
+      tags: [Audio Ingestion]
+      summary: Get job details
+      operationId: getJob
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: job_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Job details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Job'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '404':
+          description: Job not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      tags: [Audio Ingestion]
+      summary: Cancel a job
+      description: Cancels a job that is in `queued` or `processing` status. Updates the ingestion-side job record.
+      operationId: cancelJob
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: job_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Job cancelled
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      job_id:
+                        type: string
+                      status:
+                        type: string
+                        example: cancelled
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+
+  # ==================== ORCHESTRATOR — PIPELINES ====================
+
+  /v1/pipelines:
+    get:
+      tags: [Pipelines]
+      summary: List job pipelines
+      description: |
+        Returns a paginated list of pipeline summaries for the authenticated user's tenant.
+        Each entry shows job_id, status, current_step, progress_percent, priority, and timestamps.
+
+        Use `GET /v1/pipelines/{job_id}` for full step-level detail.
+      operationId: listPipelines
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/PageSizeParam'
+        - $ref: '#/components/parameters/SortByParam'
+        - $ref: '#/components/parameters/SortOrderParam'
+        - name: status
+          in: query
+          description: Filter by pipeline status
+          schema:
+            type: string
+            enum: [pending, processing, completed, failed, cancelled]
+      responses:
+        '200':
+          description: List of pipeline summaries
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PipelineSummary'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+                  pagination:
+                    $ref: '#/components/schemas/PaginationMeta'
+              example:
+                data:
+                  - job_id: job_ff5dca75-6991-4b33-b6
+                    status: processing
+                    current_step: language_detection
+                    progress_percent: 33
+                    priority: normal
+                    created_at: "2026-06-27T08:29:16.531852-04:00"
+                    updated_at: "2026-06-27T08:29:17.663798-04:00"
+                meta:
+                  request_id: req_a69a1c34-e5e
+                  timestamp: "2026-06-27T12:31:33Z"
+                pagination:
+                  total: 1
+                  page: 1
+                  page_size: 20
+                  total_pages: 1
+        '401':
+          description: Missing or invalid authentication
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /v1/pipelines/{job_id}:
+    get:
+      tags: [Pipelines]
+      summary: Get pipeline detail
+      description: |
+        Returns full pipeline status with step-level detail including:
+        - Each step's status (pending, dispatched, in_progress, completed, failed, skipped)
+        - Step start/completion timestamps
+        - Provider and model used per step
+        - Error messages for failed steps
+        - Overall progress percentage and retry count
+      operationId: getJobPipeline
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: job_id
+          in: path
+          required: true
+          schema:
+            type: string
+          example: job_ff5dca75-6991-4b33-b6
+      responses:
+        '200':
+          description: Full pipeline status with step detail
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/JobPipeline'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+              example:
+                data:
+                  job_id: job_ff5dca75-6991-4b33-b6
+                  tenant_id: tenant_cf7964b8-84b9-4b93-8
+                  status: processing
+                  current_step: language_detection
+                  progress_percent: 33
+                  steps:
+                    - step: ingestion
+                      status: completed
+                    - step: preprocessing
+                      status: completed
+                      started_at: "2026-06-27T08:29:16.534036-04:00"
+                      completed_at: "2026-06-27T08:29:17.664265-04:00"
+                    - step: language_detection
+                      status: pending
+                    - step: stt_inference
+                      status: pending
+                    - step: diarization
+                      status: pending
+                    - step: llm_enrichment
+                      status: pending
+                  priority: normal
+                  retry_count: 0
+                  max_retries: 3
+                  created_at: "2026-06-27T08:29:16.531852-04:00"
+                  updated_at: "2026-06-27T08:29:17.663798-04:00"
+                  completed_at: null
+                meta:
+                  request_id: req_4d3c5c91-360
+                  timestamp: "2026-06-27T12:29:21Z"
+        '404':
+          description: Pipeline not found for this job_id and tenant
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      tags: [Pipelines]
+      summary: Cancel a pipeline
+      description: |
+        Cancels a running pipeline. Only pipelines in `pending` or `processing` status can be cancelled.
+
+        **Effects:**
+        - Pipeline status set to `cancelled`
+        - All `pending` and `dispatched` steps set to `skipped`
+        - `completed_at` timestamp is recorded
+        - Already-completed steps remain unchanged
+
+        Cancelling a `completed` or `failed` pipeline returns an error.
+      operationId: cancelPipeline
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: job_id
+          in: path
+          required: true
+          schema:
+            type: string
+          example: job_ff5dca75-6991-4b33-b6
+      responses:
+        '200':
+          description: Pipeline cancelled
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CancelResponse'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+              example:
+                data:
+                  job_id: job_ff5dca75-6991-4b33-b6
+                  status: cancelled
+                meta:
+                  request_id: req_bce59fec-572
+                  timestamp: "2026-06-27T12:31:45Z"
+        '400':
+          description: Pipeline cannot be cancelled (already completed or failed)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Pipeline not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  # ==================== TRANSCRIPTS ====================
+
+  /v1/transcripts:
+    get:
+      tags: [Transcripts]
+      summary: List transcripts
+      description: |
+        Returns a paginated list of transcripts for the authenticated user's tenant.
+        Supports filtering by status and language, and sorting by created_at or updated_at.
+      operationId: listTranscripts
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/PageSizeParam'
+        - name: sort_by
+          in: query
+          schema:
+            type: string
+            default: created_at
+            enum: [created_at, updated_at, word_count, confidence]
+        - name: sort_order
+          in: query
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: desc
+        - name: status
+          in: query
+          description: Filter by transcript status
+          schema:
+            type: string
+            enum: [draft, finalized]
+        - name: language
+          in: query
+          description: Filter by detected language
+          schema:
+            type: string
+            example: en
+      responses:
+        '200':
+          description: Paginated list of transcripts
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Transcript'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+                  pagination:
+                    $ref: '#/components/schemas/PaginationMeta'
+              example:
+                data:
+                  - id: 59f74004-ba1b-48f0-b142-60ac74eac48f
+                    job_id: job_eb229947-bb3a-42b8-a1
+                    tenant_id: tenant_3fa3cd27-fb76-4608-8
+                    language: en
+                    full_text: "Hello World, this is a Test of the Unified Voice Transcription Pipeline."
+                    provider: openai
+                    model: Systran/faster-whisper-base
+                    audio_duration_ms: 4293
+                    word_count: 12
+                    confidence: 0.95
+                    status: draft
+                    created_at: "2026-06-27T10:52:56.672156-04:00"
+                    updated_at: "2026-06-27T10:52:56.672156-04:00"
+                pagination:
+                  total: 2
+                  page: 1
+                  page_size: 20
+                  total_pages: 1
+        '401':
+          description: Missing or invalid authentication
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /v1/transcripts/{id}:
+    get:
+      tags: [Transcripts]
+      summary: Get transcript by ID
+      description: |
+        Returns a single transcript with full segment and word-level timestamp data.
+        Includes confidence scores, speaker labels, and audio duration metadata.
+      operationId: getTranscript
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          example: 59f74004-ba1b-48f0-b142-60ac74eac48f
+      responses:
+        '200':
+          description: Full transcript with segments and word timestamps
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Transcript'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+              example:
+                data:
+                  id: 59f74004-ba1b-48f0-b142-60ac74eac48f
+                  job_id: job_eb229947-bb3a-42b8-a1
+                  tenant_id: tenant_3fa3cd27-fb76-4608-8
+                  language: en
+                  full_text: "Hello World, this is a Test of the Unified Voice Transcription Pipeline."
+                  segments:
+                    - index: 0
+                      text: " Hello World, this is a Test of the Unified Voice Transcription Pipeline."
+                      start_ms: 0
+                      end_ms: 4140
+                      confidence: 0.95
+                      language: en
+                      words:
+                        - word: " Hello"
+                          start_ms: 0
+                          end_ms: 260
+                          confidence: 0.95
+                        - word: " World,"
+                          start_ms: 260
+                          end_ms: 620
+                          confidence: 0.95
+                        - word: " this"
+                          start_ms: 1140
+                          end_ms: 1400
+                          confidence: 0.95
+                        - word: " is"
+                          start_ms: 1400
+                          end_ms: 1520
+                          confidence: 0.95
+                        - word: " a"
+                          start_ms: 1520
+                          end_ms: 1660
+                          confidence: 0.95
+                        - word: " Test"
+                          start_ms: 1660
+                          end_ms: 1840
+                          confidence: 0.95
+                        - word: " of"
+                          start_ms: 1840
+                          end_ms: 2080
+                          confidence: 0.95
+                        - word: " the"
+                          start_ms: 2080
+                          end_ms: 2160
+                          confidence: 0.95
+                        - word: " Unified"
+                          start_ms: 2160
+                          end_ms: 2540
+                          confidence: 0.95
+                        - word: " Voice"
+                          start_ms: 2540
+                          end_ms: 2900
+                          confidence: 0.95
+                        - word: " Transcription"
+                          start_ms: 2900
+                          end_ms: 3600
+                          confidence: 0.95
+                        - word: " Pipeline."
+                          start_ms: 3600
+                          end_ms: 4140
+                          confidence: 0.95
+                  provider: openai
+                  model: Systran/faster-whisper-base
+                  audio_duration_ms: 4293
+                  word_count: 12
+                  confidence: 0.95
+                  status: draft
+                  created_at: "2026-06-27T10:52:56.672156-04:00"
+                  updated_at: "2026-06-27T10:52:56.672156-04:00"
+                meta:
+                  request_id: req_31f4d5f4-339
+                  timestamp: "2026-06-27T14:52:18Z"
+        '404':
+          description: Transcript not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    put:
+      tags: [Transcripts]
+      summary: Update transcript
+      description: |
+        Update a transcript's text, segments, or status. All fields are optional.
+
+        **Text editing:** Set `full_text` to replace the plain text (word_count recalculated).
+
+        **Segment editing:** Set `segments` to replace segment data (full_text is rebuilt from segments).
+
+        **Status change:** Set `status` to `finalized` to mark as reviewed, or `draft` to re-open.
+      operationId: updateTranscript
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TranscriptUpdateRequest'
+            examples:
+              finalize:
+                summary: Finalize transcript
+                value:
+                  status: finalized
+              editText:
+                summary: Edit transcript text
+                value:
+                  full_text: "Hello World, this is a test of the Unified Voice transcription pipeline."
+      responses:
+        '200':
+          description: Updated transcript
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Transcript'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400':
+          description: Invalid request body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Transcript not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /v1/transcripts/job/{job_id}:
+    get:
+      tags: [Transcripts]
+      summary: Get transcript by job ID
+      description: |
+        Look up a transcript by its originating job_id. Useful for correlating
+        pipeline jobs with their resulting transcripts.
+      operationId: getTranscriptByJobId
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: job_id
+          in: path
+          required: true
+          schema:
+            type: string
+          example: job_eb229947-bb3a-42b8-a1
+      responses:
+        '200':
+          description: Transcript for the given job
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Transcript'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '404':
+          description: No transcript found for this job_id
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /v1/transcripts/{id}/export:
+    get:
+      tags: [Transcripts]
+      summary: Export transcript
+      description: |
+        Export a transcript in the specified format. Returns the file content directly
+        (not wrapped in the standard JSON envelope).
+
+        **Supported formats:**
+        - `txt` — Plain text (full_text only)
+        - `srt` — SubRip subtitle format with timestamps
+        - `vtt` — WebVTT subtitle format with timestamps
+        - `json` — Full transcript object as indented JSON
+
+        **SRT example:**
+        ```
+        1
+        00:00:00,000 --> 00:00:04,140
+        Hello World, this is a Test of the Unified Voice Transcription Pipeline.
+        ```
+
+        **VTT example:**
+        ```
+        WEBVTT
+
+        00:00:00.000 --> 00:00:04.140
+        Hello World, this is a Test of the Unified Voice Transcription Pipeline.
+        ```
+      operationId: exportTranscript
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: format
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [txt, srt, vtt, json]
+            default: txt
+          description: Export format
+      responses:
+        '200':
+          description: Transcript content in the requested format
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: "Hello World, this is a Test of the Unified Voice Transcription Pipeline."
+            text/srt:
+              schema:
+                type: string
+            text/vtt:
+              schema:
+                type: string
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Transcript'
+        '404':
+          description: Transcript not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  # ==================== HEALTH ====================
+
+  /healthz:
+    get:
+      tags: [Health]
+      summary: Liveness probe
+      description: |
+        Returns 200 if the service process is alive.
+        Available on all services (Auth :8081, Ingestion :8082, Orchestrator :8083, Preprocessing :8084, STT Engine :8085, Transcript :8086).
+      operationId: healthz
+      responses:
+        '200':
+          description: Service is alive
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: UP
+
+  /readyz:
+    get:
+      tags: [Health]
+      summary: Readiness probe
+      description: |
+        Checks all dependencies (PostgreSQL, Redis, MinIO, Kafka as applicable).
+        Returns 503 if any dependency is down.
+      operationId: readyz
+      responses:
+        '200':
+          description: Service and dependencies are ready
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: UP
+                  checks:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name:
+                          type: string
+                          example: postgres
+                        status:
+                          type: string
+                          enum: [UP, DOWN]
+                        latency:
+                          type: string
+                          example: 2.1ms
+        '503':
+          description: One or more dependencies are down

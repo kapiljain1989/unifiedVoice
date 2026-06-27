@@ -1,0 +1,28 @@
+server:
+  port: 8086
+  mode: debug
+
+database:
+  host: localhost
+  port: 5433
+  database: unifiedvoice_transcript
+  user: unifiedvoice
+  password: dev_password
+  max_conns: 20
+  min_conns: 5
+
+obs:
+  service_name: transcript
+  environment: dev
+  log_level: info
+
+kafka:
+  brokers:
+    - localhost:9094
+  completed_topic: stt.completed
+  group_id: transcript
+
+jwt:
+  public_key_path: .keys/jwt-public.pem
+  issuer: unifiedvoice
+  audience: unifiedvoice-api

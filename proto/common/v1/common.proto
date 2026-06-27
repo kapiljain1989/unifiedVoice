@@ -1,0 +1,24 @@
+syntax = "proto3";
+package unifiedvoice.common.v1;
+
+option go_package = "github.com/unifiedvoice/proto/gen/common/v1;commonv1";
+
+message Pagination {
+  int32 page = 1;
+  int32 page_size = 2;
+  string sort_by = 3;
+  string sort_order = 4;
+}
+
+message PaginationMeta {
+  int32 page = 1;
+  int32 page_size = 2;
+  int64 total_items = 3;
+  int32 total_pages = 4;
+}
+
+message ErrorDetail {
+  string code = 1;
+  string message = 2;
+  string field = 3;
+}

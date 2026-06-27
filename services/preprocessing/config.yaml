@@ -1,0 +1,18 @@
+server:
+  port: 8084
+
+obs:
+  service_name: preprocessing
+  environment: dev
+  log_level: info
+
+storage:
+  grpc_addr: localhost:9050
+
+kafka:
+  brokers:
+    - localhost:9094
+  dispatch_topic: dispatch.preprocessing
+  completed_topic: preprocessing.completed
+  failed_topic: preprocessing.failed
+  group_id: preprocessing
