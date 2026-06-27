@@ -46,6 +46,10 @@ func (m *mockPipelineRepo) ListByTenant(ctx context.Context, tenantID string, fi
 	return nil, 0, nil
 }
 
+func (m *mockPipelineRepo) FindStalePipelines(ctx context.Context, updatedBefore time.Time) ([]domain.JobPipeline, error) {
+	return nil, nil
+}
+
 type mockDispatcher struct {
 	dispatched []dispatchCall
 }
@@ -253,6 +257,148 @@ func TestCancelPipeline_AlreadyCompleted_ReturnsError(t *testing.T) {
 	err := svc.CancelPipeline(ctx, "tenant-1", "job-5")
 	if err == nil {
 		t.Fatal("expected error when cancelling completed pipeline")
+	}
+}
+
+func TestHandleStepTimeout_OptionalStep_Skips(t *testing.T) {
+	svc, repo, dispatcher, lifecycle := newTestService()
+	ctx := context.Background()
+
+	startedAt := time.Now().Add(-10 * time.Minute)
+	pipeline := &domain.JobPipeline{
+		JobID:    "job-timeout-1",
+		TenantID: "tenant-1",
+		Status:   domain.PipelineProcessing,
+		Steps: []domain.PipelineStep{
+			{Step: domain.StepPreprocessing, Status: domain.StepCompleted},
+			{Step: domain.StepLangDetect, Status: domain.StepCompleted},
+			{Step: domain.StepSTT, Status: domain.StepCompleted},
+			{Step: domain.StepLLMEnrichment, Status: domain.StepDispatched, StartedAt: &startedAt},
+		},
+		CurrentStep:    domain.StepLLMEnrichment,
+		DispatchParams: map[string]string{"job_id": "job-timeout-1"},
+		CreatedAt:      time.Now().Add(-15 * time.Minute),
+	}
+	repo.pipeline = pipeline
+
+	err := svc.HandleStepTimeout(ctx, "job-timeout-1", "tenant-1", domain.StepLLMEnrichment)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if pipeline.Status != domain.PipelineCompleted {
+		t.Fatalf("expected pipeline completed after optional step skipped, got %s", pipeline.Status)
+	}
+
+	skipped := false
+	for _, step := range pipeline.Steps {
+		if step.Step == domain.StepLLMEnrichment {
+			if step.Status != domain.StepSkipped {
+				t.Fatalf("expected llm_enrichment to be skipped, got %s", step.Status)
+			}
+			skipped = true
+		}
+	}
+	if !skipped {
+		t.Fatal("llm_enrichment step not found")
+	}
+
+	if len(dispatcher.dispatched) != 0 {
+		t.Fatal("should not dispatch after last optional step skipped")
+	}
+
+	if len(lifecycle.events) != 1 {
+		t.Fatalf("expected 1 lifecycle event, got %d", len(lifecycle.events))
+	}
+	if lifecycle.events[0].Status != "completed" {
+		t.Fatalf("expected lifecycle status completed, got %s", lifecycle.events[0].Status)
+	}
+}
+
+func TestHandleStepTimeout_RequiredStep_Fails(t *testing.T) {
+	svc, repo, dispatcher, lifecycle := newTestService()
+	ctx := context.Background()
+
+	startedAt := time.Now().Add(-15 * time.Minute)
+	pipeline := &domain.JobPipeline{
+		JobID:    "job-timeout-2",
+		TenantID: "tenant-1",
+		Status:   domain.PipelineProcessing,
+		Steps: []domain.PipelineStep{
+			{Step: domain.StepPreprocessing, Status: domain.StepCompleted},
+			{Step: domain.StepSTT, Status: domain.StepDispatched, StartedAt: &startedAt},
+		},
+		CurrentStep: domain.StepSTT,
+		RetryCount:  3,
+		MaxRetries:  3,
+		CreatedAt:   time.Now().Add(-20 * time.Minute),
+	}
+	repo.pipeline = pipeline
+
+	err := svc.HandleStepTimeout(ctx, "job-timeout-2", "tenant-1", domain.StepSTT)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if pipeline.Status != domain.PipelineFailed {
+		t.Fatalf("expected pipeline failed for required step timeout, got %s", pipeline.Status)
+	}
+
+	if len(dispatcher.dispatched) != 0 {
+		t.Fatal("should not dispatch after required step timeout with max retries exhausted")
+	}
+
+	if len(lifecycle.events) != 1 {
+		t.Fatalf("expected 1 lifecycle event, got %d", len(lifecycle.events))
+	}
+	if lifecycle.events[0].Status != "failed" {
+		t.Fatalf("expected lifecycle status failed, got %s", lifecycle.events[0].Status)
+	}
+	if lifecycle.events[0].ErrorMessage != "step timed out" {
+		t.Fatalf("expected error 'step timed out', got %s", lifecycle.events[0].ErrorMessage)
+	}
+}
+
+func TestHandleStepTimeout_OptionalStep_AdvancesToNextStep(t *testing.T) {
+	svc, repo, dispatcher, _ := newTestService()
+	ctx := context.Background()
+
+	startedAt := time.Now().Add(-10 * time.Minute)
+	pipeline := &domain.JobPipeline{
+		JobID:    "job-timeout-3",
+		TenantID: "tenant-1",
+		Status:   domain.PipelineProcessing,
+		Steps: []domain.PipelineStep{
+			{Step: domain.StepPreprocessing, Status: domain.StepCompleted},
+			{Step: domain.StepDiarization, Status: domain.StepDispatched, StartedAt: &startedAt},
+			{Step: domain.StepTranslation, Status: domain.StepPending},
+		},
+		CurrentStep:    domain.StepDiarization,
+		DispatchParams: map[string]string{"job_id": "job-timeout-3"},
+		CreatedAt:      time.Now().Add(-15 * time.Minute),
+	}
+	repo.pipeline = pipeline
+
+	err := svc.HandleStepTimeout(ctx, "job-timeout-3", "tenant-1", domain.StepDiarization)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if pipeline.Status != domain.PipelineProcessing {
+		t.Fatalf("expected pipeline still processing, got %s", pipeline.Status)
+	}
+
+	for _, step := range pipeline.Steps {
+		if step.Step == domain.StepDiarization && step.Status != domain.StepSkipped {
+			t.Fatalf("expected diarization skipped, got %s", step.Status)
+		}
+	}
+
+	if len(dispatcher.dispatched) != 1 {
+		t.Fatalf("expected 1 dispatch for next step, got %d", len(dispatcher.dispatched))
+	}
+	if dispatcher.dispatched[0].step != domain.StepTranslation {
+		t.Fatalf("expected dispatch for translation, got %s", dispatcher.dispatched[0].step)
 	}
 }
 

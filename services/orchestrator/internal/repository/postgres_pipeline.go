@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -180,4 +181,42 @@ func (r *PostgresPipelineRepo) ListByTenant(ctx context.Context, tenantID string
 	}
 
 	return pipelines, total, nil
+}
+
+func (r *PostgresPipelineRepo) FindStalePipelines(ctx context.Context, updatedBefore time.Time) ([]domain.JobPipeline, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT job_id, tenant_id, status, steps, COALESCE(current_step, ''),
+			priority, retry_count, max_retries, COALESCE(dispatch_params, '{}'), created_at, updated_at, completed_at
+		FROM job_pipelines
+		WHERE status = 'processing' AND updated_at < $1`,
+		updatedBefore,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("querying stale pipelines: %w", err)
+	}
+	defer rows.Close()
+
+	var pipelines []domain.JobPipeline
+	for rows.Next() {
+		var p domain.JobPipeline
+		var stepsJSON, paramsJSON []byte
+
+		if err := rows.Scan(
+			&p.JobID, &p.TenantID, &p.Status, &stepsJSON, &p.CurrentStep,
+			&p.Priority, &p.RetryCount, &p.MaxRetries, &paramsJSON, &p.CreatedAt, &p.UpdatedAt, &p.CompletedAt,
+		); err != nil {
+			return nil, fmt.Errorf("scanning stale pipeline: %w", err)
+		}
+
+		if err := json.Unmarshal(stepsJSON, &p.Steps); err != nil {
+			return nil, fmt.Errorf("unmarshaling steps: %w", err)
+		}
+		if err := json.Unmarshal(paramsJSON, &p.DispatchParams); err != nil {
+			return nil, fmt.Errorf("unmarshaling dispatch_params: %w", err)
+		}
+
+		pipelines = append(pipelines, p)
+	}
+
+	return pipelines, nil
 }

@@ -1,6 +1,22 @@
 package domain
 
-import "time"
+import (
+	"time"
+)
+
+type StepCfg struct {
+	Timeout  time.Duration
+	Required bool
+}
+
+var StepConfig = map[StepName]StepCfg{
+	StepPreprocessing: {Timeout: 5 * time.Minute, Required: true},
+	StepLangDetect:    {Timeout: 2 * time.Minute, Required: true},
+	StepSTT:           {Timeout: 10 * time.Minute, Required: true},
+	StepDiarization:   {Timeout: 5 * time.Minute, Required: false},
+	StepTranslation:   {Timeout: 5 * time.Minute, Required: false},
+	StepLLMEnrichment: {Timeout: 2 * time.Minute, Required: false},
+}
 
 type StepName string
 
@@ -98,7 +114,7 @@ func (p *JobPipeline) ProgressPercent() int {
 	}
 	completed := 0
 	for _, s := range p.Steps {
-		if s.Status == StepCompleted {
+		if s.Status == StepCompleted || s.Status == StepSkipped {
 			completed++
 		}
 	}

@@ -189,6 +189,53 @@ func (s *orchestratorService) HandleStepFailed(ctx context.Context, jobID, tenan
 	return nil
 }
 
+func (s *orchestratorService) HandleStepTimeout(ctx context.Context, jobID, tenantID string, step domain.StepName) error {
+	cfg, ok := domain.StepConfig[step]
+	if !ok || cfg.Required {
+		return s.HandleStepFailed(ctx, jobID, tenantID, step, "step timed out")
+	}
+
+	pipeline, err := s.repo.GetByID(ctx, tenantID, jobID)
+	if err != nil {
+		return fmt.Errorf("fetching pipeline: %w", err)
+	}
+
+	now := time.Now()
+	for i := range pipeline.Steps {
+		if pipeline.Steps[i].Step == step {
+			pipeline.Steps[i].Status = domain.StepSkipped
+			pipeline.Steps[i].ErrorMessage = "step timed out (optional, skipped)"
+			pipeline.Steps[i].CompletedAt = &now
+			break
+		}
+	}
+
+	s.logger.Warn("optional step timed out, skipping",
+		zap.String("job_id", jobID),
+		zap.String("step", string(step)),
+	)
+
+	next := pipeline.NextPendingStep()
+	if next == nil {
+		return s.completePipeline(ctx, pipeline)
+	}
+
+	pipeline.CurrentStep = *next
+	for i := range pipeline.Steps {
+		if pipeline.Steps[i].Step == *next {
+			pipeline.Steps[i].Status = domain.StepDispatched
+			pipeline.Steps[i].StartedAt = &now
+			break
+		}
+	}
+
+	if err := s.repo.Update(ctx, pipeline); err != nil {
+		return fmt.Errorf("updating pipeline: %w", err)
+	}
+
+	return s.dispatcher.Dispatch(ctx, jobID, tenantID, *next, pipeline.DispatchParams)
+}
+
 func (s *orchestratorService) GetPipeline(ctx context.Context, tenantID, jobID string) (*domain.JobPipeline, error) {
 	return s.repo.GetByID(ctx, tenantID, jobID)
 }
