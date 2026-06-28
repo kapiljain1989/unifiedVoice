@@ -39,7 +39,9 @@ type AuthConfig struct {
 }
 
 type ProviderConfig struct {
-	Type string `mapstructure:"type"`
+	Type    string `mapstructure:"type"`
+	BaseURL string `mapstructure:"base_url"`
+	Model   string `mapstructure:"model"`
 }
 
 func main() {
@@ -103,7 +105,11 @@ func main() {
 	sessionRepo := repository.NewPostgresSessionRepository(pool)
 
 	// Initialize service
-	streamingSvc := service.NewStreamingService(sessionRepo, cfg.Provider.Type)
+	streamingSvc := service.NewStreamingService(sessionRepo, service.ProviderConfig{
+		Type:    cfg.Provider.Type,
+		BaseURL: cfg.Provider.BaseURL,
+		Model:   cfg.Provider.Model,
+	})
 
 	// Set up Gin router
 	gin.SetMode(gin.ReleaseMode)

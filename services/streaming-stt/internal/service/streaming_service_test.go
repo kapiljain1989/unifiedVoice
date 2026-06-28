@@ -41,7 +41,7 @@ func (m *mockSessionRepo) Update(ctx context.Context, s *domain.StreamSession) e
 // TestStartSession_Success tests starting a session with valid parameters
 func TestStartSession_Success(t *testing.T) {
 	repo := &mockSessionRepo{}
-	service := NewStreamingService(repo, "stub")
+	service := NewStreamingService(repo, ProviderConfig{Type: "stub"})
 	ctx := context.Background()
 
 	session, err := service.StartSession(ctx, "tenant_123", "user_456", "en")
@@ -94,7 +94,7 @@ func TestStartSession_RepoError(t *testing.T) {
 	repo := &mockSessionRepo{
 		createErr: errors.New("database connection failed"),
 	}
-	service := NewStreamingService(repo, "stub")
+	service := NewStreamingService(repo, ProviderConfig{Type: "stub"})
 	ctx := context.Background()
 
 	session, err := service.StartSession(ctx, "tenant_123", "user_456", "en")
@@ -115,7 +115,7 @@ func TestStartSession_RepoError(t *testing.T) {
 // TestProcessAudioChunk_PartialResult tests processing a single audio chunk
 func TestProcessAudioChunk_PartialResult(t *testing.T) {
 	repo := &mockSessionRepo{}
-	service := NewStreamingService(repo, "stub")
+	service := NewStreamingService(repo, ProviderConfig{Type: "stub"})
 	ctx := context.Background()
 
 	// Start session
@@ -152,7 +152,7 @@ func TestProcessAudioChunk_PartialResult(t *testing.T) {
 // TestProcessAudioChunk_FinalResult tests processing 5 audio chunks to trigger final result
 func TestProcessAudioChunk_FinalResult(t *testing.T) {
 	repo := &mockSessionRepo{}
-	service := NewStreamingService(repo, "stub")
+	service := NewStreamingService(repo, ProviderConfig{Type: "stub"})
 	ctx := context.Background()
 
 	// Start session
@@ -207,7 +207,7 @@ func TestProcessAudioChunk_FinalResult(t *testing.T) {
 // TestProcessAudioChunk_InvalidSession tests error handling for non-existent session
 func TestProcessAudioChunk_InvalidSession(t *testing.T) {
 	repo := &mockSessionRepo{}
-	service := NewStreamingService(repo, "stub")
+	service := NewStreamingService(repo, ProviderConfig{Type: "stub"})
 	ctx := context.Background()
 
 	audioData := []byte("audio_chunk")
@@ -233,7 +233,7 @@ func TestProcessAudioChunk_InvalidSession(t *testing.T) {
 // TestEndSession_Success tests ending a session successfully
 func TestEndSession_Success(t *testing.T) {
 	repo := &mockSessionRepo{}
-	service := NewStreamingService(repo, "stub")
+	service := NewStreamingService(repo, ProviderConfig{Type: "stub"})
 	ctx := context.Background()
 
 	// Start session
@@ -290,7 +290,7 @@ func TestEndSession_Success(t *testing.T) {
 // TestEndSession_InvalidSession tests error handling for non-existent session
 func TestEndSession_InvalidSession(t *testing.T) {
 	repo := &mockSessionRepo{}
-	service := NewStreamingService(repo, "stub")
+	service := NewStreamingService(repo, ProviderConfig{Type: "stub"})
 	ctx := context.Background()
 
 	sessionEnd, err := service.EndSession(ctx, "invalid_session_id")
@@ -313,7 +313,7 @@ func TestEndSession_RepoError(t *testing.T) {
 	repo := &mockSessionRepo{
 		updateErr: errors.New("database update failed"),
 	}
-	service := NewStreamingService(repo, "stub")
+	service := NewStreamingService(repo, ProviderConfig{Type: "stub"})
 	ctx := context.Background()
 
 	// Start session

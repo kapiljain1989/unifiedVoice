@@ -18,28 +18,34 @@ type sessionState struct {
 	startedTime  time.Time
 }
 
-type StreamingService struct {
-	repo         repository.SessionRepository
-	providerType string
-	sessions     map[string]*sessionState
-	mu           sync.RWMutex
+type ProviderConfig struct {
+	Type    string
+	BaseURL string
+	Model   string
 }
 
-func NewStreamingService(repo repository.SessionRepository, providerType string) *StreamingService {
+type StreamingService struct {
+	repo           repository.SessionRepository
+	providerConfig ProviderConfig
+	sessions       map[string]*sessionState
+	mu             sync.RWMutex
+}
+
+func NewStreamingService(repo repository.SessionRepository, cfg ProviderConfig) *StreamingService {
 	return &StreamingService{
-		repo:         repo,
-		providerType: providerType,
-		sessions:     make(map[string]*sessionState),
+		repo:           repo,
+		providerConfig: cfg,
+		sessions:       make(map[string]*sessionState),
 	}
 }
 
 func (s *StreamingService) StartSession(ctx context.Context, tenantID, userID, language string) (*domain.StreamSession, error) {
-	// Create a new provider instance
 	var provider StreamingSTTProvider
-	if s.providerType == "stub" {
+	switch s.providerConfig.Type {
+	case "whisper":
+		provider = NewWhisperProvider(s.providerConfig.BaseURL, s.providerConfig.Model)
+	default:
 		provider = NewStubProvider()
-	} else {
-		return nil, fmt.Errorf("unknown provider type: %s", s.providerType)
 	}
 
 	// Generate session ID (using UUID in real implementation)
@@ -50,7 +56,7 @@ func (s *StreamingService) StartSession(ctx context.Context, tenantID, userID, l
 		TenantID:     tenantID,
 		UserID:       userID,
 		Language:     language,
-		Provider:     s.providerType,
+		Provider:     s.providerConfig.Type,
 		Model:        "",
 		Status:       domain.SessionActive,
 		DurationMs:   0,

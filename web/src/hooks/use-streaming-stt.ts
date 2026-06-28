@@ -44,10 +44,18 @@ export function useStreamingSTT() {
       });
       mediaStreamRef.current = stream;
 
+      // Create AudioContext during user gesture to avoid suspension
+      const audioContext = new AudioContext({ sampleRate: 16000 });
+      audioContextRef.current = audioContext;
+      if (audioContext.state === "suspended") {
+        await audioContext.resume();
+      }
+
       const token = getAccessToken();
       if (!token) {
         setState((prev) => ({ ...prev, error: "Not authenticated" }));
         stream.getTracks().forEach((t) => t.stop());
+        audioContext.close();
         return;
       }
 
@@ -60,7 +68,7 @@ export function useStreamingSTT() {
 
       ws.onopen = () => {
         setState((prev) => ({ ...prev, isConnected: true }));
-        ws.send(JSON.stringify({ type: "session_config", language }));
+        ws.send(JSON.stringify({ language, sample_rate: 16000, encoding: "pcm_s16le" }));
       };
 
       ws.onmessage = (event) => {
@@ -73,7 +81,7 @@ export function useStreamingSTT() {
               sessionId: msg.session_id,
               isRecording: true,
             }));
-            startAudioCapture(stream, ws);
+            startAudioCapture(stream, ws, audioContext);
             break;
 
           case "partial":
@@ -136,10 +144,7 @@ export function useStreamingSTT() {
     }
   }, []);
 
-  function startAudioCapture(stream: MediaStream, ws: WebSocket) {
-    const audioContext = new AudioContext({ sampleRate: 16000 });
-    audioContextRef.current = audioContext;
-
+  function startAudioCapture(stream: MediaStream, ws: WebSocket, audioContext: AudioContext) {
     const source = audioContext.createMediaStreamSource(stream);
     const processor = audioContext.createScriptProcessor(4096, 1, 1);
     processorRef.current = processor;
