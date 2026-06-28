@@ -1,8 +1,8 @@
 .PHONY: setup dev dev-down migrate build test lint clean proto docker-build \
        docker-build-all kind-up kind-down kind-deploy kind-status kind-logs seed
 
-SERVICES := auth ingestion orchestrator transcript notification
-ALL_SERVICES := auth storage-svc ingestion orchestrator preprocessing stt-engine transcript langdetect diarization translation notification streaming-stt
+SERVICES := auth ingestion orchestrator transcript notification billing analytics admin tts
+ALL_SERVICES := auth storage-svc ingestion orchestrator preprocessing stt-engine transcript langdetect diarization translation notification streaming-stt billing analytics admin tts
 
 # ──────────────────────────────────────────────────────────
 # Dev environment
@@ -53,6 +53,8 @@ build:
 	@go build -o bin/preprocessing ./services/preprocessing/cmd/server
 	@echo "Building stt-engine..."
 	@go build -o bin/stt-engine ./services/stt-engine/cmd/server
+	@echo "Building tts..."
+	@go build -o bin/tts ./services/tts/cmd/server
 
 # ──────────────────────────────────────────────────────────
 # Run
@@ -91,8 +93,20 @@ run-translation:
 run-notification:
 	go run ./services/notification/cmd/server
 
+run-billing:
+	go run ./services/billing/cmd/server
+
+run-analytics:
+	go run ./services/analytics/cmd/server
+
+run-admin:
+	go run ./services/admin/cmd/server
+
 run-streaming-stt:
 	go run ./services/streaming-stt/cmd/server
+
+run-tts:
+	go run ./services/tts/cmd/server
 
 run-docs:
 	@echo "API docs at http://localhost:8090"
@@ -103,7 +117,7 @@ run-docs:
 # ──────────────────────────────────────────────────────────
 
 test:
-	go test ./pkg/... ./services/auth/... ./services/ingestion/... ./services/orchestrator/... ./services/preprocessing/... ./services/stt-engine/... ./services/transcript/... ./services/langdetect/... ./services/diarization/... ./services/translation/... ./services/notification/... ./services/streaming-stt/...
+	go test ./pkg/... ./services/auth/... ./services/ingestion/... ./services/orchestrator/... ./services/preprocessing/... ./services/stt-engine/... ./services/transcript/... ./services/langdetect/... ./services/diarization/... ./services/translation/... ./services/notification/... ./services/streaming-stt/... ./services/billing/... ./services/analytics/... ./services/admin/... ./services/tts/...
 
 e2e-test:
 	go test -v -count=1 -timeout 300s ./tests/e2e/...
@@ -115,7 +129,12 @@ e2e-test-kind:
 	TRANSCRIPT_URL=http://localhost \
 	NOTIFICATION_URL=http://localhost \
 	STREAMING_STT_URL=http://localhost \
-	go test -v -count=1 -timeout 300s -run 'Test(Health|Auth|Full|Upload|Pipeline|Job|Transcript|Standard|Notification|Streaming|Phase2|Ingress)' ./tests/e2e/...
+	BILLING_URL=http://localhost \
+	ANALYTICS_URL=http://localhost \
+	ADMIN_URL=http://localhost \
+	TTS_URL=http://localhost \
+	PG_K8S_NAMESPACE=unifiedvoice \
+	go test -v -count=1 -timeout 300s -run 'Test(Health|Auth|Full|Upload|Pipeline|Job|Transcript|Standard|Notification|Streaming|Phase2|Ingress|Billing|APIKey|Member|Analytics|Admin|TTS)' ./tests/e2e/...
 
 e2e-phase2:
 	go test -v -count=1 -timeout 300s -run 'Test(Standard|FullPipelinePreset|Notification|StreamingSTT|Phase2|MultiplePipeline)' ./tests/e2e/...
@@ -149,7 +168,7 @@ proto:
 		--go-grpc_out=proto/gen --go-grpc_opt=paths=source_relative \
 		common/v1/common.proto storage/v1/storage.proto ingestion/v1/ingestion.proto \
 		orchestrator/v1/orchestrator.proto events/v1/preprocessing.proto \
-		stt/v1/stt.proto
+		stt/v1/stt.proto tts/v1/tts.proto
 
 # ──────────────────────────────────────────────────────────
 # Docker

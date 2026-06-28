@@ -23,6 +23,10 @@ var (
 	translationURL   = envOr("TRANSLATION_URL", "http://localhost:8089")
 	notificationURL  = envOr("NOTIFICATION_URL", "http://localhost:8090")
 	streamingSTTURL  = envOr("STREAMING_STT_URL", "http://localhost:8091")
+	billingURL       = envOr("BILLING_URL", "http://localhost:8092")
+	analyticsURL     = envOr("ANALYTICS_URL", "http://localhost:8093")
+	adminURL         = envOr("ADMIN_URL", "http://localhost:8094")
+	ttsURL           = envOr("TTS_URL", "http://localhost:8095")
 )
 
 var httpClient = &http.Client{Timeout: 30 * time.Second}
@@ -222,6 +226,30 @@ func pollPipeline(t *testing.T, jobID, token string, timeout time.Duration) map[
 	}
 	t.Fatalf("pipeline %s did not complete within %v", jobID, timeout)
 	return nil
+}
+
+func registerSuperAdmin(t *testing.T) string {
+	t.Helper()
+	email := fmt.Sprintf("superadmin-%d@test.com", time.Now().UnixNano())
+	register(t, email, "SuperAdmin123!", "Super Admin", "Admin Org")
+
+	dbUser := envOr("AUTH_DB_USER", "unifiedvoice")
+	dbName := envOr("AUTH_DB_NAME", "unifiedvoice_auth")
+	sql := fmt.Sprintf("UPDATE org_members SET role = 'super_admin' WHERE user_id = (SELECT user_id FROM users WHERE email = '%s')", email)
+
+	var cmd *exec.Cmd
+	if ns := os.Getenv("PG_K8S_NAMESPACE"); ns != "" {
+		pgPod := envOr("PG_K8S_POD", "postgres-0")
+		cmd = exec.Command("kubectl", "exec", "-n", ns, pgPod, "--", "psql", "-U", dbUser, "-d", dbName, "-c", sql)
+	} else {
+		pgContainer := envOr("PG_CONTAINER", "unifiedvoice-postgres-1")
+		cmd = exec.Command("docker", "exec", pgContainer, "psql", "-U", dbUser, "-d", dbName, "-c", sql)
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("failed to set super_admin role: %v\n%s", err, string(out))
+	}
+
+	return login(t, email, "SuperAdmin123!")
 }
 
 func createTestAudio(t *testing.T, text string) string {

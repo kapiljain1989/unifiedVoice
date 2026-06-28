@@ -231,3 +231,224 @@ export interface CreateWebhookRequest {
   events: string[];
   secret: string;
 }
+
+// Billing types — mirrors services/billing/internal/service
+export interface UsageSummaryResponse {
+  tenant_id: string;
+  period: string;
+  usage: Record<string, number>;
+  plan_id: string;
+}
+
+export interface PlanLimits {
+  stt_minutes: number;
+  storage_bytes: number;
+  api_calls: number;
+  streaming_minutes: number;
+  tts_characters: number;
+}
+
+export interface PlanPricing {
+  monthly_price_cents: number;
+  stt_per_minute_cents?: number;
+  storage_per_gb_month_cents?: number;
+}
+
+export interface PlanResponse {
+  plan_id: string;
+  name: string;
+  limits: PlanLimits;
+  pricing: PlanPricing;
+  status: string;
+}
+
+export interface QuotaResource {
+  resource: string;
+  used: number;
+  limit: number;
+  remaining: number;
+  percent: number;
+}
+
+export interface QuotaStatusResponse {
+  tenant_id: string;
+  plan_id: string;
+  period: string;
+  resources: QuotaResource[];
+}
+
+export interface DailyUsageSummary {
+  tenant_id: string;
+  resource: string;
+  period: string;
+  total: number;
+  count: number;
+  updated_at: string;
+}
+
+// Org member types — mirrors services/auth/internal/service
+export interface OrgMember {
+  user_id: string;
+  email: string;
+  full_name: string;
+  role: string;
+  joined_at: string;
+}
+
+// API Key types — mirrors services/auth/internal/domain
+export interface ApiKey {
+  key_id: string;
+  name: string;
+  key_prefix: string;
+  scopes: string[];
+  last_used_at: string | null;
+  expires_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+}
+
+export interface CreateApiKeyResponse {
+  key_id: string;
+  name: string;
+  key_prefix: string;
+  key: string;
+  created_at: string;
+}
+
+// Analytics types — mirrors services/analytics/internal/service
+export interface AnalyticsOverview {
+  total_jobs: number;
+  completed_jobs: number;
+  failed_jobs: number;
+  cancelled_jobs: number;
+  success_rate: number;
+  avg_duration_ms: number;
+}
+
+export interface DailyPipelineStats {
+  day: string;
+  pipeline_type: string;
+  total_jobs: number;
+  completed_jobs: number;
+  failed_jobs: number;
+  cancelled_jobs: number;
+  avg_duration_ms: number;
+}
+
+export interface StepPerformance {
+  step_name: string;
+  total_runs: number;
+  avg_duration_ms: number;
+  p50_duration_ms: number;
+  p95_duration_ms: number;
+  failure_rate: number;
+}
+
+export interface ErrorSummary {
+  error_message: string;
+  count: number;
+  last_seen: string;
+}
+
+// Admin types — mirrors services/admin/internal/domain
+export interface FeatureFlag {
+  id: string;
+  key: string;
+  description: string;
+  enabled: boolean;
+  tenant_id?: string;
+  metadata: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ServiceHealth {
+  name: string;
+  url: string;
+  status: "up" | "down";
+  latency_ms: number;
+  error?: string;
+}
+
+export interface TenantInfo {
+  tenant_id: string;
+  org_name: string;
+  plan_id: string;
+  plan_name: string;
+  stt_minutes_used: number;
+  stt_minutes_limit: number;
+  tts_characters_used: number;
+  tts_characters_limit: number;
+  member_count: number;
+}
+
+export interface SystemConfig {
+  key: string;
+  value: string;
+  description: string;
+  updated_at: string;
+  updated_by: string;
+}
+
+export interface CreateFlagRequest {
+  key: string;
+  description?: string;
+  enabled?: boolean;
+  tenant_id?: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface UpdateFlagRequest {
+  key?: string;
+  description?: string;
+  enabled?: boolean;
+  tenant_id?: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface UpdateConfigRequest {
+  value: string;
+  description?: string;
+}
+
+// TTS domain types
+export interface TTSRequest {
+  id: string;
+  tenant_id: string;
+  user_id: string;
+  job_id?: string;
+  text: string;
+  voice_id: string;
+  language: string;
+  format: string;
+  provider: string;
+  model: string;
+  status: "queued" | "processing" | "completed" | "failed";
+  duration_ms?: number;
+  characters: number;
+  file_path?: string;
+  audio_url?: string;
+  error_message?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Voice {
+  id: string;
+  name: string;
+  language: string;
+  gender: string;
+  provider: string;
+  model: string;
+  is_default: boolean;
+  sample_url?: string;
+  created_at: string;
+}
+
+export interface SynthesizeRequest {
+  text: string;
+  voice_id?: string;
+  language?: string;
+  format?: string;
+  provider?: string;
+}

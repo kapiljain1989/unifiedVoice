@@ -12,10 +12,11 @@ import (
 
 type userServiceImpl struct {
 	userRepo repository.UserRepository
+	orgRepo  repository.OrganizationRepository
 }
 
-func NewUserService(userRepo repository.UserRepository) UserService {
-	return &userServiceImpl{userRepo: userRepo}
+func NewUserService(userRepo repository.UserRepository, orgRepo repository.OrganizationRepository) UserService {
+	return &userServiceImpl{userRepo: userRepo, orgRepo: orgRepo}
 }
 
 func (s *userServiceImpl) GetProfile(ctx context.Context, userID string) (*domain.User, error) {
@@ -48,4 +49,22 @@ func (s *userServiceImpl) ChangePassword(ctx context.Context, userID, oldPasswor
 
 	user.PasswordHash = string(hash)
 	return s.userRepo.Update(ctx, user)
+}
+
+func (s *userServiceImpl) ListAllTenants(ctx context.Context) ([]TenantInfo, error) {
+	repoTenants, err := s.orgRepo.ListAllWithMemberCounts(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	tenants := make([]TenantInfo, len(repoTenants))
+	for i, t := range repoTenants {
+		tenants[i] = TenantInfo{
+			TenantID:    t.TenantID,
+			OrgName:     t.OrgName,
+			Plan:        t.Plan,
+			MemberCount: t.MemberCount,
+		}
+	}
+	return tenants, nil
 }

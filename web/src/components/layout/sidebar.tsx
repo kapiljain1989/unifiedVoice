@@ -8,10 +8,13 @@ import {
   ListTodo,
   FileText,
   Mic,
+  BarChart3,
+  Shield,
   Settings,
   ChevronLeft,
   ChevronRight,
   AudioLines,
+  Volume2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -23,6 +26,9 @@ const navItems = [
   { label: "Jobs", href: "/jobs", icon: ListTodo },
   { label: "Transcripts", href: "/transcripts", icon: FileText },
   { label: "Live", href: "/live", icon: Mic },
+  { label: "TTS", href: "/tts", icon: Volume2 },
+  { label: "Analytics", href: "/analytics", icon: BarChart3 },
+  { label: "Admin", href: "/admin", icon: Shield },
   { label: "Settings", href: "/settings", icon: Settings },
 ];
 

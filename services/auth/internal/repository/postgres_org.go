@@ -49,6 +49,31 @@ func (r *postgresOrgRepo) GetByID(ctx context.Context, orgID string) (*domain.Or
 	return org, nil
 }
 
+func (r *postgresOrgRepo) ListAllWithMemberCounts(ctx context.Context) ([]TenantInfo, error) {
+	query := `
+		SELECT o.tenant_id, o.name, o.plan, COUNT(om.user_id) as member_count
+		FROM organizations o
+		LEFT JOIN org_members om ON o.org_id = om.org_id
+		GROUP BY o.tenant_id, o.name, o.plan
+		ORDER BY o.name`
+
+	rows, err := r.pool.Query(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var tenants []TenantInfo
+	for rows.Next() {
+		var t TenantInfo
+		if err := rows.Scan(&t.TenantID, &t.OrgName, &t.Plan, &t.MemberCount); err != nil {
+			return nil, err
+		}
+		tenants = append(tenants, t)
+	}
+	return tenants, rows.Err()
+}
+
 type postgresOrgMemberRepo struct {
 	pool *pgxpool.Pool
 }
@@ -106,6 +131,37 @@ func (r *postgresOrgMemberRepo) ListByOrg(ctx context.Context, orgID string) ([]
 		members = append(members, m)
 	}
 	return members, rows.Err()
+}
+
+func (r *postgresOrgMemberRepo) UpdateRole(ctx context.Context, userID, orgID, role string) error {
+	query := `UPDATE org_members SET role = $3 WHERE user_id = $1 AND org_id = $2`
+	tag, err := r.pool.Exec(ctx, query, userID, orgID, role)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return apperrors.NotFound("org_member", userID)
+	}
+	return nil
+}
+
+func (r *postgresOrgMemberRepo) Remove(ctx context.Context, userID, orgID string) error {
+	query := `DELETE FROM org_members WHERE user_id = $1 AND org_id = $2`
+	tag, err := r.pool.Exec(ctx, query, userID, orgID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return apperrors.NotFound("org_member", userID)
+	}
+	return nil
+}
+
+func (r *postgresOrgMemberRepo) CountByOrgAndRole(ctx context.Context, orgID, role string) (int, error) {
+	query := `SELECT COUNT(*) FROM org_members WHERE org_id = $1 AND role = $2`
+	var count int
+	err := r.pool.QueryRow(ctx, query, orgID, role).Scan(&count)
+	return count, err
 }
 
 func (r *postgresOrgMemberRepo) ListByUser(ctx context.Context, userID string) ([]domain.OrgMember, error) {

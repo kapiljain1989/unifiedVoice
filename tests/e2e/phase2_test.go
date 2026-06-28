@@ -15,11 +15,14 @@ import (
 )
 
 const (
-	phase2Email    = "e2e-phase2@test.com"
 	phase2Password = "Phase2Test1234!"
 	phase2Name     = "E2E Phase2"
 	phase2Org      = "E2E-Phase2Org"
 )
+
+func uniquePhase2Email() string {
+	return fmt.Sprintf("e2e-phase2-%d@test.com", time.Now().UnixNano())
+}
 
 // pollPipelineSteps polls until at least the expected steps reach completed/dispatched state,
 // or until timeout. Returns the pipeline data regardless of terminal status.
@@ -69,7 +72,7 @@ func pollPipelineSteps(t *testing.T, jobID, token string, expectedSteps []string
 
 func TestStandardPipelinePhase2Steps(t *testing.T) {
 	wavPath := createTestAudio(t, "The quick brown fox jumps over the lazy dog near the river bank")
-	token := register(t, phase2Email, phase2Password, phase2Name, phase2Org)
+	token := register(t, uniquePhase2Email(), phase2Password, phase2Name, phase2Org)
 
 	var jobID string
 
@@ -127,7 +130,7 @@ func TestStandardPipelinePhase2Steps(t *testing.T) {
 
 func TestFullPipelinePhase2Steps(t *testing.T) {
 	wavPath := createTestAudio(t, "Full pipeline test with translation and all enrichments")
-	token := register(t, phase2Email, phase2Password, phase2Name, phase2Org)
+	token := register(t, uniquePhase2Email(), phase2Password, phase2Name, phase2Org)
 
 	var jobID string
 
@@ -177,7 +180,7 @@ func TestFullPipelinePhase2Steps(t *testing.T) {
 // ---------- Notification Service: Webhook CRUD ----------
 
 func TestNotificationWebhookCRUD(t *testing.T) {
-	token := register(t, phase2Email, phase2Password, phase2Name, phase2Org)
+	token := register(t, uniquePhase2Email(), phase2Password, phase2Name, phase2Org)
 	var webhookID string
 
 	t.Run("create_webhook", func(t *testing.T) {
@@ -262,7 +265,7 @@ func TestNotificationWebhookCRUD(t *testing.T) {
 // ---------- Notification Service: Webhook Delivery via Pipeline ----------
 
 func TestNotificationWebhookDelivery(t *testing.T) {
-	token := register(t, phase2Email, phase2Password, phase2Name, phase2Org)
+	token := register(t, uniquePhase2Email(), phase2Password, phase2Name, phase2Org)
 
 	// Start a simple HTTP server to receive webhook deliveries
 	deliveries := make(chan map[string]interface{}, 10)
@@ -357,7 +360,7 @@ func TestNotificationWebhookDelivery(t *testing.T) {
 // ---------- Streaming STT: WebSocket Connection ----------
 
 func TestStreamingSTT(t *testing.T) {
-	token := register(t, phase2Email, phase2Password, phase2Name, phase2Org)
+	token := register(t, uniquePhase2Email(), phase2Password, phase2Name, phase2Org)
 
 	wsURL := strings.Replace(streamingSTTURL, "http://", "ws://", 1) + "/v1/stream/stt?token=" + token
 
@@ -516,7 +519,7 @@ func TestPhase2AuthEnforcement(t *testing.T) {
 // ---------- Notification Webhook Validation ----------
 
 func TestNotificationWebhookValidation(t *testing.T) {
-	token := register(t, phase2Email, phase2Password, phase2Name, phase2Org)
+	token := register(t, uniquePhase2Email(), phase2Password, phase2Name, phase2Org)
 
 	t.Run("missing_url", func(t *testing.T) {
 		resp := doJSON(t, "POST", notificationURL+"/v1/webhooks", map[string]interface{}{
@@ -595,7 +598,7 @@ func TestNotificationMultipleWebhooks(t *testing.T) {
 
 func TestQuickPipelineBaseline(t *testing.T) {
 	wavPath := createTestAudio(t, "Quick pipeline baseline test for Phase 2 e2e verification")
-	token := register(t, phase2Email, phase2Password, phase2Name, phase2Org)
+	token := register(t, uniquePhase2Email(), phase2Password, phase2Name, phase2Org)
 
 	resp := doUpload(t, ingestionURL+"/v1/audio/upload", wavPath, map[string]string{
 		"language": "en",

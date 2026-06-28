@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"time"
 
 	"go.uber.org/zap"
@@ -44,11 +45,12 @@ func (s *orchestratorService) HandleJobCreated(ctx context.Context, event *inges
 		Priority:   event.Priority,
 		MaxRetries: 3,
 		DispatchParams: map[string]string{
-			"job_id":    event.JobId,
-			"tenant_id": event.TenantId,
-			"file_path": event.FilePath,
-			"language":  event.Language,
-			"provider":  event.Provider,
+			"job_id":         event.JobId,
+			"tenant_id":     event.TenantId,
+			"file_path":     event.FilePath,
+			"language":      event.Language,
+			"provider":      event.Provider,
+			"pipeline_type": event.PipelineType,
 		},
 	}
 
@@ -80,6 +82,9 @@ func (s *orchestratorService) HandleStepCompleted(ctx context.Context, jobID, te
 		if pipeline.Steps[i].Step == step {
 			pipeline.Steps[i].Status = domain.StepCompleted
 			pipeline.Steps[i].CompletedAt = &now
+			if pipeline.Steps[i].StartedAt != nil {
+				pipeline.Steps[i].DurationMs = now.Sub(*pipeline.Steps[i].StartedAt).Milliseconds()
+			}
 			break
 		}
 	}
@@ -327,6 +332,22 @@ func (s *orchestratorService) dispatchStep(ctx context.Context, pipeline *domain
 }
 
 func (s *orchestratorService) publishLifecycle(ctx context.Context, pipeline *domain.JobPipeline, status, errMsg string, durationMs int64) {
+	var stepResults []*orchestratorv1.StepResult
+	for _, ps := range pipeline.Steps {
+		stepResults = append(stepResults, &orchestratorv1.StepResult{
+			Step:         string(ps.Step),
+			Status:       string(ps.Status),
+			DurationMs:   ps.DurationMs,
+			Provider:     ps.Provider,
+			ErrorMessage: ps.ErrorMessage,
+		})
+	}
+
+	var audioDurationMs int64
+	if v, ok := pipeline.DispatchParams["audio_duration_ms"]; ok {
+		audioDurationMs, _ = strconv.ParseInt(v, 10, 64)
+	}
+
 	event := &orchestratorv1.JobLifecycleEvent{
 		JobId:           pipeline.JobID,
 		TenantId:        pipeline.TenantID,
@@ -336,6 +357,9 @@ func (s *orchestratorService) publishLifecycle(ctx context.Context, pipeline *do
 		ErrorMessage:    errMsg,
 		TotalDurationMs: durationMs,
 		Timestamp:       timestamppb.Now(),
+		PipelineType:    pipeline.DispatchParams["pipeline_type"],
+		Steps:           stepResults,
+		AudioDurationMs: audioDurationMs,
 	}
 
 	if err := s.lifecycle.PublishLifecycleEvent(ctx, event); err != nil {

@@ -812,3 +812,292 @@ spec:
       targetPort: 8091
 
   type: ClusterIP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: billing
+  namespace: unifiedvoice
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: billing
+  template:
+    metadata:
+      labels:
+        app: billing
+    spec:
+      initContainers:
+        - name: wait-postgres
+          image: postgres:16-alpine
+          command: ['sh', '-c', 'until pg_isready -h postgres -U unifiedvoice; do sleep 2; done']
+        - name: wait-kafka
+          image: busybox:1.36
+          command: ['sh', '-c', 'until nc -z kafka-0.kafka.unifiedvoice.svc.cluster.local 9092; do sleep 2; done']
+      containers:
+        - name: billing
+          image: unifiedvoice/billing:latest
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8092
+          env:
+            - name: BILLING_CONFIG_PATH
+              value: /etc/config/config.yaml
+            - name: BILLING_MIGRATIONS_PATH
+              value: /migrations/billing
+          volumeMounts:
+            - name: config
+              mountPath: /etc/config
+            - name: jwt-keys
+              mountPath: /keys
+              readOnly: true
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8092
+            initialDelaySeconds: 5
+            periodSeconds: 5
+      volumes:
+        - name: config
+          configMap:
+            name: billing-config
+        - name: jwt-keys
+          secret:
+            secretName: jwt-keys
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: billing
+  namespace: unifiedvoice
+spec:
+  selector:
+    app: billing
+  ports:
+    - port: 8092
+      targetPort: 8092
+  type: ClusterIP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: analytics
+  namespace: unifiedvoice
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: analytics
+  template:
+    metadata:
+      labels:
+        app: analytics
+    spec:
+      initContainers:
+        - name: wait-postgres
+          image: postgres:16-alpine
+          command: ['sh', '-c', 'until pg_isready -h postgres -U unifiedvoice; do sleep 2; done']
+        - name: wait-kafka
+          image: busybox:1.36
+          command: ['sh', '-c', 'until nc -z kafka-0.kafka.unifiedvoice.svc.cluster.local 9092; do sleep 2; done']
+      containers:
+        - name: analytics
+          image: unifiedvoice/analytics:latest
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8093
+          env:
+            - name: ANALYTICS_CONFIG_PATH
+              value: /etc/config/config.yaml
+            - name: ANALYTICS_MIGRATIONS_PATH
+              value: /migrations/analytics
+          volumeMounts:
+            - name: config
+              mountPath: /etc/config
+            - name: jwt-keys
+              mountPath: /keys
+              readOnly: true
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8093
+            initialDelaySeconds: 5
+            periodSeconds: 5
+      volumes:
+        - name: config
+          configMap:
+            name: analytics-config
+        - name: jwt-keys
+          secret:
+            secretName: jwt-keys
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: analytics
+  namespace: unifiedvoice
+spec:
+  selector:
+    app: analytics
+  ports:
+    - port: 8093
+      targetPort: 8093
+  type: ClusterIP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: admin
+  namespace: unifiedvoice
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: admin
+  template:
+    metadata:
+      labels:
+        app: admin
+    spec:
+      initContainers:
+        - name: wait-postgres
+          image: postgres:16-alpine
+          command: ['sh', '-c', 'until pg_isready -h postgres -U unifiedvoice; do sleep 2; done']
+      containers:
+        - name: admin
+          image: unifiedvoice/admin:latest
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8094
+          env:
+            - name: ADMIN_CONFIG_PATH
+              value: /etc/config/config.yaml
+            - name: ADMIN_MIGRATIONS_PATH
+              value: /migrations/admin
+          volumeMounts:
+            - name: config
+              mountPath: /etc/config
+            - name: jwt-keys
+              mountPath: /keys
+              readOnly: true
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8094
+            initialDelaySeconds: 5
+            periodSeconds: 5
+      volumes:
+        - name: config
+          configMap:
+            name: admin-config
+        - name: jwt-keys
+          secret:
+            secretName: jwt-keys
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: admin
+  namespace: unifiedvoice
+spec:
+  selector:
+    app: admin
+  ports:
+    - port: 8094
+      targetPort: 8094
+  type: ClusterIP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tts
+  namespace: unifiedvoice
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: tts
+  template:
+    metadata:
+      labels:
+        app: tts
+    spec:
+      initContainers:
+        - name: wait-postgres
+          image: postgres:16-alpine
+          command: ['sh', '-c', 'until pg_isready -h postgres -U unifiedvoice; do sleep 2; done']
+        - name: wait-kafka
+          image: busybox:1.36
+          command: ['sh', '-c', 'until nc -z kafka-0.kafka.unifiedvoice.svc.cluster.local 9092; do sleep 2; done']
+      containers:
+        - name: tts
+          image: unifiedvoice/tts:latest
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8095
+          env:
+            - name: TTS_CONFIG_PATH
+              value: /etc/config/config.yaml
+            - name: TTS_MIGRATIONS_PATH
+              value: /migrations/tts
+          volumeMounts:
+            - name: config
+              mountPath: /etc/config
+            - name: jwt-keys
+              mountPath: /keys
+              readOnly: true
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8095
+            initialDelaySeconds: 5
+            periodSeconds: 5
+      volumes:
+        - name: config
+          configMap:
+            name: tts-config
+        - name: jwt-keys
+          secret:
+            secretName: jwt-keys
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tts
+  namespace: unifiedvoice
+spec:
+  selector:
+    app: tts
+  ports:
+    - port: 8095
+      targetPort: 8095
+  type: ClusterIP

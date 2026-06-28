@@ -40,3 +40,6 @@ jwt:
   audience: unifiedvoice-api
 
 bucket: audio-raw
+
+billing:
+  url: http://localhost:8092

@@ -63,6 +63,8 @@ data:
         - kafka-0.kafka.unifiedvoice.svc.cluster.local:9092
       lifecycle_topic: jobs.lifecycle
       group_id: ingestion-lifecycle
+    billing:
+      url: http://billing:8092
     jwt:
       public_key_path: /keys/jwt-public.pem
       issuer: unifiedvoice
@@ -108,6 +110,8 @@ data:
       diarization_failed_topic: diarization.failed
       translation_completed_topic: translation.completed
       translation_failed_topic: translation.failed
+      tts_completed_topic: tts.completed
+      tts_failed_topic: tts.failed
       group_id: orchestrator
     jwt:
       public_key_path: /keys/jwt-public.pem
@@ -373,3 +377,165 @@ data:
       model: Systran/faster-whisper-base
     max_concurrent_streams: 10
     max_session_duration_seconds: 3600
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: billing-config
+  namespace: unifiedvoice
+data:
+  config.yaml: |
+    server:
+      port: 8092
+    obs:
+      service_name: billing
+      environment: kind
+      log_level: info
+      otlp_endpoint: otel-collector:4317
+    database:
+      host: postgres
+      port: 5432
+      database: unifiedvoice_billing
+      user: unifiedvoice
+      password: dev_password
+      max_conns: 10
+    kafka_consumer:
+      brokers:
+        - kafka-0.kafka.unifiedvoice.svc.cluster.local:9092
+      lifecycle_topic: jobs.lifecycle
+      group_id: billing-lifecycle
+    kafka_producer:
+      brokers:
+        - kafka-0.kafka.unifiedvoice.svc.cluster.local:9092
+      topic: billing.alerts
+    auth:
+      jwt_public_key_path: /keys/jwt-public.pem
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: analytics-config
+  namespace: unifiedvoice
+data:
+  config.yaml: |
+    server:
+      port: 8093
+    obs:
+      service_name: analytics
+      environment: kind
+      log_level: info
+      otlp_endpoint: otel-collector:4317
+    database:
+      host: postgres
+      port: 5432
+      database: unifiedvoice_analytics
+      user: unifiedvoice
+      password: dev_password
+      max_conns: 10
+    kafka_consumer:
+      brokers:
+        - kafka-0.kafka.unifiedvoice.svc.cluster.local:9092
+      lifecycle_topic: jobs.lifecycle
+      group_id: analytics-lifecycle
+    auth:
+      jwt_public_key_path: /keys/jwt-public.pem
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: admin-config
+  namespace: unifiedvoice
+data:
+  config.yaml: |
+    server:
+      port: 8094
+    obs:
+      service_name: admin
+      environment: kind
+      log_level: info
+      otlp_endpoint: otel-collector:4317
+    database:
+      host: postgres
+      port: 5432
+      database: unifiedvoice_admin
+      user: unifiedvoice
+      password: dev_password
+      max_conns: 10
+    auth:
+      jwt_public_key_path: /keys/jwt-public.pem
+    auth_service_url: http://auth:8081
+    billing_service_url: http://billing:8092
+    services:
+      - name: auth
+        url: http://auth:8081
+      - name: ingestion
+        url: http://ingestion:8082
+      - name: orchestrator
+        url: http://orchestrator:8083
+      - name: preprocessing
+        url: http://preprocessing:8084
+      - name: stt-engine
+        url: http://stt-engine:8085
+      - name: transcript
+        url: http://transcript:8086
+      - name: langdetect
+        url: http://langdetect:8087
+      - name: diarization
+        url: http://diarization:8088
+      - name: translation
+        url: http://translation:8089
+      - name: notification
+        url: http://notification:8090
+      - name: streaming-stt
+        url: http://streaming-stt:8091
+      - name: billing
+        url: http://billing:8092
+      - name: analytics
+        url: http://analytics:8093
+      - name: admin
+        url: http://admin:8094
+      - name: tts
+        url: http://tts:8095
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tts-config
+  namespace: unifiedvoice
+data:
+  config.yaml: |
+    server:
+      port: 8095
+    obs:
+      service_name: tts
+      environment: kind
+      log_level: info
+      otlp_endpoint: otel-collector:4317
+    database:
+      host: postgres
+      port: 5432
+      database: unifiedvoice_tts
+      user: unifiedvoice
+      password: dev_password
+      max_conns: 10
+    storage:
+      grpc_addr: storage-svc:9050
+    kafka:
+      brokers:
+        - kafka-0.kafka.unifiedvoice.svc.cluster.local:9092
+      dispatch_topic: dispatch.tts
+      completed_topic: tts.completed
+      failed_topic: tts.failed
+      group_id: tts
+    openai:
+      api_key: "not-needed"
+      model: tts-1
+      base_url: https://api.openai.com
+    piper:
+      base_url: http://piper-tts:5000
+      model: en_US-lessac-medium
+      default_voice: en_US-lessac-medium
+    auth:
+      jwt_public_key_path: /keys/jwt-public.pem
+    provider:
+      type: stub

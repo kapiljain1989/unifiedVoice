@@ -1,6 +1,6 @@
 # UnifiedVoice — Feature Status
 
-> Last updated: 2026-06-27 | API version: 1.3.0
+> Last updated: 2026-06-28 | API version: 1.8.0
 
 ## MVP Batch STT Pipeline
 
@@ -22,6 +22,10 @@ End-to-end audio transcription pipeline: upload audio → preprocess → STT →
 | Translation | 8089 | Done | 6 |
 | Notification | 8090 | Done | 6 |
 | Streaming STT | 8091 | Done | 6 |
+| Billing & Usage | 8092 | Done | 7 |
+| Analytics & Reporting | 8093 | Done | 8 |
+| Admin & Configuration | 8094 | Done | 9 |
+| TTS (Text-to-Speech) | 8095 | Done | 10 |
 
 ### Sprint 1 — Foundation
 
@@ -35,7 +39,7 @@ End-to-end audio transcription pipeline: upload audio → preprocess → STT →
 | Shared HTTP utilities | Done | `pkg/httputil` — response envelope, pagination, error mapping |
 | Shared observability | Done | `pkg/observability` — zap logger, OpenTelemetry tracing |
 | Shared health checks | Done | `pkg/health` — /healthz + /readyz with dependency checks |
-| Auth service | Done | Register, login, refresh, logout, profile CRUD |
+| Auth service | Done | Register, login, refresh, logout, profile CRUD, API keys, org members |
 | JWT RS256 tokens | Done | 15-min access tokens, 7-day refresh with rotation |
 | RBAC roles | Done | Owner, Admin, Member, Viewer (15 permissions) |
 | Docker Compose infra | Done | PostgreSQL 16, Redis 7, Kafka KRaft, MinIO |
@@ -92,7 +96,7 @@ End-to-end audio transcription pipeline: upload audio → preprocess → STT →
 
 | Feature | Status | Details |
 |---------|--------|---------|
-| End-to-end integration tests | Done | 25 tests: auth flow, pipeline E2E, transcript CRUD, exports |
+| End-to-end integration tests | Done | 67 tests: auth, pipeline, transcript, billing, analytics, API keys, members, ingress, scale |
 | Multi-stage Dockerfiles | Done | 7 services — golang:1.23-alpine builder → distroless runtime |
 | Kind cluster deployment | Done | 3-node cluster (1 control + 2 workers), Kustomize manifests |
 | K8s init containers | Done | wait-postgres, wait-kafka, wait-minio for startup ordering |
@@ -130,6 +134,149 @@ Expandable pipeline with language detection, speaker diarization, translation, n
 | K8s deployment | Done | All services in K8s with HPAs, PDBs, ConfigMaps |
 | CI/CD pipeline | Done | Docker build matrix includes all 5 new services |
 
+## Platform Services
+
+Billing, usage tracking, and quota enforcement for multi-tenant resource management.
+
+| Service | Port | Status | Details |
+|---------|------|--------|---------|
+| Billing & Usage | 8092 | Done | Usage tracking, quota enforcement, plan management |
+| Analytics & Reporting | 8093 | Done | Pipeline metrics, step performance, error tracking |
+| Admin & Configuration | 8094 | Done | Feature flags, system health, tenant overview, global config |
+
+### Platform Features
+
+| Feature | Status | Details |
+|---------|--------|---------|
+| Usage recording | Done | Kafka consumer records STT minutes using actual audio duration (not wall-clock pipeline time) |
+| Plan tiers | Done | Free (60 min), Pro (6K min), Enterprise (100K min) seeded |
+| Auto-provisioning | Done | New tenants get free plan automatically |
+| Quota enforcement | Done | Ingestion checks quota before upload (fail-open) |
+| Threshold alerts | Done | Publishes to billing.alerts at 80/90/100% usage |
+| Usage APIs | Done | GET /v1/billing/usage, /usage/daily, /plan, /quota |
+| Internal quota check | Done | POST /internal/v1/billing/check-quota (no auth) |
+| Database migrations | Done | 4 tables: usage_events, usage_summaries, plans, tenant_subscriptions |
+| K8s deployment | Done | Deployment, Service, HPA, PDB, Ingress |
+| E2E tests | Done | 6 tests including full pipeline usage tracking |
+| NGINX Ingress | Done | /v1/billing routes with CORS and rate limiting |
+
+## API Key Management
+
+Programmatic access via API keys — create, list, revoke keys with support for `X-API-Key` header and `Authorization: ApiKey <key>` formats.
+
+### API Key Features
+
+| Feature | Status | Details |
+|---------|--------|---------|
+| Create API key | Done | POST /v1/api-keys — generates `uv_k_` prefixed key, SHA-256 hashed storage |
+| List API keys | Done | GET /v1/api-keys — returns metadata only (no raw key) |
+| Revoke API key | Done | DELETE /v1/api-keys/:key_id — soft-revoke with revoked_at timestamp |
+| API key authentication | Done | X-API-Key header and Authorization: ApiKey header support |
+| Revoked key rejection | Done | Revoked keys return 401 Unauthorized |
+| RBAC permissions | Done | Create/revoke require `api_key:manage` permission |
+| E2E tests | Done | 7 tests: CRUD, auth via both headers, revoked rejection, no-auth |
+| NGINX Ingress | Done | /v1/api-keys routes with CORS and rate limiting |
+| Settings UI | Done | Create form, key table, revoke button, secret-reveal dialog with copy |
+
+## Org Member Management
+
+Organization member management — invite users by email, list members, update roles, remove members with last-owner protection.
+
+### Org Member Features
+
+| Feature | Status | Details |
+|---------|--------|---------|
+| Invite member | Done | POST /v1/members — add existing user by email with role |
+| List members | Done | GET /v1/members — returns user_id, email, full_name, role, joined_at |
+| Update member role | Done | PUT /v1/members/:user_id/role — change role with last-owner guard |
+| Remove member | Done | DELETE /v1/members/:user_id — remove with last-owner guard |
+| RBAC permissions | Done | Invite requires `org:invite`, update/remove require `org:manage` |
+| Valid roles | Done | owner, admin, member, viewer — invite limited to admin/member/viewer |
+| Last-owner protection | Done | Cannot change role of or remove the sole owner |
+| E2E tests | Done | 6 tests: list, invite, update role, remove, no-auth, last-owner guard |
+| NGINX Ingress | Done | /v1/members routes with CORS and rate limiting |
+| Settings UI | Done | Invite form, member table, inline role dropdown, remove with confirmation |
+
+## Analytics & Reporting
+
+Pipeline performance metrics, per-tenant usage insights, step-level analytics, and error tracking.
+
+| Service | Port | Status | Details |
+|---------|------|--------|---------|
+| Analytics | 8093 | Done | Kafka lifecycle consumer + REST analytics API |
+
+### Analytics Features
+
+| Feature | Status | Details |
+|---------|--------|---------|
+| Pipeline event recording | Done | Kafka consumer for completed/failed/cancelled lifecycle events |
+| Daily pipeline stats | Done | Upsert daily aggregation: total, completed, failed, cancelled |
+| Step-level stats | Done | Per-step tracking: runs, duration min/max/avg, failure rate |
+| Overview API | Done | GET /v1/analytics/overview — period summary with success rate |
+| Daily stats API | Done | GET /v1/analytics/pipelines/daily — daily breakdown array |
+| Step performance API | Done | GET /v1/analytics/steps — per-step metrics with P50/P95 |
+| Top errors API | Done | GET /v1/analytics/errors — error frequency with last-seen |
+| Proto enrichment | Done | StepResult message, pipeline_type, audio_duration_ms in lifecycle events |
+| Database migrations | Done | 3 tables: pipeline_events, daily_pipeline_stats, daily_step_stats |
+| K8s deployment | Done | Deployment, Service, HPA, PDB, Ingress |
+| E2E tests | Done | 10 tests: health, empty overview, daily, steps, errors, after-completion, no-auth, success rate, date filter, errors no-auth |
+| NGINX Ingress | Done | /v1/analytics routes with CORS and rate limiting |
+| Analytics UI | Done | Overview cards, daily trend chart, step table, error summary |
+
+## Admin & Configuration
+
+Feature flags, system health aggregation, tenant overview, and global configuration management for super admins.
+
+| Service | Port | Status | Details |
+|---------|------|--------|---------|
+| Admin | 8094 | Done | REST API — feature flags, health grid, tenant list, system config |
+| TTS | 8095 | Done | Text-to-speech synthesis — OpenAI, Piper, stub providers |
+
+### Admin Features
+
+| Feature | Status | Details |
+|---------|--------|---------|
+| Feature flag CRUD | Done | Create, read, update, delete with global/per-tenant scope |
+| System health aggregation | Done | Concurrent /healthz ping to all services with latency tracking |
+| Tenant overview | Done | Read-only view merging auth (org info) + billing (usage) data |
+| System configuration | Done | Key-value store with upsert and audit trail |
+| Super admin RBAC | Done | All endpoints gated with RequireRole("super_admin") |
+| Internal tenant APIs | Done | GET /internal/v1/auth/tenants, GET /internal/v1/billing/tenants/usage |
+| Database migrations | Done | 2 tables: feature_flags, system_configs |
+| K8s deployment | Done | Deployment, Service, HPA, PDB, Ingress |
+| E2E tests | Done | 7 tests: health, aggregation, flags CRUD, no-auth, super_admin, tenants, config |
+| NGINX Ingress | Done | /v1/admin routes with CORS and rate limiting |
+| Admin UI | Done | Tabbed page: health grid, flags table with toggles, tenant table, config editor |
+
+## Text-to-Speech
+
+Speech synthesis service with dual providers (OpenAI TTS, local Piper) and direct REST API.
+
+| Service | Port | Status | Details |
+|---------|------|--------|---------|
+| TTS | 8095 | Done | REST API + Kafka consumer, PostgreSQL, dual providers |
+
+### TTS Features
+
+| Feature | Status | Details |
+|---------|--------|---------|
+| OpenAI TTS provider | Done | tts-1/tts-1-hd models, 6 voices: alloy, echo, fable, onyx, nova, shimmer |
+| Piper provider | Done | Local Piper HTTP API, offline synthesis, default voice en_US-lessac-medium |
+| Stub provider | Done | Generates silent WAV for testing, duration = text length × 50ms |
+| Synthesize endpoint | Done | POST /v1/tts/synthesize — text, voice, language, format selection |
+| Voice listing | Done | GET /v1/tts/voices — filter by provider, language, gender |
+| Request history | Done | GET /v1/tts/requests — paginated list of user's TTS requests |
+| Request detail | Done | GET /v1/tts/requests/:id — single request with audio URL |
+| MinIO audio storage | Done | Synthesized audio uploaded via gRPC storage service |
+| Presigned audio URLs | Done | Generated for completed requests |
+| Kafka pipeline | Done | Consumes dispatch.tts, publishes tts.completed/tts.failed |
+| Orchestrator integration | Done | StepTTS in pipeline, 5-min timeout, optional step |
+| Output formats | Done | MP3, WAV, Opus, AAC, FLAC |
+| Database migrations | Done | 2 tables: tts_requests, voices (7 seed voices) |
+| K8s deployment | Done | Deployment, Service, HPA, PDB, Ingress |
+| E2E tests | Done | 6 tests: health, auth, voices, synthesize, request list, request detail |
+| TTS Playground UI | Done | Text input, voice/format/language selectors, audio player, request history |
+
 ---
 
 ## Kafka Topics
@@ -154,6 +301,11 @@ Expandable pipeline with language detection, speaker diarization, translation, n
 | `diarization.failed` | Diarization | Orchestrator | `DiarizationFailedEvent` |
 | `translation.completed` | Translation | Orchestrator | `TranslationCompletedEvent` |
 | `translation.failed` | Translation | Orchestrator | `TranslationFailedEvent` |
+| `jobs.lifecycle` | Orchestrator | Billing, Notification, Ingestion, Analytics | `JobLifecycleEvent` |
+| `dispatch.tts` | Orchestrator | TTS | `DispatchEvent` |
+| `tts.completed` | TTS | Orchestrator | `TTSCompletedEvent` |
+| `tts.failed` | TTS | Orchestrator | `TTSFailedEvent` |
+| `billing.alerts` | Billing | — (future) | `QuotaAlert` (JSON) |
 
 ## REST API Summary
 
@@ -165,6 +317,13 @@ Expandable pipeline with language detection, speaker diarization, translation, n
 | POST | `/v1/auth/logout` | Auth | Revoke all tokens |
 | GET | `/v1/users/me` | Auth | Get profile |
 | PUT | `/v1/users/me` | Auth | Update profile |
+| POST | `/v1/api-keys` | Auth | Create API key |
+| GET | `/v1/api-keys` | Auth | List API keys |
+| DELETE | `/v1/api-keys/:key_id` | Auth | Revoke API key |
+| POST | `/v1/members` | Auth | Invite member by email |
+| GET | `/v1/members` | Auth | List org members |
+| PUT | `/v1/members/:user_id/role` | Auth | Update member role |
+| DELETE | `/v1/members/:user_id` | Auth | Remove member |
 | POST | `/v1/audio/upload` | Ingestion | Upload audio file |
 | GET | `/v1/jobs` | Ingestion | List jobs |
 | GET | `/v1/jobs/:id` | Ingestion | Get job detail |
@@ -182,6 +341,29 @@ Expandable pipeline with language detection, speaker diarization, translation, n
 | DELETE | `/v1/webhooks/:id` | Notification | Delete webhook |
 | GET | `/v1/webhooks/:id/deliveries` | Notification | Get delivery log |
 | WS | `/v1/stream/stt?token=JWT` | Streaming STT | Real-time speech-to-text WebSocket |
+| GET | `/v1/billing/usage` | Billing | Usage summary by period |
+| GET | `/v1/billing/usage/daily` | Billing | Daily usage breakdown |
+| GET | `/v1/billing/plan` | Billing | Current plan and limits |
+| GET | `/v1/billing/quota` | Billing | Per-resource quota status |
+| POST | `/internal/v1/billing/check-quota` | Billing | Internal quota check (no auth) |
+| GET | `/v1/analytics/overview` | Analytics | Period summary with success rate |
+| GET | `/v1/analytics/pipelines/daily` | Analytics | Daily pipeline stats breakdown |
+| GET | `/v1/analytics/steps` | Analytics | Step performance metrics |
+| GET | `/v1/analytics/errors` | Analytics | Top errors with counts |
+| GET | `/v1/admin/health` | Admin | Aggregated service health (super_admin) |
+| GET | `/v1/admin/tenants` | Admin | Tenant list with plan and usage (super_admin) |
+| GET | `/v1/admin/flags` | Admin | List feature flags (super_admin) |
+| POST | `/v1/admin/flags` | Admin | Create feature flag (super_admin) |
+| PUT | `/v1/admin/flags/:id` | Admin | Update feature flag (super_admin) |
+| DELETE | `/v1/admin/flags/:id` | Admin | Delete feature flag (super_admin) |
+| GET | `/v1/admin/config` | Admin | List system configs (super_admin) |
+| PUT | `/v1/admin/config/:key` | Admin | Update system config (super_admin) |
+| GET | `/internal/v1/auth/tenants` | Auth | Internal tenant listing (no auth) |
+| GET | `/internal/v1/billing/tenants/usage` | Billing | Internal tenant usage (no auth) |
+| POST | `/v1/tts/synthesize` | TTS | Submit text for speech synthesis |
+| GET | `/v1/tts/voices` | TTS | List available voices |
+| GET | `/v1/tts/requests` | TTS | List user's TTS requests (paginated) |
+| GET | `/v1/tts/requests/:id` | TTS | Get specific TTS request |
 
 ## STT Providers
 
@@ -191,6 +373,15 @@ Expandable pipeline with language detection, speaker diarization, translation, n
 | faster-whisper | Systran/faster-whisper-small | Local (port 8000) | Higher accuracy |
 | faster-whisper | Systran/faster-whisper-large-v3 | Local (port 8000) | Best accuracy |
 | OpenAI | whisper-1 | Cloud API | Requires OPENAI_API_KEY |
+
+## TTS Providers
+
+| Provider | Model | Deployment | Notes |
+|----------|-------|------------|-------|
+| OpenAI | tts-1 | Cloud API | Fast synthesis, 6 voices |
+| OpenAI | tts-1-hd | Cloud API | Higher quality synthesis |
+| Piper | en_US-lessac-medium | Local HTTP API | Offline synthesis |
+| Stub | stub | In-process | Silent WAV for testing |
 
 ## Infrastructure
 
@@ -218,14 +409,18 @@ Expandable pipeline with language detection, speaker diarization, translation, n
 
 | Database | Service | Key Tables |
 |----------|---------|------------|
-| unifiedvoice_auth | Auth | users, organizations, org_members, refresh_tokens |
+| unifiedvoice_auth | Auth | users, organizations, org_members, refresh_tokens, login_attempts, api_keys, auth_audit_log |
 | unifiedvoice_ingestion | Ingestion | jobs |
-| unifiedvoice_orchestrator | Orchestrator | pipelines |
+| unifiedvoice_orchestrator | Orchestrator | job_pipelines, job_step_log |
 | unifiedvoice_transcript | Transcript | transcripts |
 | unifiedvoice_diarization | Diarization | diarization_results |
 | unifiedvoice_translation | Translation | translations |
 | unifiedvoice_notification | Notification | webhook_registrations, webhook_deliveries |
+| unifiedvoice_billing | Billing | usage_events, usage_summaries, plans, tenant_subscriptions |
 | unifiedvoice_streaming | Streaming STT | streaming_sessions |
+| unifiedvoice_analytics | Analytics | pipeline_events, daily_pipeline_stats, daily_step_stats |
+| unifiedvoice_admin | Admin | feature_flags, system_configs |
+| unifiedvoice_tts | TTS | tts_requests, voices |
 
 ## Frontend UI
 
@@ -242,17 +437,28 @@ Next.js 16 App Router with React 19, shadcn/ui, Tailwind CSS 4, Zustand 5, TanSt
 | Transcripts | `/transcripts` | Done | Paginated transcript list |
 | Transcript Detail | `/transcripts/[id]` | Done | Text editor, segment viewer, SRT/VTT/TXT/JSON export |
 | Settings — Profile | `/settings/profile` | Done | User profile CRUD |
+| Settings — Members | `/settings/members` | Done | Invite members, role management, remove with confirmation |
 | Settings — Webhooks | `/settings/webhooks` | Done | Create/list/delete webhooks, delivery log viewer |
+| Settings — Billing | `/settings/billing` | Done | Plan info, quota usage bars, usage summary |
+| Settings — API Keys | `/settings/api-keys` | Done | Create/list/revoke keys, secret-reveal dialog with copy |
 | Live Transcription | `/live` | Done | Mic capture, WebSocket streaming, real-time transcript display |
+| Analytics | `/analytics` | Done | Overview cards, daily trend chart, step performance table, error summary |
+| TTS Playground | `/tts` | Done | Text input, voice/format/language selectors, audio player, request history |
+| Admin | `/admin` | Done | System health grid, feature flags, tenant overview, config editor (super_admin) |
 
 ### Frontend Features
 
 | Feature | Status | Details |
 |---------|--------|---------|
 | JWT auth with refresh | Done | Axios interceptor, automatic token rotation |
-| API proxy rewrites | Done | Next.js rewrites to backend services (auth, ingestion, orchestrator, transcript, notification) |
+| API proxy rewrites | Done | Next.js rewrites to backend services (auth, ingestion, orchestrator, transcript, notification, billing, analytics, api-keys, members, tts) |
 | Pipeline step viewer | Done | Visual step-by-step progress with labels for all enrichment steps |
 | Webhook management UI | Done | CRUD + event selection (job.created, job.completed, job.failed, pipeline.completed) |
 | Webhook delivery log | Done | Per-webhook delivery history with status, HTTP code, latency |
 | Live mic transcription | Done | Browser MediaRecorder → WebSocket → real-time partial + final results |
-| Responsive sidebar | Done | Collapsible desktop sidebar + mobile sheet, 6 nav items |
+| Billing settings UI | Done | Current plan card, quota usage progress bars, usage period summary |
+| API key management UI | Done | Create form, key table with status badges, revoke, secret-reveal dialog |
+| Member management UI | Done | Invite by email, inline role dropdown, remove with confirmation dialog |
+| STT quota dashboard card | Done | 5th stat card on dashboard showing STT quota usage |
+| Analytics dashboard UI | Done | Recharts bar chart, overview cards, step table, error list |
+| Responsive sidebar | Done | Collapsible desktop sidebar + mobile sheet, 8 nav items |

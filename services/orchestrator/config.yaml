@@ -34,6 +34,8 @@ kafka:
   diarization_failed_topic: diarization.failed
   translation_completed_topic: translation.completed
   translation_failed_topic: translation.failed
+  tts_completed_topic: tts.completed
+  tts_failed_topic: tts.failed
   group_id: orchestrator
 
 jwt:

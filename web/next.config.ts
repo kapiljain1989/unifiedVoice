@@ -32,6 +32,38 @@ const nextConfig: NextConfig = {
         source: "/api/webhooks/:path*",
         destination: `${process.env.API_NOTIFICATION_URL || "http://localhost:8090"}/v1/webhooks/:path*`,
       },
+      {
+        source: "/api/billing/:path*",
+        destination: `${process.env.API_BILLING_URL || "http://localhost:8092"}/v1/billing/:path*`,
+      },
+      {
+        source: "/api/members",
+        destination: `${process.env.API_AUTH_URL || "http://localhost:8081"}/v1/members`,
+      },
+      {
+        source: "/api/members/:path*",
+        destination: `${process.env.API_AUTH_URL || "http://localhost:8081"}/v1/members/:path*`,
+      },
+      {
+        source: "/api/api-keys",
+        destination: `${process.env.API_AUTH_URL || "http://localhost:8081"}/v1/api-keys`,
+      },
+      {
+        source: "/api/api-keys/:path*",
+        destination: `${process.env.API_AUTH_URL || "http://localhost:8081"}/v1/api-keys/:path*`,
+      },
+      {
+        source: "/api/analytics/:path*",
+        destination: `${process.env.API_ANALYTICS_URL || "http://localhost:8093"}/v1/analytics/:path*`,
+      },
+      {
+        source: "/api/admin/:path*",
+        destination: `${process.env.API_ADMIN_URL || "http://localhost:8094"}/v1/admin/:path*`,
+      },
+      {
+        source: "/api/tts/:path*",
+        destination: `${process.env.API_TTS_URL || "http://localhost:8095"}/v1/tts/:path*`,
+      },
     ];
   },
 };

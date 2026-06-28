@@ -125,12 +125,13 @@ func main() {
 		userRepo, orgRepo, memberRepo, tokenRepo, attemptRepo,
 		jwtIssuer, jwtValidator,
 	)
-	userService := service.NewUserService(userRepo)
+	userService := service.NewUserService(userRepo, orgRepo)
 	apiKeyService := service.NewAPIKeyService(apiKeyRepo, memberRepo, userRepo, orgRepo)
 	apiKeyValidator := service.NewAPIKeyValidator(apiKeyRepo, memberRepo, userRepo, orgRepo)
+	memberService := service.NewOrgMemberService(memberRepo, userRepo)
 
 	// Handler layer — depends on service interfaces (Dependency Inversion)
-	httpHandler := handler.NewHTTPHandler(authService, userService, apiKeyService)
+	httpHandler := handler.NewHTTPHandler(authService, userService, apiKeyService, memberService)
 
 	// Health checks
 	healthRegistry := health.NewRegistry()

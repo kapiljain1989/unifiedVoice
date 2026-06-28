@@ -1,0 +1,53 @@
+server:
+  port: 8094
+
+obs:
+  service_name: admin
+  environment: dev
+  log_level: info
+
+database:
+  host: localhost
+  port: 5433
+  user: unifiedvoice
+  password: dev_password
+  database: unifiedvoice_admin
+  max_conns: 10
+
+auth:
+  jwt_public_key_path: .keys/jwt-public.pem
+
+auth_service_url: http://localhost:8081
+billing_service_url: http://localhost:8092
+
+services:
+  - name: auth
+    url: http://localhost:8081
+  - name: ingestion
+    url: http://localhost:8082
+  - name: orchestrator
+    url: http://localhost:8083
+  - name: preprocessing
+    url: http://localhost:8084
+  - name: stt-engine
+    url: http://localhost:8085
+  - name: transcript
+    url: http://localhost:8086
+  - name: langdetect
+    url: http://localhost:8087
+  - name: diarization
+    url: http://localhost:8088
+  - name: translation
+    url: http://localhost:8089
+  - name: notification
+    url: http://localhost:8090
+  - name: streaming-stt
+    url: http://localhost:8091
+  - name: billing
+    url: http://localhost:8092
+  - name: analytics
+    url: http://localhost:8093
+  - name: admin
+    url: http://localhost:8094
+  - name: tts
+    url: http://localhost:8095

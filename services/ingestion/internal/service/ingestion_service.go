@@ -29,10 +29,11 @@ type EventPublisher interface {
 }
 
 type ingestionService struct {
-	jobRepo   repository.JobRepository
-	uploader  FileUploader
-	publisher EventPublisher
-	bucket    string
+	jobRepo      repository.JobRepository
+	uploader     FileUploader
+	publisher    EventPublisher
+	quotaChecker QuotaChecker
+	bucket       string
 }
 
 func NewIngestionService(
@@ -40,17 +41,35 @@ func NewIngestionService(
 	uploader FileUploader,
 	publisher EventPublisher,
 	bucket string,
+	opts ...Option,
 ) IngestionService {
-	return &ingestionService{
-		jobRepo:   jobRepo,
-		uploader:  uploader,
-		publisher: publisher,
-		bucket:    bucket,
+	svc := &ingestionService{
+		jobRepo:      jobRepo,
+		uploader:     uploader,
+		publisher:    publisher,
+		quotaChecker: NewNoopQuotaChecker(),
+		bucket:       bucket,
+	}
+	for _, opt := range opts {
+		opt(svc)
+	}
+	return svc
+}
+
+type Option func(*ingestionService)
+
+func WithQuotaChecker(qc QuotaChecker) Option {
+	return func(s *ingestionService) {
+		s.quotaChecker = qc
 	}
 }
 
 func (s *ingestionService) UploadFile(ctx context.Context, req UploadRequest) (*UploadResponse, error) {
 	logger := observability.ContextLogger(ctx)
+
+	if !CheckQuotaFailOpen(ctx, s.quotaChecker, req.TenantID) {
+		return nil, apperrors.QuotaExceeded("stt_minutes", 0)
+	}
 
 	ext := strings.ToLower(filepath.Ext(req.FileName))
 	if !domain.AllowedExtensions[ext] {
@@ -141,8 +160,9 @@ func (s *ingestionService) UploadFile(ctx context.Context, req UploadRequest) (*
 		Priority:    string(priority),
 		Provider:    provider,
 		Language:    language,
-		CallbackUrl: req.CallbackURL,
-		CreatedAt:   timestamppb.New(now),
+		CallbackUrl:  req.CallbackURL,
+		CreatedAt:    timestamppb.New(now),
+		PipelineType: string(pipeline),
 	}
 
 	if err := s.publisher.PublishJobCreated(ctx, event); err != nil {

@@ -15,13 +15,15 @@ type HTTPHandler struct {
 	authService   service.AuthService
 	userService   service.UserService
 	apiKeyService service.APIKeyService
+	memberService service.OrgMemberService
 }
 
-func NewHTTPHandler(authService service.AuthService, userService service.UserService, apiKeyService service.APIKeyService) *HTTPHandler {
+func NewHTTPHandler(authService service.AuthService, userService service.UserService, apiKeyService service.APIKeyService, memberService service.OrgMemberService) *HTTPHandler {
 	return &HTTPHandler{
 		authService:   authService,
 		userService:   userService,
 		apiKeyService: apiKeyService,
+		memberService: memberService,
 	}
 }
 
@@ -46,7 +48,21 @@ func (h *HTTPHandler) RegisterRoutes(r *gin.Engine, jwtValidator auth.TokenValid
 			protected.POST("/api-keys", auth.RequirePermission("api_key:manage"), h.CreateAPIKey)
 			protected.GET("/api-keys", h.ListAPIKeys)
 			protected.DELETE("/api-keys/:key_id", auth.RequirePermission("api_key:manage"), h.RevokeAPIKey)
+
+			// Org member management
+			members := protected.Group("/members")
+			{
+				members.POST("", auth.RequirePermission("org:invite"), h.InviteMember)
+				members.GET("", h.ListMembers)
+				members.PUT("/:user_id/role", auth.RequirePermission("org:manage"), h.UpdateMemberRole)
+				members.DELETE("/:user_id", auth.RequirePermission("org:manage"), h.RemoveMember)
+			}
 		}
+	}
+
+	internal := r.Group("/internal/v1/auth")
+	{
+		internal.GET("/tenants", h.ListTenantsInternal)
 	}
 }
 
@@ -274,4 +290,109 @@ func (h *HTTPHandler) RevokeAPIKey(c *gin.Context) {
 	}
 
 	httputil.OK(c, gin.H{"revoked": true})
+}
+
+type inviteMemberRequest struct {
+	Email string `json:"email" binding:"required,email"`
+	Role  string `json:"role" binding:"required"`
+}
+
+type updateRoleRequest struct {
+	Role string `json:"role" binding:"required"`
+}
+
+func (h *HTTPHandler) InviteMember(c *gin.Context) {
+	uc, ok := auth.FromGinContext(c)
+	if !ok {
+		httputil.Error(c, apperrors.Unauthorized("no user context"))
+		return
+	}
+
+	req, err := httputil.BindAndValidate[inviteMemberRequest](c)
+	if err != nil {
+		httputil.Error(c, err)
+		return
+	}
+
+	member, err := h.memberService.InviteMember(c.Request.Context(), uc.OrgID, req.Email, req.Role)
+	if err != nil {
+		httputil.Error(c, err)
+		return
+	}
+
+	httputil.Created(c, member)
+}
+
+func (h *HTTPHandler) ListMembers(c *gin.Context) {
+	uc, ok := auth.FromGinContext(c)
+	if !ok {
+		httputil.Error(c, apperrors.Unauthorized("no user context"))
+		return
+	}
+
+	members, err := h.memberService.ListMembers(c.Request.Context(), uc.OrgID)
+	if err != nil {
+		httputil.Error(c, err)
+		return
+	}
+
+	httputil.OK(c, gin.H{"members": members})
+}
+
+func (h *HTTPHandler) UpdateMemberRole(c *gin.Context) {
+	uc, ok := auth.FromGinContext(c)
+	if !ok {
+		httputil.Error(c, apperrors.Unauthorized("no user context"))
+		return
+	}
+
+	targetUserID := c.Param("user_id")
+	if targetUserID == "" {
+		httputil.Error(c, apperrors.InvalidInput("user_id is required"))
+		return
+	}
+
+	req, err := httputil.BindAndValidate[updateRoleRequest](c)
+	if err != nil {
+		httputil.Error(c, err)
+		return
+	}
+
+	if err := h.memberService.UpdateMemberRole(c.Request.Context(), uc.OrgID, targetUserID, req.Role); err != nil {
+		httputil.Error(c, err)
+		return
+	}
+
+	httputil.OK(c, gin.H{"updated": true})
+}
+
+func (h *HTTPHandler) RemoveMember(c *gin.Context) {
+	uc, ok := auth.FromGinContext(c)
+	if !ok {
+		httputil.Error(c, apperrors.Unauthorized("no user context"))
+		return
+	}
+
+	targetUserID := c.Param("user_id")
+	if targetUserID == "" {
+		httputil.Error(c, apperrors.InvalidInput("user_id is required"))
+		return
+	}
+
+	if err := h.memberService.RemoveMember(c.Request.Context(), uc.OrgID, targetUserID); err != nil {
+		httputil.Error(c, err)
+		return
+	}
+
+	httputil.OK(c, gin.H{"removed": true})
+}
+
+func (h *HTTPHandler) ListTenantsInternal(c *gin.Context) {
+	tenants, err := h.userService.ListAllTenants(c.Request.Context())
+	if err != nil {
+		httputil.Error(c, apperrors.Wrap(err, "failed to list tenants"))
+		return
+	}
+
+	httputil.OK(c, gin.H{"tenants": tenants})
 }

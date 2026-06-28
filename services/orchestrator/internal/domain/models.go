@@ -16,6 +16,7 @@ var StepConfig = map[StepName]StepCfg{
 	StepDiarization:   {Timeout: 5 * time.Minute, Required: false},
 	StepTranslation:   {Timeout: 5 * time.Minute, Required: false},
 	StepLLMEnrichment: {Timeout: 2 * time.Minute, Required: false},
+	StepTTS:           {Timeout: 5 * time.Minute, Required: false},
 }
 
 type StepName string
@@ -28,6 +29,7 @@ const (
 	StepDiarization   StepName = "diarization"
 	StepLLMEnrichment StepName = "llm_enrichment"
 	StepTranslation   StepName = "translation"
+	StepTTS           StepName = "tts_synthesis"
 	StepNotification  StepName = "notification"
 )
 
@@ -94,6 +96,7 @@ func StepsForPipeline(pipelineSteps []string) []PipelineStep {
 		"diarize":    StepDiarization,
 		"llm":        StepLLMEnrichment,
 		"translate":  StepTranslation,
+		"tts":        StepTTS,
 	}
 
 	for _, s := range pipelineSteps {

@@ -1,0 +1,42 @@
+server:
+  port: 8095
+
+obs:
+  service_name: tts
+  environment: dev
+  log_level: info
+
+database:
+  host: localhost
+  port: 5433
+  user: unifiedvoice
+  password: dev_password
+  database: unifiedvoice_tts
+  max_conns: 10
+
+storage:
+  grpc_addr: localhost:9050
+
+kafka:
+  brokers:
+    - localhost:9094
+  dispatch_topic: dispatch.tts
+  completed_topic: tts.completed
+  failed_topic: tts.failed
+  group_id: tts
+
+openai:
+  api_key: "not-needed"
+  model: tts-1
+  base_url: https://api.openai.com
+
+piper:
+  base_url: http://localhost:5000
+  model: en_US-lessac-medium
+  default_voice: en_US-lessac-medium
+
+auth:
+  jwt_public_key_path: .keys/jwt-public.pem
+
+provider:
+  type: stub

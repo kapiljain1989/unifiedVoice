@@ -15,10 +15,18 @@ type UserRepository interface {
 	Update(ctx context.Context, user *domain.User) error
 }
 
+type TenantInfo struct {
+	TenantID    string `json:"tenant_id"`
+	OrgName     string `json:"org_name"`
+	Plan        string `json:"plan"`
+	MemberCount int    `json:"member_count"`
+}
+
 // OrganizationRepository defines data access for organizations.
 type OrganizationRepository interface {
 	Create(ctx context.Context, org *domain.Organization) error
 	GetByID(ctx context.Context, orgID string) (*domain.Organization, error)
+	ListAllWithMemberCounts(ctx context.Context) ([]TenantInfo, error)
 }
 
 // OrgMemberRepository defines data access for org membership.
@@ -27,6 +35,9 @@ type OrgMemberRepository interface {
 	GetByUserAndOrg(ctx context.Context, userID, orgID string) (*domain.OrgMember, error)
 	ListByOrg(ctx context.Context, orgID string) ([]domain.OrgMember, error)
 	ListByUser(ctx context.Context, userID string) ([]domain.OrgMember, error)
+	UpdateRole(ctx context.Context, userID, orgID, role string) error
+	Remove(ctx context.Context, userID, orgID string) error
+	CountByOrgAndRole(ctx context.Context, orgID, role string) (int, error)
 }
 
 // RefreshTokenRepository defines data access for refresh tokens.

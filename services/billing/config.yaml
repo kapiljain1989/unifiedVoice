@@ -1,0 +1,29 @@
+server:
+  port: 8092
+
+obs:
+  service_name: billing
+  environment: dev
+  log_level: info
+
+database:
+  host: localhost
+  port: 5433
+  user: unifiedvoice
+  password: dev_password
+  database: unifiedvoice_billing
+  max_conns: 10
+
+kafka_consumer:
+  brokers:
+    - localhost:9094
+  lifecycle_topic: jobs.lifecycle
+  group_id: billing-lifecycle
+
+kafka_producer:
+  brokers:
+    - localhost:9094
+  topic: billing.alerts
+
+auth:
+  jwt_public_key_path: .keys/jwt-public.pem

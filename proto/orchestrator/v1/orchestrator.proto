@@ -5,6 +5,14 @@ option go_package = "github.com/unifiedvoice/proto/gen/orchestrator/v1;orchestra
 
 import "google/protobuf/timestamp.proto";
 
+message StepResult {
+  string step = 1;
+  string status = 2;
+  int64 duration_ms = 3;
+  string provider = 4;
+  string error_message = 5;
+}
+
 // Published to Kafka topic: jobs.lifecycle
 message JobLifecycleEvent {
   string job_id = 1;
@@ -16,6 +24,9 @@ message JobLifecycleEvent {
   string error_message = 7;
   int64 total_duration_ms = 8;
   google.protobuf.Timestamp timestamp = 9;
+  string pipeline_type = 10;
+  repeated StepResult steps = 11;
+  int64 audio_duration_ms = 12;
 }
 
 // Published to dispatch.* topics

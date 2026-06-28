@@ -35,4 +35,5 @@ message JobCreatedEvent {
   string language = 9;
   string callback_url = 10;
   google.protobuf.Timestamp created_at = 11;
+  string pipeline_type = 12;
 }

@@ -44,6 +44,14 @@ type UserService interface {
 	GetProfile(ctx context.Context, userID string) (*domain.User, error)
 	UpdateProfile(ctx context.Context, userID, fullName string) error
 	ChangePassword(ctx context.Context, userID, oldPassword, newPassword string) error
+	ListAllTenants(ctx context.Context) ([]TenantInfo, error)
+}
+
+type TenantInfo struct {
+	TenantID    string `json:"tenant_id"`
+	OrgName     string `json:"org_name"`
+	Plan        string `json:"plan"`
+	MemberCount int    `json:"member_count"`
 }
 
 // APIKeyService defines API key management operations.
@@ -51,4 +59,20 @@ type APIKeyService interface {
 	CreateAPIKey(ctx context.Context, userID, orgID, tenantID, name string) (*domain.APIKey, string, error)
 	ListAPIKeys(ctx context.Context, userID string) ([]domain.APIKey, error)
 	RevokeAPIKey(ctx context.Context, keyID string) error
+}
+
+type MemberResponse struct {
+	UserID   string `json:"user_id"`
+	Email    string `json:"email"`
+	FullName string `json:"full_name"`
+	Role     string `json:"role"`
+	JoinedAt string `json:"joined_at"`
+}
+
+// OrgMemberService defines org member management operations.
+type OrgMemberService interface {
+	InviteMember(ctx context.Context, orgID, email, role string) (*MemberResponse, error)
+	ListMembers(ctx context.Context, orgID string) ([]MemberResponse, error)
+	UpdateMemberRole(ctx context.Context, orgID, targetUserID, role string) error
+	RemoveMember(ctx context.Context, orgID, targetUserID string) error
 }

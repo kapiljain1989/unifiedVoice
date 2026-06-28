@@ -20,6 +20,7 @@ var stepTopicMap = map[domain.StepName]string{
 	domain.StepDiarization:   "dispatch.diarization",
 	domain.StepLLMEnrichment: "dispatch.llm",
 	domain.StepTranslation:   "dispatch.translation",
+	domain.StepTTS:           "dispatch.tts",
 	domain.StepNotification:  "dispatch.notification",
 }
 

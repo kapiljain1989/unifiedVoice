@@ -46,7 +46,10 @@ type Config struct {
 		Issuer        string `mapstructure:"issuer"`
 		Audience      string `mapstructure:"audience"`
 	} `mapstructure:"jwt"`
-	Bucket string `mapstructure:"bucket"`
+	Bucket  string `mapstructure:"bucket"`
+	Billing struct {
+		URL string `mapstructure:"url"`
+	} `mapstructure:"billing"`
 }
 
 func main() {
@@ -130,7 +133,11 @@ func main() {
 	jobRepo := repository.NewPostgresJobRepo(pool)
 	uploader := service.NewGRPCFileUploader(storageClient)
 	publisher := service.NewKafkaEventPublisher(producer)
-	ingestionSvc := service.NewIngestionService(jobRepo, uploader, publisher, cfg.Bucket)
+	var ingestionOpts []service.Option
+	if cfg.Billing.URL != "" {
+		ingestionOpts = append(ingestionOpts, service.WithQuotaChecker(service.NewHTTPQuotaChecker(cfg.Billing.URL)))
+	}
+	ingestionSvc := service.NewIngestionService(jobRepo, uploader, publisher, cfg.Bucket, ingestionOpts...)
 
 	httpHandler := handler.NewHTTPHandler(ingestionSvc)
 

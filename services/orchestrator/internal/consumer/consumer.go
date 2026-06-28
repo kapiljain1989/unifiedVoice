@@ -3,6 +3,7 @@ package consumer
 import (
 	"context"
 	"fmt"
+	"strconv"
 
 	"go.uber.org/zap"
 	"google.golang.org/protobuf/proto"
@@ -16,6 +17,7 @@ import (
 	ingestionv1 "github.com/unifiedvoice/proto/gen/ingestion/v1"
 	langdetectv1 "github.com/unifiedvoice/proto/gen/langdetect/v1"
 	sttv1 "github.com/unifiedvoice/proto/gen/stt/v1"
+	ttsv1 "github.com/unifiedvoice/proto/gen/tts/v1"
 	translationv1 "github.com/unifiedvoice/proto/gen/translation/v1"
 )
 
@@ -31,6 +33,8 @@ type Consumers struct {
 	diarizationFailed       *kafka.Consumer
 	translationCompleted    *kafka.Consumer
 	translationFailed       *kafka.Consumer
+	ttsCompleted            *kafka.Consumer
+	ttsFailed               *kafka.Consumer
 	svc                     service.OrchestratorService
 	logger                  *zap.Logger
 }
@@ -48,6 +52,8 @@ type Config struct {
 	DiarizationFailedTopic       string   `mapstructure:"diarization_failed_topic"`
 	TranslationCompletedTopic    string   `mapstructure:"translation_completed_topic"`
 	TranslationFailedTopic       string   `mapstructure:"translation_failed_topic"`
+	TTSCompletedTopic            string   `mapstructure:"tts_completed_topic"`
+	TTSFailedTopic               string   `mapstructure:"tts_failed_topic"`
 	GroupID                      string   `mapstructure:"group_id"`
 }
 
@@ -125,11 +131,23 @@ func New(cfg Config, svc service.OrchestratorService) *Consumers {
 		GroupID: cfg.GroupID + "-translation-failed",
 	}, c.handleTranslationFailed)
 
+	c.ttsCompleted = kafka.NewConsumer(kafka.ConsumerConfig{
+		Brokers: cfg.Brokers,
+		Topic:   cfg.TTSCompletedTopic,
+		GroupID: cfg.GroupID + "-tts-completed",
+	}, c.handleTTSCompleted)
+
+	c.ttsFailed = kafka.NewConsumer(kafka.ConsumerConfig{
+		Brokers: cfg.Brokers,
+		Topic:   cfg.TTSFailedTopic,
+		GroupID: cfg.GroupID + "-tts-failed",
+	}, c.handleTTSFailed)
+
 	return c
 }
 
 func (c *Consumers) Run(ctx context.Context) error {
-	errc := make(chan error, 11)
+	errc := make(chan error, 13)
 
 	go func() { errc <- c.jobCreated.Run(ctx) }()
 	go func() { errc <- c.stepDone.Run(ctx) }()
@@ -142,6 +160,8 @@ func (c *Consumers) Run(ctx context.Context) error {
 	go func() { errc <- c.diarizationFailed.Run(ctx) }()
 	go func() { errc <- c.translationCompleted.Run(ctx) }()
 	go func() { errc <- c.translationFailed.Run(ctx) }()
+	go func() { errc <- c.ttsCompleted.Run(ctx) }()
+	go func() { errc <- c.ttsFailed.Run(ctx) }()
 
 	return <-errc
 }
@@ -158,6 +178,8 @@ func (c *Consumers) Close() {
 	c.diarizationFailed.Close()
 	c.translationCompleted.Close()
 	c.translationFailed.Close()
+	c.ttsCompleted.Close()
+	c.ttsFailed.Close()
 }
 
 func (c *Consumers) handleJobCreated(ctx context.Context, msg kafka.Message) error {
@@ -218,7 +240,12 @@ func (c *Consumers) handleSTTCompleted(ctx context.Context, msg kafka.Message) e
 		zap.String("step", string(domain.StepSTT)),
 	)
 
-	return c.svc.HandleStepCompleted(ctx, event.JobId, event.TenantId, domain.StepSTT)
+	extra := map[string]string{}
+	if event.AudioDurationMs > 0 {
+		extra["audio_duration_ms"] = strconv.FormatInt(event.AudioDurationMs, 10)
+	}
+
+	return c.svc.HandleStepCompleted(ctx, event.JobId, event.TenantId, domain.StepSTT, extra)
 }
 
 func (c *Consumers) handleSTTFailed(ctx context.Context, msg kafka.Message) error {
@@ -317,4 +344,32 @@ func (c *Consumers) handleTranslationFailed(ctx context.Context, msg kafka.Messa
 	)
 
 	return c.svc.HandleStepFailed(ctx, event.JobId, event.TenantId, domain.StepTranslation, event.ErrorMessage)
+}
+
+func (c *Consumers) handleTTSCompleted(ctx context.Context, msg kafka.Message) error {
+	var event ttsv1.TTSCompletedEvent
+	if err := proto.Unmarshal(msg.Value, &event); err != nil {
+		return fmt.Errorf("unmarshaling TTSCompletedEvent: %w", err)
+	}
+
+	c.logger.Info("received tts.completed",
+		zap.String("job_id", event.JobId),
+		zap.Int64("duration_ms", event.DurationMs),
+	)
+
+	return c.svc.HandleStepCompleted(ctx, event.JobId, event.TenantId, domain.StepTTS)
+}
+
+func (c *Consumers) handleTTSFailed(ctx context.Context, msg kafka.Message) error {
+	var event ttsv1.TTSFailedEvent
+	if err := proto.Unmarshal(msg.Value, &event); err != nil {
+		return fmt.Errorf("unmarshaling TTSFailedEvent: %w", err)
+	}
+
+	c.logger.Info("received tts.failed",
+		zap.String("job_id", event.JobId),
+		zap.String("error", event.ErrorMessage),
+	)
+
+	return c.svc.HandleStepFailed(ctx, event.JobId, event.TenantId, domain.StepTTS, event.ErrorMessage)
 }

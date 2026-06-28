@@ -33,3 +33,17 @@ spec:
                 name: auth
                 port:
                   number: 8081
+          - path: /v1/members
+            pathType: Prefix
+            backend:
+              service:
+                name: auth
+                port:
+                  number: 8081
+          - path: /v1/api-keys
+            pathType: Prefix
+            backend:
+              service:
+                name: auth
+                port:
+                  number: 8081

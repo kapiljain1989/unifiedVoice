@@ -20,6 +20,7 @@ const STEP_LABELS: Record<string, string> = {
   llm_enrichment: "LLM Enrichment",
   translation: "Translation",
   notification: "Notification",
+  tts_synthesis: "TTS Synthesis",
 };
 
 const STATUS_ICON: Record<string, React.ReactNode> = {

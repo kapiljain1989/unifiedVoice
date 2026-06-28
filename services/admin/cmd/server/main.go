@@ -1,0 +1,140 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
+
+	"github.com/unifiedvoice/pkg/auth"
+	pkgconfig "github.com/unifiedvoice/pkg/config"
+	"github.com/unifiedvoice/pkg/database"
+	"github.com/unifiedvoice/pkg/health"
+	"github.com/unifiedvoice/pkg/observability"
+	"github.com/unifiedvoice/services/admin/internal/handler"
+	"github.com/unifiedvoice/services/admin/internal/repository"
+	"github.com/unifiedvoice/services/admin/internal/service"
+)
+
+type Config struct {
+	Server struct {
+		Port int `mapstructure:"port"`
+	} `mapstructure:"server"`
+	Obs      observability.Config `mapstructure:"obs"`
+	Database database.Config      `mapstructure:"database"`
+	Auth     struct {
+		JWTPublicKeyPath string `mapstructure:"jwt_public_key_path"`
+	} `mapstructure:"auth"`
+	AuthServiceURL    string           `mapstructure:"auth_service_url"`
+	BillingServiceURL string           `mapstructure:"billing_service_url"`
+	Services          []service.ServiceConfig `mapstructure:"services"`
+}
+
+func main() {
+	configPath := os.Getenv("ADMIN_CONFIG_PATH")
+	if configPath == "" {
+		configPath = "services/admin/config.yaml"
+	}
+
+	cfg := pkgconfig.MustLoad[Config]("ADMIN", configPath)
+
+	if cfg.Server.Port == 0 {
+		cfg.Server.Port = 8094
+	}
+
+	cfg.Obs.ServiceName = "admin"
+	cleanup, err := observability.Init(cfg.Obs)
+	if err != nil {
+		panic(fmt.Sprintf("failed to init observability: %v", err))
+	}
+	defer cleanup()
+
+	logger := observability.Logger()
+	logger.Info("starting admin service")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	pool, err := database.NewPool(ctx, cfg.Database)
+	if err != nil {
+		logger.Fatal("failed to connect to database", zap.Error(err))
+	}
+	defer pool.Close()
+
+	logger.Info("database connected", zap.String("database", cfg.Database.Database))
+
+	migrationsPath := os.Getenv("ADMIN_MIGRATIONS_PATH")
+	if migrationsPath == "" {
+		migrationsPath = "migrations/admin"
+	}
+	if err := database.Migrate(cfg.Database.DSN(), migrationsPath); err != nil {
+		logger.Warn("migration note", zap.Error(err))
+	}
+
+	publicKeyData, err := os.ReadFile(cfg.Auth.JWTPublicKeyPath)
+	if err != nil {
+		logger.Fatal("failed to read JWT public key", zap.Error(err))
+	}
+
+	publicKey, err := auth.LoadRSAPublicKey(publicKeyData)
+	if err != nil {
+		logger.Fatal("failed to parse JWT public key", zap.Error(err))
+	}
+
+	jwtValidator := auth.NewLocalJWTValidator(publicKey, "unifiedvoice", "unifiedvoice-api")
+
+	flagRepo := repository.NewPostgresFeatureFlagRepo(pool)
+	configRepo := repository.NewPostgresSystemConfigRepo(pool)
+
+	adminSvc := service.NewAdminService(
+		flagRepo, configRepo, cfg.Services,
+		cfg.AuthServiceURL, cfg.BillingServiceURL, logger,
+	)
+
+	gin.SetMode(gin.ReleaseMode)
+	router := gin.New()
+	router.Use(gin.Recovery())
+
+	healthRegistry := health.NewRegistry()
+	healthRegistry.Register(health.PostgresChecker(pool))
+	health.GinHandler(router, healthRegistry)
+
+	httpHandler := handler.NewHTTPHandler(adminSvc)
+	httpHandler.RegisterRoutes(router, jwtValidator)
+
+	srv := &http.Server{
+		Addr:         fmt.Sprintf(":%d", cfg.Server.Port),
+		Handler:      router,
+		ReadTimeout:  30 * time.Second,
+		WriteTimeout: 60 * time.Second,
+	}
+
+	go func() {
+		logger.Info("admin service listening", zap.Int("port", cfg.Server.Port))
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			logger.Fatal("server error", zap.Error(err))
+		}
+	}()
+
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+	<-quit
+
+	logger.Info("shutting down admin service")
+	cancel()
+
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer shutdownCancel()
+
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		logger.Error("server forced shutdown", zap.Error(err))
+	}
+
+	logger.Info("admin service stopped")
+}

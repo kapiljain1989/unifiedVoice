@@ -10,4 +10,8 @@ resources:
   - ingress-transcript.yaml
   - ingress-notification.yaml
   - ingress-streaming-stt.yaml
+  - ingress-billing.yaml
+  - ingress-analytics.yaml
+  - ingress-admin.yaml
+  - ingress-tts.yaml
   - ingress-healthz.yaml

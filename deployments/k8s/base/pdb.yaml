@@ -133,6 +133,17 @@ spec:
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
+  name: billing-pdb
+  namespace: unifiedvoice
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: billing
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
   name: streaming-stt-pdb
   namespace: unifiedvoice
 spec:
@@ -140,3 +151,36 @@ spec:
   selector:
     matchLabels:
       app: streaming-stt
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: analytics-pdb
+  namespace: unifiedvoice
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: analytics
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: admin-pdb
+  namespace: unifiedvoice
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: admin
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: tts-pdb
+  namespace: unifiedvoice
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: tts
