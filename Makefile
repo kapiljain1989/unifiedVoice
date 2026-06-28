@@ -1,7 +1,7 @@
 .PHONY: setup dev dev-down migrate build test lint clean proto docker-build \
        docker-build-all kind-up kind-down kind-deploy kind-status kind-logs seed
 
-SERVICES := auth ingestion orchestrator transcript
+SERVICES := auth ingestion orchestrator transcript notification
 ALL_SERVICES := auth storage-svc ingestion orchestrator preprocessing stt-engine transcript langdetect diarization translation notification streaming-stt
 
 # ──────────────────────────────────────────────────────────
@@ -109,13 +109,13 @@ e2e-test:
 	go test -v -count=1 -timeout 300s ./tests/e2e/...
 
 e2e-test-kind:
-	AUTH_URL=http://localhost:30081 \
-	INGESTION_URL=http://localhost:30082 \
-	ORCHESTRATOR_URL=http://localhost:30083 \
-	TRANSCRIPT_URL=http://localhost:30086 \
-	NOTIFICATION_URL=http://localhost:30090 \
-	STREAMING_STT_URL=http://localhost:30091 \
-	go test -v -count=1 -timeout 300s -run 'Test(Health|Auth|Full|Upload|Pipeline|Job|Transcript|Standard|Notification|Streaming|Phase2)' ./tests/e2e/...
+	AUTH_URL=http://localhost \
+	INGESTION_URL=http://localhost \
+	ORCHESTRATOR_URL=http://localhost \
+	TRANSCRIPT_URL=http://localhost \
+	NOTIFICATION_URL=http://localhost \
+	STREAMING_STT_URL=http://localhost \
+	go test -v -count=1 -timeout 300s -run 'Test(Health|Auth|Full|Upload|Pipeline|Job|Transcript|Standard|Notification|Streaming|Phase2|Ingress)' ./tests/e2e/...
 
 e2e-phase2:
 	go test -v -count=1 -timeout 300s -run 'Test(Standard|FullPipelinePreset|Notification|StreamingSTT|Phase2|MultiplePipeline)' ./tests/e2e/...
@@ -124,12 +124,12 @@ e2e-scale:
 	go test -v -count=1 -timeout 600s -run TestScale ./tests/e2e/...
 
 e2e-scale-kind:
-	AUTH_URL=http://localhost:30081 \
-	INGESTION_URL=http://localhost:30082 \
-	ORCHESTRATOR_URL=http://localhost:30083 \
-	TRANSCRIPT_URL=http://localhost:30086 \
-	NOTIFICATION_URL=http://localhost:30090 \
-	STREAMING_STT_URL=http://localhost:30091 \
+	AUTH_URL=http://localhost \
+	INGESTION_URL=http://localhost \
+	ORCHESTRATOR_URL=http://localhost \
+	TRANSCRIPT_URL=http://localhost \
+	NOTIFICATION_URL=http://localhost \
+	STREAMING_STT_URL=http://localhost \
 	go test -v -count=1 -timeout 600s -run TestScale ./tests/e2e/...
 
 lint:

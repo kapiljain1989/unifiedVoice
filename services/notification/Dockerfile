@@ -24,8 +24,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 
 COPY --from=builder /notification-server /notification-server
 COPY services/notification/config.yaml /config.yaml
+COPY migrations/notification/ /migrations/notification/
 
 ENV NOTIFICATION_CONFIG_PATH=/config.yaml
+ENV NOTIFICATION_MIGRATIONS_PATH=/migrations/notification
 
 EXPOSE 8090
 

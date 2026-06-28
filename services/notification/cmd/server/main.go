@@ -69,6 +69,15 @@ func main() {
 
 	logger.Info("database connected", zap.String("database", cfg.Database.Database))
 
+	// Run migrations
+	migrationsPath := os.Getenv("NOTIFICATION_MIGRATIONS_PATH")
+	if migrationsPath == "" {
+		migrationsPath = "migrations/notification"
+	}
+	if err := database.Migrate(cfg.Database.DSN(), migrationsPath); err != nil {
+		logger.Warn("migration note", zap.Error(err))
+	}
+
 	// Initialize JWT validator
 	publicKeyData, err := os.ReadFile(cfg.Auth.JWTPublicKeyPath)
 	if err != nil {

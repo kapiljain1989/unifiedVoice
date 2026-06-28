@@ -60,7 +60,7 @@ export function useStreamingSTT() {
       }
 
       const wsUrl =
-        (process.env.NEXT_PUBLIC_STREAMING_STT_WS_URL || "ws://localhost:8091") +
+        (process.env.NEXT_PUBLIC_STREAMING_STT_WS_URL || "ws://localhost") +
         `/v1/stream/stt?token=${token}`;
 
       const ws = new WebSocket(wsUrl);

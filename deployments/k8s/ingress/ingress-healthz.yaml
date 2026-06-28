@@ -1,0 +1,17 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ingress-healthz
+  namespace: unifiedvoice
+spec:
+  ingressClassName: nginx
+  rules:
+    - http:
+        paths:
+          - path: /healthz
+            pathType: Exact
+            backend:
+              service:
+                name: auth
+                port:
+                  number: 8081

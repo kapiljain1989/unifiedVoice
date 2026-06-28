@@ -28,6 +28,10 @@ spec:
               value: "http://orchestrator:8083"
             - name: API_TRANSCRIPT_URL
               value: "http://transcript:8086"
+            - name: API_NOTIFICATION_URL
+              value: "http://notification:8090"
+            - name: NEXT_PUBLIC_STREAMING_STT_WS_URL
+              value: "ws://localhost"
           resources:
             requests:
               memory: "128Mi"
@@ -54,10 +58,8 @@ metadata:
   name: web
   namespace: unifiedvoice
 spec:
-  type: NodePort
   selector:
     app: web
   ports:
     - port: 3000
       targetPort: 3000
-      nodePort: 30080

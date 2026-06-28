@@ -66,8 +66,8 @@ spec:
   ports:
     - port: 8081
       targetPort: 8081
-      nodePort: 30081
-  type: NodePort
+
+  type: ClusterIP
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -200,8 +200,8 @@ spec:
   ports:
     - port: 8082
       targetPort: 8082
-      nodePort: 30082
-  type: NodePort
+
+  type: ClusterIP
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -274,8 +274,8 @@ spec:
   ports:
     - port: 8083
       targetPort: 8083
-      nodePort: 30083
-  type: NodePort
+
+  type: ClusterIP
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -472,8 +472,8 @@ spec:
   ports:
     - port: 8086
       targetPort: 8086
-      nodePort: 30086
-  type: NodePort
+
+  type: ClusterIP
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -739,8 +739,8 @@ spec:
   ports:
     - port: 8090
       targetPort: 8090
-      nodePort: 30090
-  type: NodePort
+
+  type: ClusterIP
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -810,5 +810,5 @@ spec:
   ports:
     - port: 8091
       targetPort: 8091
-      nodePort: 30091
-  type: NodePort
+
+  type: ClusterIP

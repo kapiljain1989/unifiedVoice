@@ -6,7 +6,7 @@ ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 KIND_CLUSTER_NAME="unifiedvoice"
 NAMESPACE="unifiedvoice"
 
-SERVICES=(auth storage-svc ingestion orchestrator preprocessing stt-engine transcript)
+SERVICES=(auth storage-svc ingestion orchestrator preprocessing stt-engine transcript langdetect diarization translation notification streaming-stt)
 
 usage() {
   echo "Usage: $0 {up|down|deploy|load-images|create-secrets|status|logs}"
@@ -67,9 +67,21 @@ create_secrets() {
     --dry-run=client -o yaml | kubectl apply -f -
 }
 
+deploy_ingress() {
+  echo "==> Deploying NGINX Ingress Controller..."
+  kubectl apply -f "$ROOT_DIR/deployments/k8s/ingress/nginx-controller.yaml"
+  kubectl apply -f "$ROOT_DIR/deployments/k8s/ingress/configmap-nginx.yaml"
+
+  echo "==> Waiting for ingress controller..."
+  kubectl -n ingress-nginx rollout status deployment/ingress-nginx-controller --timeout=120s
+
+  echo "==> Ingress controller ready"
+}
+
 deploy() {
   echo "==> Deploying to Kind cluster..."
   create_secrets
+  deploy_ingress
   kubectl apply -k "$ROOT_DIR/deployments/k8s/"
   echo "==> Waiting for infrastructure..."
   kubectl -n "$NAMESPACE" rollout status statefulset/postgres --timeout=120s
@@ -95,12 +107,17 @@ status() {
   echo "==> Services:"
   kubectl -n "$NAMESPACE" get svc
   echo ""
-  echo "==> NodePort access:"
-  echo "    Web UI:       http://localhost:30080"
-  echo "    Auth:         http://localhost:30081"
-  echo "    Ingestion:    http://localhost:30082"
-  echo "    Orchestrator: http://localhost:30083"
-  echo "    Transcript:   http://localhost:30086"
+  echo "==> Ingress:"
+  kubectl -n "$NAMESPACE" get ingress
+  echo ""
+  echo "==> Ingress Controller:"
+  kubectl -n ingress-nginx get pods
+  echo ""
+  echo "==> Access (via Ingress):"
+  echo "    Web UI:       http://localhost"
+  echo "    API:          http://localhost/v1/..."
+  echo "    WebSocket:    ws://localhost/v1/stream/stt"
+  echo "    Health:       http://localhost/healthz"
 }
 
 logs() {

@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ingress-nginx-controller
+  namespace: ingress-nginx
+data:
+  proxy-body-size: "500m"
+  proxy-read-timeout: "60"
+  proxy-send-timeout: "60"
+  proxy-connect-timeout: "10"
+  use-forwarded-headers: "true"
+  compute-full-forwarded-for: "true"
+  proxy-buffer-size: "8k"
+  limit-req-status-code: "429"
