@@ -36,3 +36,7 @@ type StorageClient interface {
 	GeneratePresignedURL(ctx context.Context, bucket, objectPath string) (string, error)
 	Download(ctx context.Context, bucket, objectPath string) ([]byte, string, error)
 }
+
+type UsagePublisher interface {
+	PublishTTSCompleted(ctx context.Context, tenantID, requestID string, characters int, provider, model, format, voiceID string, durationMs int64) error
+}

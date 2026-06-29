@@ -4,6 +4,7 @@ import { Menu } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { UserMenu } from "./user-menu";
+import { NotificationBell } from "./notification-bell";
 import { MobileSidebar } from "./mobile-sidebar";
 import { useState } from "react";
 
@@ -24,6 +25,7 @@ export function Topbar() {
       <div className="flex-1" />
 
       <ThemeToggle />
+      <NotificationBell />
       <UserMenu />
 
       <MobileSidebar open={mobileOpen} onClose={() => setMobileOpen(false)} />

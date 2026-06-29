@@ -15,17 +15,20 @@ import (
 
 type notificationService struct {
 	repo       repository.WebhookRepository
+	notifRepo  repository.NotificationRepository
 	dispatcher *WebhookDispatcher
 	logger     *zap.Logger
 }
 
 func NewNotificationService(
 	repo repository.WebhookRepository,
+	notifRepo repository.NotificationRepository,
 	dispatcher *WebhookDispatcher,
 	logger *zap.Logger,
 ) NotificationService {
 	return &notificationService{
 		repo:       repo,
+		notifRepo:  notifRepo,
 		dispatcher: dispatcher,
 		logger:     logger,
 	}
@@ -92,7 +95,6 @@ func (s *notificationService) GetDeliveries(ctx context.Context, webhookID strin
 }
 
 func (s *notificationService) HandleLifecycleEvent(ctx context.Context, jobID, tenantID, status, errorMsg, transcriptID string) error {
-	// Map status to event type
 	var eventType string
 	switch status {
 	case "completed":
@@ -102,7 +104,6 @@ func (s *notificationService) HandleLifecycleEvent(ctx context.Context, jobID, t
 	case "cancelled":
 		eventType = "job.cancelled"
 	default:
-		// Only process terminal statuses
 		s.logger.Debug("ignoring non-terminal status", zap.String("status", status))
 		return nil
 	}
@@ -112,6 +113,9 @@ func (s *notificationService) HandleLifecycleEvent(ctx context.Context, jobID, t
 		zap.String("event_type", eventType),
 		zap.String("tenant_id", tenantID),
 	)
+
+	// Create in-app notification
+	s.createInAppNotification(ctx, tenantID, jobID, eventType, errorMsg)
 
 	// Find matching webhooks
 	webhooks, err := s.repo.FindMatchingWebhooks(ctx, tenantID, eventType)
@@ -124,7 +128,6 @@ func (s *notificationService) HandleLifecycleEvent(ctx context.Context, jobID, t
 		return nil
 	}
 
-	// Build payload
 	payload := map[string]string{
 		"job_id":        jobID,
 		"status":        status,
@@ -134,7 +137,6 @@ func (s *notificationService) HandleLifecycleEvent(ctx context.Context, jobID, t
 		payload["error"] = errorMsg
 	}
 
-	// Dispatch to each webhook asynchronously
 	for _, webhook := range webhooks {
 		wh := webhook
 		go func() {
@@ -149,4 +151,57 @@ func (s *notificationService) HandleLifecycleEvent(ctx context.Context, jobID, t
 	}
 
 	return nil
+}
+
+func (s *notificationService) createInAppNotification(ctx context.Context, tenantID, jobID, eventType, errorMsg string) {
+	var title, message string
+	switch eventType {
+	case "job.completed":
+		title = "Job completed"
+		message = "Pipeline finished successfully"
+	case "job.failed":
+		title = "Job failed"
+		message = errorMsg
+		if message == "" {
+			message = "Pipeline encountered an error"
+		}
+	case "job.cancelled":
+		title = "Job cancelled"
+		message = "Pipeline was cancelled"
+	}
+
+	notif := &domain.Notification{
+		NotificationID: "notif_" + uuid.New().String(),
+		TenantID:       tenantID,
+		Type:           eventType,
+		Title:          title,
+		Message:        message,
+		ResourceID:     jobID,
+	}
+
+	if err := s.notifRepo.Create(ctx, notif); err != nil {
+		s.logger.Error("failed to create in-app notification",
+			zap.String("job_id", jobID),
+			zap.Error(err),
+		)
+	}
+}
+
+func (s *notificationService) ListNotifications(ctx context.Context, tenantID string, unreadOnly bool, limit int) ([]domain.Notification, error) {
+	if limit <= 0 || limit > 50 {
+		limit = 20
+	}
+	return s.notifRepo.ListByTenant(ctx, tenantID, unreadOnly, limit)
+}
+
+func (s *notificationService) CountUnread(ctx context.Context, tenantID string) (int, error) {
+	return s.notifRepo.CountUnread(ctx, tenantID)
+}
+
+func (s *notificationService) MarkRead(ctx context.Context, tenantID, notificationID string) error {
+	return s.notifRepo.MarkRead(ctx, tenantID, notificationID)
+}
+
+func (s *notificationService) MarkAllRead(ctx context.Context, tenantID string) error {
+	return s.notifRepo.MarkAllRead(ctx, tenantID)
 }

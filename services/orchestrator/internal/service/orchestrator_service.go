@@ -37,6 +37,17 @@ func NewOrchestratorService(repo repository.PipelineRepository, dispatcher StepD
 func (s *orchestratorService) HandleJobCreated(ctx context.Context, event *ingestionv1.JobCreatedEvent) error {
 	steps := domain.StepsForPipeline(event.PipelineConfig.GetSteps())
 
+	now := time.Now()
+	if len(steps) > 0 && steps[0].Step == domain.StepIngestion {
+		ingestionStart := now
+		if event.CreatedAt != nil {
+			ingestionStart = event.CreatedAt.AsTime()
+		}
+		steps[0].StartedAt = &ingestionStart
+		steps[0].CompletedAt = &now
+		steps[0].DurationMs = now.Sub(ingestionStart).Milliseconds()
+	}
+
 	pipeline := &domain.JobPipeline{
 		JobID:      event.JobId,
 		TenantID:   event.TenantId,

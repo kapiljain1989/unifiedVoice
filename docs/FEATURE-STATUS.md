@@ -248,6 +248,26 @@ Feature flags, system health aggregation, tenant overview, and global configurat
 | NGINX Ingress | Done | /v1/admin routes with CORS and rate limiting |
 | Admin UI | Done | Tabbed page: health grid, flags table with toggles, tenant table, config editor |
 
+## In-App Notification Center
+
+Real-time in-app notifications for pipeline lifecycle events with bell icon, unread badge, and mark-read functionality.
+
+### Notification Center Features
+
+| Feature | Status | Details |
+|---------|--------|---------|
+| In-app notifications | Done | Auto-created from Kafka lifecycle events (completed/failed/cancelled) |
+| Notification list API | Done | GET /v1/notifications — paginated, unread-only filter |
+| Unread count API | Done | GET /v1/notifications/unread-count — for badge display |
+| Mark read | Done | PUT /v1/notifications/:id/read — single notification |
+| Mark all read | Done | PUT /v1/notifications/read-all — bulk mark |
+| Database migration | Done | notifications table with tenant-scoped index |
+| Bell icon in topbar | Done | Unread count badge, dropdown with notification list |
+| Click-to-navigate | Done | Click notification to mark read and navigate to job |
+| Auto-polling | Done | Unread count refreshes every 30 seconds |
+| NGINX Ingress | Done | /v1/notifications routes alongside /v1/webhooks |
+| E2E tests | Done | 8 tests: health, no-auth, empty list, after pipeline, mark read, mark all read |
+
 ## Text-to-Speech
 
 Speech synthesis service with dual providers (OpenAI TTS, local Piper) and direct REST API.
@@ -340,6 +360,10 @@ Speech synthesis service with dual providers (OpenAI TTS, local Piper) and direc
 | GET | `/v1/webhooks` | Notification | List webhooks |
 | DELETE | `/v1/webhooks/:id` | Notification | Delete webhook |
 | GET | `/v1/webhooks/:id/deliveries` | Notification | Get delivery log |
+| GET | `/v1/notifications` | Notification | List in-app notifications |
+| GET | `/v1/notifications/unread-count` | Notification | Get unread notification count |
+| PUT | `/v1/notifications/:id/read` | Notification | Mark notification as read |
+| PUT | `/v1/notifications/read-all` | Notification | Mark all notifications as read |
 | WS | `/v1/stream/stt?token=JWT` | Streaming STT | Real-time speech-to-text WebSocket |
 | GET | `/v1/billing/usage` | Billing | Usage summary by period |
 | GET | `/v1/billing/usage/daily` | Billing | Daily usage breakdown |
@@ -461,4 +485,5 @@ Next.js 16 App Router with React 19, shadcn/ui, Tailwind CSS 4, Zustand 5, TanSt
 | Member management UI | Done | Invite by email, inline role dropdown, remove with confirmation dialog |
 | STT quota dashboard card | Done | 5th stat card on dashboard showing STT quota usage |
 | Analytics dashboard UI | Done | Recharts bar chart, overview cards, step table, error list |
+| Notification bell | Done | Bell icon in topbar with unread count badge, dropdown list, mark read/all read |
 | Responsive sidebar | Done | Collapsible desktop sidebar + mobile sheet, 8 nav items |

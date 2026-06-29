@@ -18,6 +18,7 @@ kafka_consumer:
   brokers:
     - localhost:9094
   lifecycle_topic: jobs.lifecycle
+  tts_completed_topic: tts.completed
   group_id: analytics-lifecycle
 
 auth:

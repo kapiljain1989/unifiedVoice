@@ -93,11 +93,65 @@ func (m *mockWebhookRepo) ListDeliveries(ctx context.Context, webhookID string) 
 	return nil, nil
 }
 
+type mockNotifRepo struct {
+	notifications []*domain.Notification
+}
+
+func (m *mockNotifRepo) Create(ctx context.Context, n *domain.Notification) error {
+	m.notifications = append(m.notifications, n)
+	return nil
+}
+
+func (m *mockNotifRepo) ListByTenant(ctx context.Context, tenantID string, unreadOnly bool, limit int) ([]domain.Notification, error) {
+	var result []domain.Notification
+	for _, n := range m.notifications {
+		if n.TenantID == tenantID {
+			if unreadOnly && n.Read {
+				continue
+			}
+			result = append(result, *n)
+		}
+	}
+	if len(result) > limit {
+		result = result[:limit]
+	}
+	return result, nil
+}
+
+func (m *mockNotifRepo) CountUnread(ctx context.Context, tenantID string) (int, error) {
+	count := 0
+	for _, n := range m.notifications {
+		if n.TenantID == tenantID && !n.Read {
+			count++
+		}
+	}
+	return count, nil
+}
+
+func (m *mockNotifRepo) MarkRead(ctx context.Context, tenantID, notificationID string) error {
+	for _, n := range m.notifications {
+		if n.TenantID == tenantID && n.NotificationID == notificationID {
+			n.Read = true
+			return nil
+		}
+	}
+	return nil
+}
+
+func (m *mockNotifRepo) MarkAllRead(ctx context.Context, tenantID string) error {
+	for _, n := range m.notifications {
+		if n.TenantID == tenantID {
+			n.Read = true
+		}
+	}
+	return nil
+}
+
 // TestCreateWebhook_Success tests creating a valid webhook
 func TestCreateWebhook_Success(t *testing.T) {
 	mockRepo := &mockWebhookRepo{}
 	dispatcher := NewWebhookDispatcher(mockRepo, zap.NewNop())
-	svc := NewNotificationService(mockRepo, dispatcher, zap.NewNop())
+	svc := NewNotificationService(mockRepo, &mockNotifRepo{}, dispatcher, zap.NewNop())
 
 	webhookURL := "https://example.com/webhook"
 	events := []string{"job.completed", "job.failed"}
@@ -132,7 +186,7 @@ func TestCreateWebhook_Success(t *testing.T) {
 func TestCreateWebhook_InvalidURL(t *testing.T) {
 	mockRepo := &mockWebhookRepo{}
 	dispatcher := NewWebhookDispatcher(mockRepo, zap.NewNop())
-	svc := NewNotificationService(mockRepo, dispatcher, zap.NewNop())
+	svc := NewNotificationService(mockRepo, &mockNotifRepo{}, dispatcher, zap.NewNop())
 
 	// Use a URL with invalid control characters to trigger parse error
 	result, err := svc.CreateWebhook(context.Background(), "tenant-123", "ht\ntp://invalid", []string{"job.completed"}, "secret")
@@ -146,7 +200,7 @@ func TestCreateWebhook_InvalidURL(t *testing.T) {
 func TestCreateWebhook_NoEvents(t *testing.T) {
 	mockRepo := &mockWebhookRepo{}
 	dispatcher := NewWebhookDispatcher(mockRepo, zap.NewNop())
-	svc := NewNotificationService(mockRepo, dispatcher, zap.NewNop())
+	svc := NewNotificationService(mockRepo, &mockNotifRepo{}, dispatcher, zap.NewNop())
 
 	result, err := svc.CreateWebhook(context.Background(), "tenant-123", "https://example.com/webhook", []string{}, "secret")
 
@@ -171,7 +225,7 @@ func TestHandleLifecycleEvent_Completed(t *testing.T) {
 	mockRepo.webhooks = append(mockRepo.webhooks, webhook)
 
 	dispatcher := NewWebhookDispatcher(mockRepo, zap.NewNop())
-	svc := NewNotificationService(mockRepo, dispatcher, zap.NewNop())
+	svc := NewNotificationService(mockRepo, &mockNotifRepo{}, dispatcher, zap.NewNop())
 
 	err := svc.HandleLifecycleEvent(context.Background(), "job-123", "tenant-123", "completed", "", "transcript-456")
 
@@ -188,7 +242,7 @@ func TestHandleLifecycleEvent_Completed(t *testing.T) {
 func TestHandleLifecycleEvent_NonTerminalStatus(t *testing.T) {
 	mockRepo := &mockWebhookRepo{}
 	dispatcher := NewWebhookDispatcher(mockRepo, zap.NewNop())
-	svc := NewNotificationService(mockRepo, dispatcher, zap.NewNop())
+	svc := NewNotificationService(mockRepo, &mockNotifRepo{}, dispatcher, zap.NewNop())
 
 	err := svc.HandleLifecycleEvent(context.Background(), "job-123", "tenant-123", "processing", "", "transcript-456")
 
@@ -212,7 +266,7 @@ func TestHandleLifecycleEvent_NoMatchingWebhooks(t *testing.T) {
 	mockRepo.webhooks = append(mockRepo.webhooks, webhook)
 
 	dispatcher := NewWebhookDispatcher(mockRepo, zap.NewNop())
-	svc := NewNotificationService(mockRepo, dispatcher, zap.NewNop())
+	svc := NewNotificationService(mockRepo, &mockNotifRepo{}, dispatcher, zap.NewNop())
 
 	// Trigger a different event (job.failed instead of job.completed)
 	err := svc.HandleLifecycleEvent(context.Background(), "job-123", "tenant-123", "failed", "error", "transcript-456")
@@ -354,7 +408,7 @@ func TestWebhookDispatcher_HMACSignature(t *testing.T) {
 func TestCreateWebhook_SecretHashing(t *testing.T) {
 	mockRepo := &mockWebhookRepo{}
 	dispatcher := NewWebhookDispatcher(mockRepo, zap.NewNop())
-	svc := NewNotificationService(mockRepo, dispatcher, zap.NewNop())
+	svc := NewNotificationService(mockRepo, &mockNotifRepo{}, dispatcher, zap.NewNop())
 
 	result1, err1 := svc.CreateWebhook(context.Background(), "tenant-123", "https://example.com/webhook1", []string{"job.completed"}, "secret1")
 	require.NoError(t, err1)
@@ -442,7 +496,7 @@ func TestHandleLifecycleEvent_Failed(t *testing.T) {
 	mockRepo.webhooks = append(mockRepo.webhooks, webhook)
 
 	dispatcher := NewWebhookDispatcher(mockRepo, zap.NewNop())
-	svc := NewNotificationService(mockRepo, dispatcher, zap.NewNop())
+	svc := NewNotificationService(mockRepo, &mockNotifRepo{}, dispatcher, zap.NewNop())
 
 	err := svc.HandleLifecycleEvent(context.Background(), "job-123", "tenant-123", "failed", "transcription error", "transcript-456")
 
@@ -474,7 +528,7 @@ func TestListWebhooks(t *testing.T) {
 	mockRepo.webhooks = append(mockRepo.webhooks, webhook1, webhook2)
 
 	dispatcher := NewWebhookDispatcher(mockRepo, zap.NewNop())
-	svc := NewNotificationService(mockRepo, dispatcher, zap.NewNop())
+	svc := NewNotificationService(mockRepo, &mockNotifRepo{}, dispatcher, zap.NewNop())
 
 	webhooks, err := svc.ListWebhooks(context.Background(), "tenant-123")
 
@@ -498,7 +552,7 @@ func TestDeleteWebhook(t *testing.T) {
 	mockRepo.webhooks = append(mockRepo.webhooks, webhook)
 
 	dispatcher := NewWebhookDispatcher(mockRepo, zap.NewNop())
-	svc := NewNotificationService(mockRepo, dispatcher, zap.NewNop())
+	svc := NewNotificationService(mockRepo, &mockNotifRepo{}, dispatcher, zap.NewNop())
 
 	err := svc.DeleteWebhook(context.Background(), "tenant-123", "wh_test-123")
 

@@ -92,6 +92,49 @@ func (s *analyticsService) RecordPipelineEvent(ctx context.Context, event *orche
 	return nil
 }
 
+func (s *analyticsService) RecordTTSEvent(ctx context.Context, tenantID, requestID, provider string, characters int, durationMs int64) error {
+	now := time.Now()
+	day := now.Format("2006-01-02")
+
+	steps := []domain.StepDetail{{
+		Step:       "tts_synthesis",
+		Status:     "completed",
+		DurationMs: durationMs,
+		Provider:   provider,
+	}}
+
+	stepsJSON, err := json.Marshal(steps)
+	if err != nil {
+		return err
+	}
+
+	pe := &domain.PipelineEvent{
+		EventID:       "evt_" + uuid.New().String()[:21],
+		JobID:         requestID,
+		TenantID:      tenantID,
+		Status:        "completed",
+		PipelineType:  "tts",
+		TotalDuration: durationMs,
+		StepCount:     1,
+		StepsJSON:     stepsJSON,
+		CreatedAt:     now,
+	}
+
+	if err := s.eventRepo.InsertEvent(ctx, pe); err != nil {
+		return err
+	}
+
+	if err := s.pipelineRepo.UpsertDailyStats(ctx, tenantID, "tts", "completed", day, durationMs); err != nil {
+		s.logger.Error("failed to upsert daily TTS stats", zap.Error(err))
+	}
+
+	if err := s.stepRepo.UpsertStepStats(ctx, tenantID, "tts_synthesis", "completed", day, durationMs); err != nil {
+		s.logger.Error("failed to upsert TTS step stats", zap.Error(err))
+	}
+
+	return nil
+}
+
 func (s *analyticsService) GetOverview(ctx context.Context, tenantID, from, to string) (*OverviewResponse, error) {
 	from, to = defaultDateRange(from, to)
 

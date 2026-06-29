@@ -133,16 +133,16 @@ The web frontend has MVP pages built. These are the remaining modules:
 
 | Priority | Module | What | Backend Dependency | Status |
 |----------|--------|------|--------------------|--------|
-| P1 | API Key Management | Create/revoke API keys, usage per key | Gap #3 | Pending |
-| P1 | Org Member Management | Invite, role assignment, remove members | Auth service (already has endpoints) | Pending |
+| P1 | API Key Management | Create/revoke API keys, usage per key | Gap #3 | **Done** |
+| P1 | Org Member Management | Invite, role assignment, remove members | Auth service (already has endpoints) | **Done** |
 | P1 | Transcript Search | Full-text search with filters, highlighting | Transcript service (needs search endpoint) | Pending |
 | P2 | Real-Time STT Page | WebSocket streaming, live transcript | Streaming STT | **Done** |
 | P2 | Webhook Management | CRUD webhooks, delivery logs | Notification | **Done** |
-| P2 | Notification Center | Bell icon, notification list, mark read | Notification | Pending |
-| P2 | Usage & Billing Page | Usage charts, quota bars, plan management | Billing service | Pending |
-| P3 | TTS Playground | Voice browser, SSML editor, audio player | TTS service | Pending |
+| P2 | Notification Center | Bell icon, notification list, mark read | Notification | **Done** |
+| P2 | Usage & Billing Page | Usage charts, quota bars, plan management | Billing service | **Done** |
+| P3 | TTS Playground | Voice browser, SSML editor, audio player | TTS service | **Done** |
 | P3 | Advanced Settings | STT config, pipeline config, custom vocabularies | Admin Config | Pending |
-| P3 | Admin Dashboard | System health, tenant mgmt, feature flags, model mgmt, DLQ | Admin Config | Pending |
+| P3 | Admin Dashboard | System health, tenant mgmt, feature flags, model mgmt, DLQ | Admin Config | **Done** |
 | P4 | Enrichment Panel | Summary, entities, actions, sentiment in transcript viewer | LLM Enrichment | Pending |
 
 ---

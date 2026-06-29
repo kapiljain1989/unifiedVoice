@@ -75,6 +75,39 @@ func (s *billingService) RecordJobUsage(ctx context.Context, jobID, tenantID, st
 	return nil
 }
 
+func (s *billingService) RecordTTSUsage(ctx context.Context, requestID, tenantID string, characters int) error {
+	if characters <= 0 {
+		return nil
+	}
+
+	now := time.Now().UTC()
+	event := &domain.UsageEvent{
+		EventID:   "evt_" + uuid.New().String()[:21],
+		TenantID:  tenantID,
+		Resource:  domain.ResourceTTSCharacters,
+		Quantity:  float64(characters),
+		JobID:     requestID,
+		CreatedAt: now,
+	}
+
+	if err := s.usageRepo.InsertEvent(ctx, event); err != nil {
+		return fmt.Errorf("insert TTS usage event: %w", err)
+	}
+
+	monthlyPeriod := now.Format("2006-01")
+	dailyPeriod := now.Format("2006-01-02")
+
+	if err := s.usageRepo.UpsertSummary(ctx, tenantID, domain.ResourceTTSCharacters, monthlyPeriod, float64(characters)); err != nil {
+		return fmt.Errorf("upsert monthly TTS summary: %w", err)
+	}
+	if err := s.usageRepo.UpsertSummary(ctx, tenantID, domain.ResourceTTSCharacters, dailyPeriod, float64(characters)); err != nil {
+		s.logger.Warn("failed to upsert daily TTS summary", zap.Error(err))
+	}
+
+	s.checkThresholds(ctx, tenantID, domain.ResourceTTSCharacters, monthlyPeriod)
+	return nil
+}
+
 func (s *billingService) checkThresholds(ctx context.Context, tenantID string, resource domain.ResourceType, period string) {
 	if err := s.EnsureSubscription(ctx, tenantID); err != nil {
 		return

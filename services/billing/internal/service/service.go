@@ -8,6 +8,7 @@ import (
 
 type BillingService interface {
 	RecordJobUsage(ctx context.Context, jobID, tenantID, status string, durationMs int64) error
+	RecordTTSUsage(ctx context.Context, requestID, tenantID string, characters int) error
 	GetUsageSummary(ctx context.Context, tenantID, period string) (*UsageSummaryResponse, error)
 	GetDailyUsage(ctx context.Context, tenantID string, resource domain.ResourceType, from, to string) ([]domain.UsageSummary, error)
 	GetPlan(ctx context.Context, tenantID string) (*PlanResponse, error)

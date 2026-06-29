@@ -2,7 +2,11 @@ package e2e
 
 import (
 	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
 	"testing"
+	"time"
 )
 
 func TestAdminHealthCheck(t *testing.T) {
@@ -113,11 +117,30 @@ func TestAdminFeatureFlagsNoAuth(t *testing.T) {
 }
 
 func TestAdminRequiresSuperAdmin(t *testing.T) {
-	token := register(t, "regular-admin-test@test.com", "Password123!", "Regular User", "Regular Org")
+	email := fmt.Sprintf("member-admin-test-%d@test.com", time.Now().UnixNano())
+	register(t, email, "Password123!", "Member User", "Member Org")
+
+	dbUser := envOr("AUTH_DB_USER", "unifiedvoice")
+	dbName := envOr("AUTH_DB_NAME", "unifiedvoice_auth")
+	sql := fmt.Sprintf("UPDATE org_members SET role = 'member' WHERE user_id = (SELECT user_id FROM users WHERE email = '%s')", email)
+
+	var cmd *exec.Cmd
+	if ns := os.Getenv("PG_K8S_NAMESPACE"); ns != "" {
+		pgPod := envOr("PG_K8S_POD", "postgres-0")
+		cmd = exec.Command("kubectl", "exec", "-n", ns, pgPod, "--", "psql", "-U", dbUser, "-d", dbName, "-c", sql)
+	} else {
+		pgContainer := envOr("PG_CONTAINER", "unifiedvoice-postgres-1")
+		cmd = exec.Command("docker", "exec", pgContainer, "psql", "-U", dbUser, "-d", dbName, "-c", sql)
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("failed to set member role: %v\n%s", err, string(out))
+	}
+
+	token := login(t, email, "Password123!")
 
 	resp := doJSON(t, "GET", adminURL+"/v1/admin/flags", nil, token)
 	if resp.Error == nil {
-		t.Fatal("expected error for non-super_admin user")
+		t.Fatal("expected error for member user")
 	}
 	if resp.Error.Code != "FORBIDDEN" {
 		t.Fatalf("expected FORBIDDEN, got %s", resp.Error.Code)

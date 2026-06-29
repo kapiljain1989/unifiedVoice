@@ -117,7 +117,8 @@ func main() {
 	ttsRepo := repository.NewPostgresTTSRepository(pool, logger)
 	voiceRepo := repository.NewPostgresVoiceRepository(pool, logger)
 
-	ttsSvc := service.NewTTSService(providers, ttsRepo, voiceRepo, storage)
+	usagePub := service.NewKafkaUsagePublisher(cfg.Kafka.Brokers, cfg.Kafka.CompletedTopic)
+	ttsSvc := service.NewTTSService(providers, ttsRepo, voiceRepo, storage, usagePub)
 
 	cons := consumer.New(cfg.Kafka, ttsSvc)
 	go func() {

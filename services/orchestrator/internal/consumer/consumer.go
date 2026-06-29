@@ -352,6 +352,10 @@ func (c *Consumers) handleTTSCompleted(ctx context.Context, msg kafka.Message) e
 		return fmt.Errorf("unmarshaling TTSCompletedEvent: %w", err)
 	}
 
+	if event.JobId == "" {
+		return nil
+	}
+
 	c.logger.Info("received tts.completed",
 		zap.String("job_id", event.JobId),
 		zap.Int64("duration_ms", event.DurationMs),

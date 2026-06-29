@@ -20,7 +20,7 @@ func NewHTTPHandler(adminSvc service.AdminService) *HTTPHandler {
 func (h *HTTPHandler) RegisterRoutes(r *gin.Engine, validator auth.TokenValidator) {
 	v1 := r.Group("/v1/admin")
 	v1.Use(auth.GinMiddleware(validator))
-	v1.Use(auth.RequireRole("super_admin"))
+	v1.Use(auth.RequireRole("super_admin", "owner"))
 	{
 		v1.GET("/health", h.GetHealth)
 		v1.GET("/tenants", h.ListTenants)

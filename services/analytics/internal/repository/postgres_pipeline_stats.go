@@ -75,15 +75,15 @@ func (r *postgresPipelineStatsRepository) GetOverview(ctx context.Context, tenan
 	var result OverviewResult
 	err := r.pool.QueryRow(ctx, `
 		SELECT
-			COALESCE(SUM(total_jobs), 0),
-			COALESCE(SUM(completed_jobs), 0),
-			COALESCE(SUM(failed_jobs), 0),
-			COALESCE(SUM(cancelled_jobs), 0),
+			COALESCE(SUM(total_jobs), 0)::BIGINT,
+			COALESCE(SUM(completed_jobs), 0)::BIGINT,
+			COALESCE(SUM(failed_jobs), 0)::BIGINT,
+			COALESCE(SUM(cancelled_jobs), 0)::BIGINT,
 			CASE WHEN COALESCE(SUM(total_jobs), 0) = 0 THEN 0
 				ELSE ROUND(COALESCE(SUM(completed_jobs), 0)::numeric / SUM(total_jobs) * 100, 1)
 			END,
 			CASE WHEN COALESCE(SUM(completed_jobs), 0) = 0 THEN 0
-				ELSE COALESCE(SUM(total_duration_ms), 0) / SUM(completed_jobs)
+				ELSE (COALESCE(SUM(total_duration_ms), 0) / SUM(completed_jobs))::BIGINT
 			END
 		FROM daily_pipeline_stats
 		WHERE tenant_id = $1

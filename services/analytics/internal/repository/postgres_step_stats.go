@@ -47,9 +47,9 @@ func (r *postgresStepStatsRepository) GetStepPerformance(ctx context.Context, te
 	rows, err := r.pool.Query(ctx, `
 		SELECT
 			step_name,
-			SUM(total_runs) as total_runs,
+			SUM(total_runs)::BIGINT as total_runs,
 			CASE WHEN SUM(completed_runs) = 0 THEN 0
-				ELSE SUM(total_duration_ms) / SUM(completed_runs)
+				ELSE (SUM(total_duration_ms) / SUM(completed_runs))::BIGINT
 			END as avg_duration_ms,
 			CASE WHEN SUM(total_runs) = 0 THEN 0
 				ELSE ROUND(SUM(failed_runs)::numeric / SUM(total_runs) * 100, 1)

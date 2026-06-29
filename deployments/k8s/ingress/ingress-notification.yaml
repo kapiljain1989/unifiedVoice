@@ -25,3 +25,10 @@ spec:
                 name: notification
                 port:
                   number: 8090
+          - path: /v1/notifications
+            pathType: Prefix
+            backend:
+              service:
+                name: notification
+                port:
+                  number: 8090

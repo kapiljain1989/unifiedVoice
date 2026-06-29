@@ -20,7 +20,7 @@ info:
     | Language Detection | 8087 | Kafka | Auto-detect audio language via Whisper |
     | Diarization | 8088 | Kafka | Speaker identification and segmentation |
     | Translation | 8089 | Kafka | Transcript translation to target languages |
-    | Notification | 8090 | REST + Kafka | Webhook registration, HMAC-signed delivery |
+    | Notification | 8090 | REST + Kafka | Webhook registration, HMAC-signed delivery, in-app notifications |
     | Streaming STT | 8091 | WebSocket | Real-time speech-to-text streaming |
     | Billing | 8092 | REST + Kafka | Usage tracking, quota enforcement, plan management |
     | Analytics | 8093 | REST + Kafka | Pipeline metrics, step performance, error tracking |
@@ -184,6 +184,8 @@ tags:
     description: Transcript CRUD, text editing, status management, and multi-format export (SRT, VTT, TXT, JSON)
   - name: Webhooks
     description: Webhook registration and delivery management (Notification service)
+  - name: Notifications
+    description: In-app notification center — list, unread count, mark read (Notification service)
   - name: Streaming STT
     description: Real-time speech-to-text via WebSocket (Streaming STT service)
   - name: Billing
@@ -1009,6 +1011,52 @@ components:
           type: string
           description: Shared secret for HMAC-SHA256 signature verification (X-UnifiedVoice-Signature header)
           example: whsec_my_secret_key
+
+    # --- Notification Schemas ---
+
+    Notification:
+      type: object
+      properties:
+        notification_id:
+          type: string
+          example: notif_a1b2c3d4-e5f6-7890
+        tenant_id:
+          type: string
+          example: tenant_cf7964b8-84b9-4b93-8
+        user_id:
+          type: string
+          example: ""
+        type:
+          type: string
+          enum: [job.completed, job.failed, job.cancelled]
+          example: job.completed
+        title:
+          type: string
+          example: Job completed
+        message:
+          type: string
+          example: ""
+        resource_id:
+          type: string
+          description: ID of the related resource (e.g. job_id)
+          example: job_a1b2c3d4
+        read:
+          type: boolean
+          example: false
+        read_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+
+    UnreadCountResponse:
+      type: object
+      properties:
+        unread_count:
+          type: integer
+          example: 3
 
     WebhookDelivery:
       type: object
@@ -2908,6 +2956,153 @@ paths:
                     $ref: '#/components/schemas/Meta'
         '404':
           description: Webhook not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  # ==================== NOTIFICATIONS (NOTIFICATION SERVICE) ====================
+
+  /v1/notifications:
+    get:
+      tags: [Notifications]
+      summary: List notifications
+      description: Returns notifications for the authenticated user's tenant, ordered by most recent first.
+      operationId: listNotifications
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: unread_only
+          in: query
+          schema:
+            type: boolean
+            default: false
+          description: If true, return only unread notifications
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+            minimum: 1
+            maximum: 200
+          description: Maximum number of notifications to return
+      responses:
+        '200':
+          description: List of notifications
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      notifications:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Notification'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '401':
+          description: Missing or invalid authentication
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /v1/notifications/unread-count:
+    get:
+      tags: [Notifications]
+      summary: Get unread notification count
+      description: Returns the number of unread notifications for the authenticated user's tenant.
+      operationId: getUnreadCount
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Unread count
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/UnreadCountResponse'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '401':
+          description: Missing or invalid authentication
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /v1/notifications/{id}/read:
+    put:
+      tags: [Notifications]
+      summary: Mark notification as read
+      description: Marks a single notification as read.
+      operationId: markNotificationRead
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Notification ID
+      responses:
+        '200':
+          description: Notification marked as read
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      notification_id:
+                        type: string
+                      read:
+                        type: boolean
+                        example: true
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '404':
+          description: Notification not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /v1/notifications/read-all:
+    put:
+      tags: [Notifications]
+      summary: Mark all notifications as read
+      description: Marks all unread notifications for the authenticated user's tenant as read.
+      operationId: markAllNotificationsRead
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: All notifications marked as read
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      marked_read:
+                        type: boolean
+                        example: true
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '401':
+          description: Missing or invalid authentication
           content:
             application/json:
               schema:

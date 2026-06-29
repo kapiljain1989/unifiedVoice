@@ -403,6 +403,7 @@ data:
       brokers:
         - kafka-0.kafka.unifiedvoice.svc.cluster.local:9092
       lifecycle_topic: jobs.lifecycle
+      tts_completed_topic: tts.completed
       group_id: billing-lifecycle
     kafka_producer:
       brokers:
@@ -436,6 +437,7 @@ data:
       brokers:
         - kafka-0.kafka.unifiedvoice.svc.cluster.local:9092
       lifecycle_topic: jobs.lifecycle
+      tts_completed_topic: tts.completed
       group_id: analytics-lifecycle
     auth:
       jwt_public_key_path: /keys/jwt-public.pem
@@ -538,4 +540,4 @@ data:
     auth:
       jwt_public_key_path: /keys/jwt-public.pem
     provider:
-      type: stub
+      type: piper

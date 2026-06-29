@@ -41,8 +41,8 @@ function statusColor(status: TTSRequest["status"]) {
 
 export default function TTSPage() {
   const [text, setText] = useState("");
-  const [voiceId, setVoiceId] = useState("alloy");
-  const [format, setFormat] = useState("mp3");
+  const [voiceId, setVoiceId] = useState("lessac");
+  const [format, setFormat] = useState("wav");
   const [language, setLanguage] = useState("en");
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
 
@@ -117,14 +117,7 @@ export default function TTSPage() {
                       </SelectItem>
                     ))}
                     {(!voices || voices.length === 0) && (
-                      <>
-                        <SelectItem value="alloy">Alloy</SelectItem>
-                        <SelectItem value="echo">Echo</SelectItem>
-                        <SelectItem value="fable">Fable</SelectItem>
-                        <SelectItem value="onyx">Onyx</SelectItem>
-                        <SelectItem value="nova">Nova</SelectItem>
-                        <SelectItem value="shimmer">Shimmer</SelectItem>
-                      </>
+                      <SelectItem value="lessac">Lessac (neutral)</SelectItem>
                     )}
                   </SelectContent>
                 </Select>

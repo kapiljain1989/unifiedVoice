@@ -13,6 +13,19 @@ type WebhookRegistration struct {
 	UpdatedAt time.Time `json:"updated_at" db:"updated_at"`
 }
 
+type Notification struct {
+	NotificationID string     `json:"notification_id" db:"notification_id"`
+	TenantID       string     `json:"tenant_id" db:"tenant_id"`
+	UserID         string     `json:"user_id" db:"user_id"`
+	Type           string     `json:"type" db:"type"`
+	Title          string     `json:"title" db:"title"`
+	Message        string     `json:"message,omitempty" db:"message"`
+	ResourceID     string     `json:"resource_id,omitempty" db:"resource_id"`
+	Read           bool       `json:"read" db:"read"`
+	ReadAt         *time.Time `json:"read_at,omitempty" db:"read_at"`
+	CreatedAt      time.Time  `json:"created_at" db:"created_at"`
+}
+
 type WebhookDelivery struct {
 	DeliveryID     string     `json:"delivery_id" db:"delivery_id"`
 	WebhookID      string     `json:"webhook_id" db:"webhook_id"`

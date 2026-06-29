@@ -9,6 +9,7 @@ import (
 
 type AnalyticsService interface {
 	RecordPipelineEvent(ctx context.Context, event *orchestratorv1.JobLifecycleEvent) error
+	RecordTTSEvent(ctx context.Context, tenantID, requestID, provider string, characters int, durationMs int64) error
 	GetOverview(ctx context.Context, tenantID, from, to string) (*OverviewResponse, error)
 	GetDailyPipelineStats(ctx context.Context, tenantID, from, to string) ([]DailyStatsResponse, error)
 	GetStepPerformance(ctx context.Context, tenantID, from, to string) ([]StepPerformanceResponse, error)

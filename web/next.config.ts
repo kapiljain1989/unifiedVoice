@@ -33,6 +33,14 @@ const nextConfig: NextConfig = {
         destination: `${process.env.API_NOTIFICATION_URL || "http://localhost:8090"}/v1/webhooks/:path*`,
       },
       {
+        source: "/api/notifications/:path*",
+        destination: `${process.env.API_NOTIFICATION_URL || "http://localhost:8090"}/v1/notifications/:path*`,
+      },
+      {
+        source: "/api/notifications",
+        destination: `${process.env.API_NOTIFICATION_URL || "http://localhost:8090"}/v1/notifications`,
+      },
+      {
         source: "/api/billing/:path*",
         destination: `${process.env.API_BILLING_URL || "http://localhost:8092"}/v1/billing/:path*`,
       },

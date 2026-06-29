@@ -12,4 +12,9 @@ type NotificationService interface {
 	DeleteWebhook(ctx context.Context, tenantID, webhookID string) error
 	GetDeliveries(ctx context.Context, webhookID string) ([]domain.WebhookDelivery, error)
 	HandleLifecycleEvent(ctx context.Context, jobID, tenantID, status, errorMsg, transcriptID string) error
+
+	ListNotifications(ctx context.Context, tenantID string, unreadOnly bool, limit int) ([]domain.Notification, error)
+	CountUnread(ctx context.Context, tenantID string) (int, error)
+	MarkRead(ctx context.Context, tenantID, notificationID string) error
+	MarkAllRead(ctx context.Context, tenantID string) error
 }

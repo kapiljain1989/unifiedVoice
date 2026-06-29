@@ -411,6 +411,24 @@ export interface UpdateConfigRequest {
   description?: string;
 }
 
+// In-app notification types
+export interface AppNotification {
+  notification_id: string;
+  tenant_id: string;
+  user_id: string;
+  type: string;
+  title: string;
+  message: string;
+  resource_id: string;
+  read: boolean;
+  read_at: string | null;
+  created_at: string;
+}
+
+export interface UnreadCountResponse {
+  unread_count: number;
+}
+
 // TTS domain types
 export interface TTSRequest {
   id: string;

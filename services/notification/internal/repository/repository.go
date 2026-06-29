@@ -16,3 +16,11 @@ type WebhookRepository interface {
 	UpdateDelivery(ctx context.Context, d *domain.WebhookDelivery) error
 	ListDeliveries(ctx context.Context, webhookID string) ([]domain.WebhookDelivery, error)
 }
+
+type NotificationRepository interface {
+	Create(ctx context.Context, n *domain.Notification) error
+	ListByTenant(ctx context.Context, tenantID string, unreadOnly bool, limit int) ([]domain.Notification, error)
+	CountUnread(ctx context.Context, tenantID string) (int, error)
+	MarkRead(ctx context.Context, tenantID, notificationID string) error
+	MarkAllRead(ctx context.Context, tenantID string) error
+}

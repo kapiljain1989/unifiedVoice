@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import {
   useAnalyticsOverview,
   useDailyPipelineStats,
@@ -49,6 +49,27 @@ export default function AnalyticsPage() {
   const daily = useDailyPipelineStats(from, to);
   const steps = useStepPerformance(from, to);
   const errors = useTopErrors(from, to, 10);
+
+  const chartData = useMemo(() => {
+    if (!daily.data) return [];
+    const byDay = new Map<string, { day: string; completed_jobs: number; failed_jobs: number; cancelled_jobs: number }>();
+    for (const row of daily.data) {
+      const existing = byDay.get(row.day);
+      if (existing) {
+        existing.completed_jobs += row.completed_jobs;
+        existing.failed_jobs += row.failed_jobs;
+        existing.cancelled_jobs += row.cancelled_jobs;
+      } else {
+        byDay.set(row.day, {
+          day: row.day,
+          completed_jobs: row.completed_jobs,
+          failed_jobs: row.failed_jobs,
+          cancelled_jobs: row.cancelled_jobs,
+        });
+      }
+    }
+    return Array.from(byDay.values()).sort((a, b) => a.day.localeCompare(b.day));
+  }, [daily.data]);
 
   return (
     <div className="space-y-6">
@@ -141,16 +162,16 @@ export default function AnalyticsPage() {
         <CardContent>
           {daily.isLoading ? (
             <Skeleton className="h-64 w-full" />
-          ) : daily.data && daily.data.length > 0 ? (
+          ) : chartData.length > 0 ? (
             <ResponsiveContainer width="100%" height={280}>
-              <BarChart data={daily.data}>
+              <BarChart data={chartData}>
                 <CartesianGrid strokeDasharray="3 3" />
                 <XAxis dataKey="day" tick={{ fontSize: 12 }} />
                 <YAxis allowDecimals={false} />
                 <Tooltip />
                 <Legend />
-                <Bar dataKey="completed_jobs" name="Completed" fill="#22c55e" />
-                <Bar dataKey="failed_jobs" name="Failed" fill="#ef4444" />
+                <Bar dataKey="completed_jobs" name="Completed" fill="#22c55e" stackId="a" />
+                <Bar dataKey="failed_jobs" name="Failed" fill="#ef4444" stackId="a" />
               </BarChart>
             </ResponsiveContainer>
           ) : (

@@ -182,7 +182,17 @@ docker-build:
 
 docker-build-web:
 	@echo "Building Docker image for web..."
-	docker build -t unifiedvoice/web:latest ./web
+	docker build -t unifiedvoice/web:latest \
+		--build-arg API_AUTH_URL=http://auth:8081 \
+		--build-arg API_INGESTION_URL=http://ingestion:8082 \
+		--build-arg API_ORCHESTRATOR_URL=http://orchestrator:8083 \
+		--build-arg API_TRANSCRIPT_URL=http://transcript:8086 \
+		--build-arg API_NOTIFICATION_URL=http://notification:8090 \
+		--build-arg API_BILLING_URL=http://billing:8092 \
+		--build-arg API_ANALYTICS_URL=http://analytics:8093 \
+		--build-arg API_ADMIN_URL=http://admin:8094 \
+		--build-arg API_TTS_URL=http://tts:8095 \
+		./web
 
 docker-build-all: docker-build-web
 	@for svc in $(ALL_SERVICES); do \

@@ -93,8 +93,9 @@ func main() {
 
 	// Initialize repository and services
 	webhookRepo := repository.NewPostgresWebhookRepository(pool, logger)
+	notifRepo := repository.NewPostgresNotificationRepository(pool, logger)
 	dispatcher := service.NewWebhookDispatcher(webhookRepo, logger)
-	notificationSvc := service.NewNotificationService(webhookRepo, dispatcher, logger)
+	notificationSvc := service.NewNotificationService(webhookRepo, notifRepo, dispatcher, logger)
 
 	// Start Kafka consumer
 	cons := consumer.New(cfg.Kafka, notificationSvc)

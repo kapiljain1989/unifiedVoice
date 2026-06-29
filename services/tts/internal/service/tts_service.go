@@ -20,6 +20,7 @@ type ttsService struct {
 	ttsRepo   repository.TTSRepository
 	voiceRepo repository.VoiceRepository
 	storage   StorageClient
+	usage     UsagePublisher
 	logger    *zap.Logger
 }
 
@@ -28,6 +29,7 @@ func NewTTSService(
 	ttsRepo repository.TTSRepository,
 	voiceRepo repository.VoiceRepository,
 	storage StorageClient,
+	usage UsagePublisher,
 ) TTSService {
 	pm := make(map[string]TTSProvider)
 	for _, p := range providers {
@@ -38,6 +40,7 @@ func NewTTSService(
 		ttsRepo:   ttsRepo,
 		voiceRepo: voiceRepo,
 		storage:   storage,
+		usage:     usage,
 		logger:    observability.Logger().Named("tts"),
 	}
 }
@@ -106,6 +109,13 @@ func (s *ttsService) Synthesize(ctx context.Context, input SynthesizeInput) (*do
 	ttsReq.FilePath = &filePath
 	ttsReq.AudioURL = &audioURL
 	ttsReq.Model = result.Model
+
+	if s.usage != nil {
+		if err := s.usage.PublishTTSCompleted(ctx, input.TenantID, reqID, len(input.Text),
+			result.Provider, result.Model, result.Format, input.VoiceID, result.DurationMs); err != nil {
+			s.logger.Warn("failed to publish TTS usage event", zap.Error(err))
+		}
+	}
 
 	return ttsReq, nil
 }
