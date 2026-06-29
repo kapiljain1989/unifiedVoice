@@ -1,5 +1,5 @@
 import apiClient from "./client";
-import type { ApiResponse, Transcript, TranscriptFilters } from "./types";
+import type { ApiResponse, Transcript, TranscriptFilters, TranscriptSearchFilters, TranscriptSearchResult } from "./types";
 
 export async function fetchTranscripts(
   filters: TranscriptFilters = {}
@@ -43,6 +43,23 @@ export async function updateTranscript(
     data
   );
   return res.data.data;
+}
+
+export async function searchTranscripts(
+  filters: TranscriptSearchFilters
+): Promise<ApiResponse<TranscriptSearchResult[]>> {
+  const params = new URLSearchParams();
+  params.set("q", filters.q);
+  if (filters.language) params.set("language", filters.language);
+  if (filters.from) params.set("from", filters.from);
+  if (filters.to) params.set("to", filters.to);
+  if (filters.page) params.set("page", String(filters.page));
+  if (filters.page_size) params.set("page_size", String(filters.page_size));
+
+  const res = await apiClient.get<ApiResponse<TranscriptSearchResult[]>>(
+    `/transcripts/search?${params}`
+  );
+  return res.data;
 }
 
 export async function exportTranscript(

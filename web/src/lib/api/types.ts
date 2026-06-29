@@ -200,6 +200,26 @@ export interface TranscriptFilters {
   sort_order?: "asc" | "desc";
 }
 
+export interface TranscriptSearchFilters {
+  q: string;
+  language?: string;
+  from?: string;
+  to?: string;
+  page?: number;
+  page_size?: number;
+}
+
+export interface TranscriptSearchResult {
+  transcript_id: string;
+  snippet: string;
+  score: number;
+  language: string;
+  created_at: string;
+  word_count: number;
+  audio_duration_ms: number;
+  status: "draft" | "finalized";
+}
+
 // Webhook domain types — mirrors services/notification/internal/domain
 export interface Webhook {
   webhook_id: string;
@@ -469,4 +489,24 @@ export interface SynthesizeRequest {
   language?: string;
   format?: string;
   provider?: string;
+}
+
+// Enrichment types
+export interface EnrichmentEntity {
+  text: string;
+  type: string;
+  count: number;
+}
+
+export interface EnrichmentResult {
+  job_id: string;
+  tenant_id: string;
+  summary: string;
+  entities: EnrichmentEntity[];
+  action_items: string[];
+  sentiment: string;
+  provider: string;
+  model: string;
+  processing_ms: number;
+  created_at: string;
 }

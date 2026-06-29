@@ -37,6 +37,10 @@ func (s *transcriptService) GetByJobID(ctx context.Context, tenantID, jobID stri
 	return s.repo.GetByJobID(ctx, tenantID, jobID)
 }
 
+func (s *transcriptService) GetTextByJobID(ctx context.Context, jobID string) (string, error) {
+	return s.repo.GetTextByJobID(ctx, jobID)
+}
+
 func (s *transcriptService) Update(ctx context.Context, tenantID, id string, req UpdateRequest) (*domain.Transcript, error) {
 	t, err := s.repo.GetByID(ctx, tenantID, id)
 	if err != nil {
@@ -85,6 +89,21 @@ func (s *transcriptService) List(ctx context.Context, tenantID string, filter Li
 		SortOrder: filter.SortOrder,
 	}
 	return s.repo.ListByTenant(ctx, tenantID, repoFilter)
+}
+
+func (s *transcriptService) Search(ctx context.Context, tenantID string, filter SearchFilter) ([]domain.SearchResult, int, error) {
+	if len(strings.TrimSpace(filter.Query)) < 2 {
+		return nil, 0, apperrors.InvalidInput("search query must be at least 2 characters")
+	}
+	repoFilter := repository.SearchFilter{
+		Query:    filter.Query,
+		Language: filter.Language,
+		From:     filter.From,
+		To:       filter.To,
+		Page:     filter.Page,
+		PageSize: filter.PageSize,
+	}
+	return s.repo.Search(ctx, tenantID, repoFilter)
 }
 
 func (s *transcriptService) Export(ctx context.Context, tenantID, id, format string) ([]byte, string, error) {

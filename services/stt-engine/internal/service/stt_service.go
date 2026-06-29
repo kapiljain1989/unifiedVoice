@@ -77,7 +77,13 @@ func (s *sttService) resolveProvider(name string) (STTProvider, error) {
 
 	p, ok := s.providers[name]
 	if !ok {
-		return nil, fmt.Errorf("unknown STT provider: %s", name)
+		s.logger.Warn("requested provider not found, using default",
+			zap.String("requested", name),
+		)
+		for _, p := range s.providers {
+			return p, nil
+		}
+		return nil, fmt.Errorf("no STT providers configured")
 	}
 	return p, nil
 }

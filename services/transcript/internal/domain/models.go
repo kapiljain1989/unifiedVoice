@@ -43,3 +43,14 @@ type WordTimestamp struct {
 	EndMs      int64   `json:"end_ms"`
 	Confidence float64 `json:"confidence"`
 }
+
+type SearchResult struct {
+	TranscriptID    string           `json:"transcript_id"`
+	Snippet         string           `json:"snippet"`
+	Score           float64          `json:"score"`
+	Language        string           `json:"language"`
+	CreatedAt       time.Time        `json:"created_at"`
+	WordCount       int              `json:"word_count"`
+	AudioDurationMs int64            `json:"audio_duration_ms"`
+	Status          TranscriptStatus `json:"status"`
+}

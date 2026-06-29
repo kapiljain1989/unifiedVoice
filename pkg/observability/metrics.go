@@ -1,8 +1,15 @@
 package observability
 
 import (
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
 type StandardMetrics struct {
@@ -13,6 +20,7 @@ type StandardMetrics struct {
 }
 
 func NewStandardMetrics(serviceName string) *StandardMetrics {
+	serviceName = strings.ReplaceAll(serviceName, "-", "_")
 	return &StandardMetrics{
 		RequestsTotal: promauto.NewCounterVec(
 			prometheus.CounterOpts{
@@ -43,4 +51,37 @@ func NewStandardMetrics(serviceName string) *StandardMetrics {
 			},
 		),
 	}
+}
+
+func MetricsMiddleware(metrics *StandardMetrics) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if c.Request.URL.Path == "/metrics" || c.Request.URL.Path == "/healthz" || c.Request.URL.Path == "/readyz" {
+			c.Next()
+			return
+		}
+
+		metrics.ActiveRequests.Inc()
+		start := time.Now()
+
+		c.Next()
+
+		duration := time.Since(start).Seconds()
+		status := strconv.Itoa(c.Writer.Status())
+		path := c.FullPath()
+		if path == "" {
+			path = c.Request.URL.Path
+		}
+
+		metrics.RequestsTotal.WithLabelValues(c.Request.Method, path, status).Inc()
+		metrics.RequestDuration.WithLabelValues(c.Request.Method, path).Observe(duration)
+		metrics.ActiveRequests.Dec()
+
+		if c.Writer.Status() >= http.StatusInternalServerError {
+			metrics.ErrorsTotal.WithLabelValues(c.Request.Method, "server_error").Inc()
+		}
+	}
+}
+
+func RegisterMetricsHandler(r gin.IRouter) {
+	r.GET("/metrics", gin.WrapH(promhttp.Handler()))
 }

@@ -8,8 +8,9 @@ import {
   fetchTranscriptByJobId,
   updateTranscript,
   exportTranscript,
+  searchTranscripts,
 } from "@/lib/api/transcripts";
-import type { Transcript, TranscriptFilters } from "@/lib/api/types";
+import type { Transcript, TranscriptFilters, TranscriptSearchFilters } from "@/lib/api/types";
 
 export function useTranscripts(filters: TranscriptFilters = {}) {
   return useQuery({
@@ -51,6 +52,15 @@ export function useUpdateTranscript(id: string) {
     onError: (err: Error) => {
       toast.error(err.message || "Failed to update transcript");
     },
+  });
+}
+
+export function useTranscriptSearch(filters: TranscriptSearchFilters) {
+  return useQuery({
+    queryKey: ["transcripts", "search", filters],
+    queryFn: () => searchTranscripts(filters),
+    enabled: filters.q.length >= 2,
+    staleTime: 30_000,
   });
 }
 
