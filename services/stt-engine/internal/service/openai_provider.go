@@ -82,13 +82,13 @@ func (p *openaiProvider) Transcribe(ctx context.Context, audioData []byte, langu
 		return nil, fmt.Errorf("writing audio data: %w", err)
 	}
 
-	writer.WriteField("model", p.cfg.Model)
-	writer.WriteField("response_format", "verbose_json")
-	writer.WriteField("timestamp_granularities[]", "word")
-	writer.WriteField("timestamp_granularities[]", "segment")
+	_ = writer.WriteField("model", p.cfg.Model)
+	_ = writer.WriteField("response_format", "verbose_json")
+	_ = writer.WriteField("timestamp_granularities[]", "word")
+	_ = writer.WriteField("timestamp_granularities[]", "segment")
 
 	if language != "" && language != "auto" {
-		writer.WriteField("language", language)
+		_ = writer.WriteField("language", language)
 	}
 
 	writer.Close()

@@ -127,19 +127,19 @@ func (w *WhisperProvider) transcribe(ctx context.Context, pcmData []byte) (strin
 		return "", fmt.Errorf("writing audio data: %w", err)
 	}
 
-	writer.WriteField("model", w.model)
+	_ = writer.WriteField("model", w.model)
 
 	lang := w.effectiveLanguage()
 	needDetect := (lang == "" || lang == "auto") && w.detectedLanguage == ""
 
 	if needDetect {
-		writer.WriteField("response_format", "verbose_json")
+		_ = writer.WriteField("response_format", "verbose_json")
 	} else {
-		writer.WriteField("response_format", "json")
+		_ = writer.WriteField("response_format", "json")
 	}
 
 	if lang != "" && lang != "auto" {
-		writer.WriteField("language", lang)
+		_ = writer.WriteField("language", lang)
 	}
 
 	writer.Close()
@@ -184,20 +184,20 @@ func pcmToWAV(pcmData []byte, sampleRate, channels, bitsPerSample int) []byte {
 	buf.Grow(44 + dataSize)
 
 	buf.WriteString("RIFF")
-	binary.Write(buf, binary.LittleEndian, uint32(fileSize))
+	_ = binary.Write(buf, binary.LittleEndian, uint32(fileSize))
 	buf.WriteString("WAVE")
 
 	buf.WriteString("fmt ")
-	binary.Write(buf, binary.LittleEndian, uint32(16))
-	binary.Write(buf, binary.LittleEndian, uint16(1)) // PCM
-	binary.Write(buf, binary.LittleEndian, uint16(channels))
-	binary.Write(buf, binary.LittleEndian, uint32(sampleRate))
-	binary.Write(buf, binary.LittleEndian, uint32(sampleRate*channels*bitsPerSample/8))
-	binary.Write(buf, binary.LittleEndian, uint16(channels*bitsPerSample/8))
-	binary.Write(buf, binary.LittleEndian, uint16(bitsPerSample))
+	_ = binary.Write(buf, binary.LittleEndian, uint32(16))
+	_ = binary.Write(buf, binary.LittleEndian, uint16(1)) // PCM
+	_ = binary.Write(buf, binary.LittleEndian, uint16(channels))
+	_ = binary.Write(buf, binary.LittleEndian, uint32(sampleRate))
+	_ = binary.Write(buf, binary.LittleEndian, uint32(sampleRate*channels*bitsPerSample/8))
+	_ = binary.Write(buf, binary.LittleEndian, uint16(channels*bitsPerSample/8))
+	_ = binary.Write(buf, binary.LittleEndian, uint16(bitsPerSample))
 
 	buf.WriteString("data")
-	binary.Write(buf, binary.LittleEndian, uint32(dataSize))
+	_ = binary.Write(buf, binary.LittleEndian, uint32(dataSize))
 	buf.Write(pcmData)
 
 	return buf.Bytes()

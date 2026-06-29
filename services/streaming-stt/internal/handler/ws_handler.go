@@ -62,14 +62,14 @@ func handleStreamSTT(svc service.StreamingSTTService, jwtValidator auth.TokenVal
 		_, message, err := conn.ReadMessage()
 		if err != nil {
 			logger.Error("failed to read config message", zap.Error(err))
-			sendErrorMessage(conn, "CONFIG_ERROR", "failed to read config")
+			_ = sendErrorMessage(conn, "CONFIG_ERROR", "failed to read config")
 			return
 		}
 
 		var config domain.SessionConfig
 		if err := json.Unmarshal(message, &config); err != nil {
 			logger.Error("failed to parse config", zap.Error(err))
-			sendErrorMessage(conn, "INVALID_CONFIG", "invalid config format")
+			_ = sendErrorMessage(conn, "INVALID_CONFIG", "invalid config format")
 			return
 		}
 
@@ -77,7 +77,7 @@ func handleStreamSTT(svc service.StreamingSTTService, jwtValidator auth.TokenVal
 		session, err := svc.StartSession(c.Request.Context(), userCtx.TenantID, userCtx.UserID, config.Language)
 		if err != nil {
 			logger.Error("failed to start session", zap.Error(err))
-			sendErrorMessage(conn, "SESSION_ERROR", "failed to start session")
+			_ = sendErrorMessage(conn, "SESSION_ERROR", "failed to start session")
 			return
 		}
 
@@ -85,7 +85,7 @@ func handleStreamSTT(svc service.StreamingSTTService, jwtValidator auth.TokenVal
 		logger.Info("session started", zap.String("session_id", sessionID), zap.String("tenant_id", userCtx.TenantID))
 
 		// Send session started confirmation
-		conn.WriteJSON(gin.H{
+		_ = conn.WriteJSON(gin.H{
 			"type":       "session_started",
 			"session_id": sessionID,
 		})
@@ -107,7 +107,7 @@ func handleStreamSTT(svc service.StreamingSTTService, jwtValidator auth.TokenVal
 				partial, final, err := svc.ProcessAudioChunk(c.Request.Context(), sessionID, message)
 				if err != nil {
 					logger.Error("failed to process chunk", zap.Error(err))
-					sendErrorMessage(conn, "PROCESSING_ERROR", "failed to process audio")
+					_ = sendErrorMessage(conn, "PROCESSING_ERROR", "failed to process audio")
 					cleanupSession(c.Request.Context(), svc, sessionID, logger)
 					break
 				}
@@ -148,7 +148,7 @@ func handleStreamSTT(svc service.StreamingSTTService, jwtValidator auth.TokenVal
 					sessionEnd, err := svc.EndSession(c.Request.Context(), sessionID)
 					if err != nil {
 						logger.Error("failed to end session", zap.Error(err))
-						sendErrorMessage(conn, "SESSION_ERROR", "failed to end session")
+						_ = sendErrorMessage(conn, "SESSION_ERROR", "failed to end session")
 					} else {
 						// Send session_end message
 						if err := conn.WriteJSON(sessionEnd); err != nil {

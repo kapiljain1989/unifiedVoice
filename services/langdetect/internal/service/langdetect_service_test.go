@@ -56,7 +56,7 @@ func TestDetectLanguage_Success(t *testing.T) {
 	service := NewLangDetectService(provider, storage)
 
 	// Act
-	result, err := service.DetectLanguage(context.Background(), "job123", "tenant123", "audio/file.wav")
+	result, err := service.DetectLanguage(context.Background(), "job123", "tenant123", "audio", "file.wav")
 
 	// Assert
 	if err != nil {
@@ -95,7 +95,7 @@ func TestDetectLanguage_StorageError(t *testing.T) {
 	service := NewLangDetectService(provider, storage)
 
 	// Act
-	result, err := service.DetectLanguage(context.Background(), "job123", "tenant123", "audio/file.wav")
+	result, err := service.DetectLanguage(context.Background(), "job123", "tenant123", "audio", "file.wav")
 
 	// Assert
 	if err == nil {
@@ -125,7 +125,7 @@ func TestDetectLanguage_EmptyAudio(t *testing.T) {
 	service := NewLangDetectService(provider, storage)
 
 	// Act
-	result, err := service.DetectLanguage(context.Background(), "job123", "tenant123", "audio/file.wav")
+	result, err := service.DetectLanguage(context.Background(), "job123", "tenant123", "audio", "file.wav")
 
 	// Assert
 	if err == nil {
@@ -157,7 +157,7 @@ func TestDetectLanguage_ProviderError(t *testing.T) {
 	service := NewLangDetectService(provider, storage)
 
 	// Act
-	result, err := service.DetectLanguage(context.Background(), "job123", "tenant123", "audio/file.wav")
+	result, err := service.DetectLanguage(context.Background(), "job123", "tenant123", "audio", "file.wav")
 
 	// Assert
 	if err == nil {
@@ -201,7 +201,7 @@ func TestDetectLanguage_AudioPathParsing(t *testing.T) {
 	service := NewLangDetectService(provider, storage)
 
 	// Act
-	result, err := service.DetectLanguage(context.Background(), "job123", "tenant123", "mybucket/tenant/raw/job/file.wav")
+	result, err := service.DetectLanguage(context.Background(), "job123", "tenant123", "mybucket", "tenant/raw/job/file.wav")
 
 	// Assert
 	if err != nil {
@@ -249,7 +249,7 @@ func TestDetectLanguage_SimpleAudioPath(t *testing.T) {
 	service := NewLangDetectService(provider, storage)
 
 	// Act
-	result, err := service.DetectLanguage(context.Background(), "job123", "tenant123", "simple_file.wav")
+	result, err := service.DetectLanguage(context.Background(), "job123", "tenant123", "audio", "simple_file.wav")
 
 	// Assert
 	if err != nil {
@@ -257,7 +257,7 @@ func TestDetectLanguage_SimpleAudioPath(t *testing.T) {
 	}
 
 	if storage.capturedBucket != "audio" {
-		t.Errorf("expected bucket 'audio' (default), got '%s'", storage.capturedBucket)
+		t.Errorf("expected bucket 'audio', got '%s'", storage.capturedBucket)
 	}
 
 	if storage.capturedPath != "simple_file.wav" {

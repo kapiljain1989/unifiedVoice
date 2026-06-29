@@ -47,8 +47,8 @@ func (p *piperProvider) Name() string {
 	return "piper"
 }
 
-func (p *piperProvider) Synthesize(ctx context.Context, text, voice, format string) (*domain.SynthesisResult, error) {
-	voice = p.cfg.DefaultVoice
+func (p *piperProvider) Synthesize(ctx context.Context, text, _, format string) (*domain.SynthesisResult, error) {
+	voice := p.cfg.DefaultVoice
 
 	params := url.Values{}
 	params.Set("text", text)

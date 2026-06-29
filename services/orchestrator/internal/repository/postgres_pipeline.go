@@ -104,7 +104,6 @@ func (r *PostgresPipelineRepo) ListByTenant(ctx context.Context, tenantID string
 	if filter.Status != nil {
 		countQuery += fmt.Sprintf(" AND status = $%d", argIdx)
 		args = append(args, *filter.Status)
-		argIdx++
 	}
 
 	var total int

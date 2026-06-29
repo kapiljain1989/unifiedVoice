@@ -38,8 +38,8 @@ func (r *postgresPlanRepo) GetPlan(ctx context.Context, planID string) (*domain.
 		return nil, err
 	}
 
-	json.Unmarshal(limitsJSON, &p.Limits)
-	json.Unmarshal(pricingJSON, &p.Pricing)
+	_ = json.Unmarshal(limitsJSON, &p.Limits)
+	_ = json.Unmarshal(pricingJSON, &p.Pricing)
 	return &p, nil
 }
 
@@ -60,8 +60,8 @@ func (r *postgresPlanRepo) ListPlans(ctx context.Context) ([]domain.Plan, error)
 		if err := rows.Scan(&p.PlanID, &p.Name, &limitsJSON, &pricingJSON, &p.IsActive, &p.CreatedAt); err != nil {
 			return nil, err
 		}
-		json.Unmarshal(limitsJSON, &p.Limits)
-		json.Unmarshal(pricingJSON, &p.Pricing)
+		_ = json.Unmarshal(limitsJSON, &p.Limits)
+		_ = json.Unmarshal(pricingJSON, &p.Pricing)
 		plans = append(plans, p)
 	}
 	return plans, rows.Err()

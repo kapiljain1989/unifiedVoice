@@ -245,7 +245,7 @@ func TestEndSession_Success(t *testing.T) {
 	// Process a chunk to trigger final result
 	for i := 0; i < 5; i++ {
 		audioData := []byte(fmt.Sprintf("audio_chunk_%d", i+1))
-		service.ProcessAudioChunk(ctx, session.SessionID, audioData)
+		_, _, _ = service.ProcessAudioChunk(ctx, session.SessionID, audioData)
 	}
 
 	// End session
@@ -428,7 +428,7 @@ func TestStubProvider_Reset(t *testing.T) {
 	// Process 7 chunks
 	for i := 1; i <= 7; i++ {
 		audioData := []byte(fmt.Sprintf("audio_chunk_%d", i))
-		provider.ProcessChunk(ctx, audioData, "en")
+		_, _, _ = provider.ProcessChunk(ctx, audioData, "en")
 	}
 
 	// Reset

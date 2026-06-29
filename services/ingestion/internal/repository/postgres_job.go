@@ -127,7 +127,6 @@ func (r *PostgresJobRepo) ListByTenant(ctx context.Context, tenantID string, fil
 	if filter.Priority != nil {
 		countQuery += fmt.Sprintf(" AND priority = $%d", argIdx)
 		args = append(args, *filter.Priority)
-		argIdx++
 	}
 
 	var total int
@@ -208,7 +207,7 @@ func (r *PostgresJobRepo) ListByTenant(ctx context.Context, tenantID string, fil
 			return nil, 0, fmt.Errorf("unmarshaling pipeline config: %w", err)
 		}
 		if len(metadataJSON) > 0 {
-			json.Unmarshal(metadataJSON, &job.CustomMetadata)
+			_ = json.Unmarshal(metadataJSON, &job.CustomMetadata)
 		}
 
 		jobs = append(jobs, job)

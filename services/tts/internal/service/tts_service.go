@@ -76,7 +76,7 @@ func (s *ttsService) Synthesize(ctx context.Context, input SynthesizeInput) (*do
 
 	result, err := provider.Synthesize(ctx, input.Text, input.VoiceID, input.Format)
 	if err != nil {
-		s.ttsRepo.UpdateStatus(ctx, reqID, domain.StatusFailed, map[string]interface{}{
+		_ = s.ttsRepo.UpdateStatus(ctx, reqID, domain.StatusFailed, map[string]interface{}{
 			"error_message": err.Error(),
 		})
 		return nil, fmt.Errorf("synthesis failed: %w", err)
@@ -86,7 +86,7 @@ func (s *ttsService) Synthesize(ctx context.Context, input SynthesizeInput) (*do
 	contentType := formatToContentType(result.Format)
 
 	if _, err := s.storage.Upload(ctx, audioBucket, filePath, result.AudioData, contentType); err != nil {
-		s.ttsRepo.UpdateStatus(ctx, reqID, domain.StatusFailed, map[string]interface{}{
+		_ = s.ttsRepo.UpdateStatus(ctx, reqID, domain.StatusFailed, map[string]interface{}{
 			"error_message": fmt.Sprintf("upload failed: %v", err),
 		})
 		return nil, fmt.Errorf("uploading audio: %w", err)
@@ -98,7 +98,7 @@ func (s *ttsService) Synthesize(ctx context.Context, input SynthesizeInput) (*do
 		audioURL = ""
 	}
 
-	s.ttsRepo.UpdateStatus(ctx, reqID, domain.StatusCompleted, map[string]interface{}{
+	_ = s.ttsRepo.UpdateStatus(ctx, reqID, domain.StatusCompleted, map[string]interface{}{
 		"duration_ms": result.DurationMs,
 		"file_path":   filePath,
 		"audio_url":   audioURL,

@@ -54,7 +54,7 @@ func TestGinMiddleware_NoAuthHeader(t *testing.T) {
 	}
 
 	var resp map[string]map[string]string
-	json.Unmarshal(w.Body.Bytes(), &resp)
+	_ = json.Unmarshal(w.Body.Bytes(), &resp)
 	if resp["error"]["code"] != "UNAUTHORIZED" {
 		t.Fatalf("expected UNAUTHORIZED code, got %v", resp)
 	}

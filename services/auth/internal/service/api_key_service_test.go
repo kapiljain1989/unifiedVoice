@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/unifiedvoice/services/auth/internal/domain"
+	"github.com/unifiedvoice/services/auth/internal/repository"
 )
 
 type mockAPIKeyRepo struct {
@@ -74,6 +75,13 @@ func (m *mockOrgMemberRepo) ListByUser(ctx context.Context, userID string) ([]do
 	}
 	return m.members, nil
 }
+func (m *mockOrgMemberRepo) UpdateRole(ctx context.Context, userID, orgID, role string) error {
+	return nil
+}
+func (m *mockOrgMemberRepo) Remove(ctx context.Context, userID, orgID string) error { return nil }
+func (m *mockOrgMemberRepo) CountByOrgAndRole(ctx context.Context, orgID, role string) (int, error) {
+	return 0, nil
+}
 
 type mockUserRepo struct {
 	user    *domain.User
@@ -103,6 +111,9 @@ func (m *mockOrgRepo) GetByID(ctx context.Context, orgID string) (*domain.Organi
 		return nil, m.getErr
 	}
 	return m.org, nil
+}
+func (m *mockOrgRepo) ListAllWithMemberCounts(ctx context.Context) ([]repository.TenantInfo, error) {
+	return nil, nil
 }
 
 func TestCreateAPIKey_Success(t *testing.T) {

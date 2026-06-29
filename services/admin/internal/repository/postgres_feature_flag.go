@@ -36,7 +36,7 @@ func (r *postgresFeatureFlagRepo) List(ctx context.Context) ([]domain.FeatureFla
 		if err := rows.Scan(&f.ID, &f.Key, &f.Description, &f.Enabled, &f.TenantID, &metaJSON, &f.CreatedAt, &f.UpdatedAt); err != nil {
 			return nil, err
 		}
-		json.Unmarshal(metaJSON, &f.Metadata)
+		_ = json.Unmarshal(metaJSON, &f.Metadata)
 		if f.Metadata == nil {
 			f.Metadata = map[string]interface{}{}
 		}
@@ -58,7 +58,7 @@ func (r *postgresFeatureFlagRepo) GetByID(ctx context.Context, id string) (*doma
 	if err != nil {
 		return nil, err
 	}
-	json.Unmarshal(metaJSON, &f.Metadata)
+	_ = json.Unmarshal(metaJSON, &f.Metadata)
 	if f.Metadata == nil {
 		f.Metadata = map[string]interface{}{}
 	}

@@ -156,7 +156,6 @@ func (r *postgresVoiceRepo) List(ctx context.Context, provider, language, gender
 	if gender != "" {
 		query += fmt.Sprintf(" AND gender = $%d", argIdx)
 		args = append(args, gender)
-		argIdx++
 	}
 
 	query += " ORDER BY is_default DESC, name ASC"

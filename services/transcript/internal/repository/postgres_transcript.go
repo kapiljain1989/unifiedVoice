@@ -141,7 +141,6 @@ func (r *PostgresTranscriptRepo) ListByTenant(ctx context.Context, tenantID stri
 	if filter.Language != nil {
 		countQuery += fmt.Sprintf(" AND language = $%d", argIdx)
 		args = append(args, *filter.Language)
-		argIdx++
 	}
 
 	var total int
@@ -240,7 +239,6 @@ func (r *PostgresTranscriptRepo) Search(ctx context.Context, tenantID string, fi
 	if filter.To != nil {
 		countQuery += fmt.Sprintf(" AND created_at <= $%d", argIdx)
 		args = append(args, *filter.To)
-		argIdx++
 	}
 
 	var total int
