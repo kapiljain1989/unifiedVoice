@@ -35,6 +35,26 @@ export function useStreamingSTT() {
   const processorRef = useRef<ScriptProcessorNode | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
 
+  const startAudioCapture = useCallback((stream: MediaStream, ws: WebSocket, audioContext: AudioContext) => {
+    const source = audioContext.createMediaStreamSource(stream);
+    const processor = audioContext.createScriptProcessor(4096, 1, 1);
+    processorRef.current = processor;
+
+    processor.onaudioprocess = (e) => {
+      if (ws.readyState !== WebSocket.OPEN) return;
+      const float32 = e.inputBuffer.getChannelData(0);
+      const int16 = new Int16Array(float32.length);
+      for (let i = 0; i < float32.length; i++) {
+        const s = Math.max(-1, Math.min(1, float32[i]));
+        int16[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+      }
+      ws.send(int16.buffer);
+    };
+
+    source.connect(processor);
+    processor.connect(audioContext.destination);
+  }, []);
+
   const connect = useCallback(async (language: string = "auto") => {
     try {
       setState((prev) => ({ ...prev, error: null, segments: [], partial: "" }));
@@ -142,27 +162,7 @@ export function useStreamingSTT() {
       const message = err instanceof Error ? err.message : "Failed to access microphone";
       setState((prev) => ({ ...prev, error: message }));
     }
-  }, []);
-
-  function startAudioCapture(stream: MediaStream, ws: WebSocket, audioContext: AudioContext) {
-    const source = audioContext.createMediaStreamSource(stream);
-    const processor = audioContext.createScriptProcessor(4096, 1, 1);
-    processorRef.current = processor;
-
-    processor.onaudioprocess = (e) => {
-      if (ws.readyState !== WebSocket.OPEN) return;
-      const float32 = e.inputBuffer.getChannelData(0);
-      const int16 = new Int16Array(float32.length);
-      for (let i = 0; i < float32.length; i++) {
-        const s = Math.max(-1, Math.min(1, float32[i]));
-        int16[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
-      }
-      ws.send(int16.buffer);
-    };
-
-    source.connect(processor);
-    processor.connect(audioContext.destination);
-  }
+  }, [startAudioCapture]);
 
   const disconnect = useCallback(() => {
     if (processorRef.current) {

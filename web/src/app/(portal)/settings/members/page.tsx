@@ -42,7 +42,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Trash2, Plus, Loader2, UserPlus } from "lucide-react";
+import { Trash2, Loader2, UserPlus } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const ROLES = ["admin", "member", "viewer"] as const;

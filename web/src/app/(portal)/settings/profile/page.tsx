@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -14,13 +14,30 @@ import { useAuthStore } from "@/stores/auth-store";
 export default function ProfilePage() {
   const { data: user, isLoading } = useUser();
   const authUser = useAuthStore((s) => s.user);
-  const [fullName, setFullName] = useState("");
-  const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
-    if (user?.full_name) setFullName(user.full_name);
-    else if (authUser?.full_name) setFullName(authUser.full_name);
-  }, [user, authUser]);
+  if (isLoading) {
+    return (
+      <Card>
+        <CardContent className="p-6 space-y-4">
+          <Skeleton className="h-10 w-full" />
+          <Skeleton className="h-10 w-full" />
+        </CardContent>
+      </Card>
+    );
+  }
+
+  return (
+    <ProfileForm
+      key={user?.full_name || authUser?.full_name || ""}
+      initialName={user?.full_name || authUser?.full_name || ""}
+      email={user?.email || authUser?.email || ""}
+    />
+  );
+}
+
+function ProfileForm({ initialName, email }: { initialName: string; email: string }) {
+  const [fullName, setFullName] = useState(initialName);
+  const [saving, setSaving] = useState(false);
 
   const handleSave = async () => {
     setSaving(true);
@@ -33,17 +50,6 @@ export default function ProfilePage() {
       setSaving(false);
     }
   };
-
-  if (isLoading) {
-    return (
-      <Card>
-        <CardContent className="p-6 space-y-4">
-          <Skeleton className="h-10 w-full" />
-          <Skeleton className="h-10 w-full" />
-        </CardContent>
-      </Card>
-    );
-  }
 
   return (
     <Card>
@@ -60,7 +66,7 @@ export default function ProfilePage() {
         </div>
         <div className="space-y-2">
           <Label>Email</Label>
-          <Input value={user?.email || authUser?.email || ""} disabled />
+          <Input value={email} disabled />
           <p className="text-xs text-muted-foreground">
             Email cannot be changed.
           </p>

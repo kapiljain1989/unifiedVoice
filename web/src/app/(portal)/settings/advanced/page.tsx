@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useCallback } from "react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -12,42 +12,43 @@ import { useConfigs, useUpdateConfig } from "@/hooks/use-admin";
 
 type ConfigMap = Record<string, string>;
 
-function configsToMap(configs: { key: string; value: string }[] | undefined): ConfigMap {
+function configsToMap(configs: { key: string; value: string }[]): ConfigMap {
   const map: ConfigMap = {};
-  if (configs) {
-    for (const c of configs) {
-      map[c.key] = c.value;
-    }
+  for (const c of configs) {
+    map[c.key] = c.value;
   }
   return map;
 }
 
 export default function AdvancedSettingsPage() {
   const { data: configs, isLoading } = useConfigs();
+
+  if (isLoading || !configs) {
+    return (
+      <div className="space-y-4">
+        <Skeleton className="h-48 w-full" />
+        <Skeleton className="h-48 w-full" />
+        <Skeleton className="h-32 w-full" />
+      </div>
+    );
+  }
+
+  return <AdvancedSettingsForm key={configs.map((c) => `${c.key}=${c.value}`).join(",")} configs={configs} />;
+}
+
+function AdvancedSettingsForm({ configs }: { configs: { key: string; value: string }[] }) {
   const updateConfig = useUpdateConfig();
+  const map = configsToMap(configs);
 
-  const [sttProvider, setSttProvider] = useState("whisper");
-  const [sttModel, setSttModel] = useState("base");
-  const [sttLanguage, setSttLanguage] = useState("auto");
-  const [enableDiarization, setEnableDiarization] = useState(true);
-  const [enableTranslation, setEnableTranslation] = useState(false);
-  const [enableEnrichment, setEnableEnrichment] = useState(true);
-  const [enableTts, setEnableTts] = useState(false);
-  const [customVocabulary, setCustomVocabulary] = useState("");
+  const [sttProvider, setSttProvider] = useState(map["stt.provider"] || "whisper");
+  const [sttModel, setSttModel] = useState(map["stt.model"] || "base");
+  const [sttLanguage, setSttLanguage] = useState(map["stt.language"] || "auto");
+  const [enableDiarization, setEnableDiarization] = useState(map["pipeline.enable_diarization"] !== undefined ? map["pipeline.enable_diarization"] === "true" : true);
+  const [enableTranslation, setEnableTranslation] = useState(map["pipeline.enable_translation"] === "true");
+  const [enableEnrichment, setEnableEnrichment] = useState(map["pipeline.enable_enrichment"] !== undefined ? map["pipeline.enable_enrichment"] === "true" : true);
+  const [enableTts, setEnableTts] = useState(map["pipeline.enable_tts"] === "true");
+  const [customVocabulary, setCustomVocabulary] = useState(map["stt.custom_vocabulary"] || "");
   const [dirty, setDirty] = useState(false);
-
-  useEffect(() => {
-    if (!configs) return;
-    const map = configsToMap(configs);
-    if (map["stt.provider"]) setSttProvider(map["stt.provider"]);
-    if (map["stt.model"]) setSttModel(map["stt.model"]);
-    if (map["stt.language"]) setSttLanguage(map["stt.language"]);
-    if (map["pipeline.enable_diarization"] !== undefined) setEnableDiarization(map["pipeline.enable_diarization"] === "true");
-    if (map["pipeline.enable_translation"] !== undefined) setEnableTranslation(map["pipeline.enable_translation"] === "true");
-    if (map["pipeline.enable_enrichment"] !== undefined) setEnableEnrichment(map["pipeline.enable_enrichment"] === "true");
-    if (map["pipeline.enable_tts"] !== undefined) setEnableTts(map["pipeline.enable_tts"] === "true");
-    if (map["stt.custom_vocabulary"]) setCustomVocabulary(map["stt.custom_vocabulary"]);
-  }, [configs]);
 
   const saveConfig = useCallback(
     (key: string, value: string) => {
@@ -69,16 +70,6 @@ export default function AdvancedSettingsPage() {
   };
 
   const markDirty = () => setDirty(true);
-
-  if (isLoading) {
-    return (
-      <div className="space-y-4">
-        <Skeleton className="h-48 w-full" />
-        <Skeleton className="h-48 w-full" />
-        <Skeleton className="h-32 w-full" />
-      </div>
-    );
-  }
 
   return (
     <div className="space-y-6 max-w-2xl">

@@ -13,10 +13,10 @@ info:
     |---------|------|----------|---------|
     | Auth | 8081 | REST | JWT authentication, user/org management, RBAC |
     | Ingestion | 8082 | REST | Audio upload, job creation, Kafka event publishing |
-    | Orchestrator | 8083 | REST + Kafka | Pipeline state machine, step dispatch, retry logic |
+    | Orchestrator | 8083 | REST + Kafka | Pipeline state machine, step dispatch, AI agent routing |
     | Preprocessing | 8084 | Kafka | FFmpeg transcoding (16 kHz mono WAV), chunking |
     | STT Engine | 8085 | Kafka | Speech-to-text via local Whisper (faster-whisper) |
-    | Transcript | 8086 | REST + Kafka | Transcript CRUD, export (SRT/VTT/TXT/JSON) |
+    | Transcript | 8086 | REST + Kafka | Transcript CRUD, full-text search, export (SRT/VTT/TXT/JSON) |
     | Language Detection | 8087 | Kafka | Auto-detect audio language via Whisper |
     | Diarization | 8088 | Kafka | Speaker identification and segmentation |
     | Translation | 8089 | Kafka | Transcript translation to target languages |
@@ -24,7 +24,9 @@ info:
     | Streaming STT | 8091 | WebSocket | Real-time speech-to-text streaming |
     | Billing | 8092 | REST + Kafka | Usage tracking, quota enforcement, plan management |
     | Analytics | 8093 | REST + Kafka | Pipeline metrics, step performance, error tracking |
+    | Admin | 8094 | REST | Feature flags, system health, tenant overview, config management |
     | TTS | 8095 | REST + Kafka | Text-to-speech synthesis (OpenAI, Piper, stub) |
+    | LLM Enrichment | 8096 | REST + Kafka | Transcript enrichment: summary, entities, action items, sentiment |
     | Storage | 9050 | gRPC | MinIO wrapper for object storage operations |
 
     ## Authentication
@@ -59,6 +61,8 @@ info:
     | `dispatch.stt` | Orchestrator | STT Engine | `DispatchEvent` |
     | `dispatch.diarization` | Orchestrator | Diarization | `DispatchEvent` |
     | `dispatch.llm` | Orchestrator | LLM Enrichment | `DispatchEvent` |
+    | `llm.completed` | LLM Enrichment | Orchestrator | `LLMCompletedEvent` |
+    | `llm.failed` | LLM Enrichment | Orchestrator | `LLMFailedEvent` |
     | `dispatch.translation` | Orchestrator | Translation | `DispatchEvent` |
     | `dispatch.tts` | Orchestrator | TTS | `DispatchEvent` |
     | `dispatch.notification` | Orchestrator | Notification | `DispatchEvent` |
@@ -99,7 +103,7 @@ info:
                  ──► dispatch.langdetect    ──► Language Detection
                  ──► dispatch.stt           ──► STT Engine
                  ──► dispatch.diarization   ──► Diarization
-                 ──► dispatch.llm           ──► LLM Enrichment (future)
+                 ──► dispatch.llm           ──► LLM Enrichment
     ```
 
     ## Pipeline Flow (Full Pipeline)
@@ -109,7 +113,7 @@ info:
                  ──► dispatch.stt           ──► STT Engine
                  ──► dispatch.diarization   ──► Diarization
                  ──► dispatch.translation   ──► Translation
-                 ──► dispatch.llm           ──► LLM Enrichment (future)
+                 ──► dispatch.llm           ──► LLM Enrichment
     ```
 
     ## Object Storage (MinIO)
@@ -137,7 +141,7 @@ info:
     | OpenAI | tts-1-hd | Cloud API | Active |
     | Piper | en_US-lessac-medium | Local HTTP API | Available |
     | Stub | stub | In-process | Testing only |
-  version: 1.8.0
+  version: 1.9.0
   contact:
     name: UnifiedVoice Team
 
@@ -1606,6 +1610,84 @@ components:
         sample_url:
           type: string
 
+    TranscriptSearchResult:
+      type: object
+      description: A search result with highlighted snippet and relevance score
+      properties:
+        transcript_id:
+          type: string
+          format: uuid
+        snippet:
+          type: string
+          description: Text snippet with matching terms wrapped in <em> tags
+        score:
+          type: number
+          format: float
+          description: Relevance score from ts_rank
+        language:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        word_count:
+          type: integer
+        audio_duration_ms:
+          type: integer
+        status:
+          type: string
+          enum: [draft, finalized]
+
+    EnrichmentResult:
+      type: object
+      description: LLM enrichment output for a pipeline job
+      properties:
+        job_id:
+          type: string
+        tenant_id:
+          type: string
+        summary:
+          type: string
+          description: AI-generated summary of the transcript
+        entities:
+          type: array
+          items:
+            $ref: '#/components/schemas/EnrichmentEntity'
+        action_items:
+          type: array
+          items:
+            type: string
+          description: Extracted action items from the transcript
+        sentiment:
+          type: string
+          description: Overall sentiment (positive, negative, neutral, mixed)
+          enum: [positive, negative, neutral, mixed]
+        provider:
+          type: string
+          description: LLM provider used (openai, vertex, stub)
+        model:
+          type: string
+          description: Model identifier
+        processing_ms:
+          type: integer
+          description: Processing time in milliseconds
+        created_at:
+          type: string
+          format: date-time
+
+    EnrichmentEntity:
+      type: object
+      description: A named entity extracted from the transcript
+      properties:
+        text:
+          type: string
+          description: The entity text
+        type:
+          type: string
+          description: Entity type (PERSON, ORG, LOCATION, TIME, TOPIC, etc.)
+        count:
+          type: integer
+          description: Number of occurrences in the transcript
+
 paths:
   # ==================== AUTH ====================
 
@@ -2544,6 +2626,102 @@ paths:
                   page: 1
                   page_size: 20
                   total_pages: 1
+        '401':
+          description: Missing or invalid authentication
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /v1/transcripts/search:
+    get:
+      tags: [Transcripts]
+      summary: Search transcripts
+      description: |
+        Full-text search across all transcripts for the authenticated user's tenant.
+        Uses PostgreSQL tsvector/tsquery for fast, relevance-ranked search with highlighted snippets.
+
+        **Features:**
+        - Relevance scoring via `ts_rank`
+        - Highlighted text snippets with `<em>` tags via `ts_headline`
+        - Filter by language, date range
+        - Pagination support
+
+        **Example snippet in response:**
+        ```
+        The quick brown <em>fox</em> jumps over the lazy dog near the riverbank.
+        ```
+      operationId: searchTranscripts
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: Search query (minimum 2 characters)
+          schema:
+            type: string
+            minLength: 2
+          example: quarterly review
+        - name: language
+          in: query
+          description: Filter results by language code
+          schema:
+            type: string
+          example: en
+        - name: from
+          in: query
+          description: Filter results created after this date (RFC3339)
+          schema:
+            type: string
+            format: date-time
+          example: "2026-01-01T00:00:00Z"
+        - name: to
+          in: query
+          description: Filter results created before this date (RFC3339)
+          schema:
+            type: string
+            format: date-time
+          example: "2026-06-30T23:59:59Z"
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/PageSizeParam'
+      responses:
+        '200':
+          description: Paginated search results with highlighted snippets
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/TranscriptSearchResult'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+                  pagination:
+                    $ref: '#/components/schemas/PaginationMeta'
+              example:
+                data:
+                  - transcript_id: 59f74004-ba1b-48f0-b142-60ac74eac48f
+                    snippet: "The quick brown <em>fox</em> jumps over the lazy dog near the riverbank."
+                    score: 0.0608
+                    language: en
+                    created_at: "2026-06-29T10:52:56Z"
+                    word_count: 12
+                    audio_duration_ms: 4293
+                    status: draft
+                pagination:
+                  total: 1
+                  page: 1
+                  page_size: 20
+                  total_pages: 1
+        '400':
+          description: Query too short (must be at least 2 characters)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '401':
           description: Missing or invalid authentication
           content:
@@ -3693,6 +3871,77 @@ paths:
                 properties:
                   data:
                     $ref: '#/components/schemas/SystemConfig'
+
+  # ==================== LLM ENRICHMENT ====================
+
+  /v1/enrichments/job/{job_id}:
+    get:
+      tags: [Enrichments]
+      summary: Get enrichment results for a job
+      description: |
+        Returns the LLM enrichment results for a given pipeline job. Enrichment includes
+        a text summary, extracted entities, action items, and sentiment analysis.
+
+        Enrichment is performed automatically by the LLM Enrichment service when the
+        `llm` step is included in the pipeline (standard and full pipelines).
+      operationId: getEnrichmentByJobId
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: job_id
+          in: path
+          required: true
+          description: The pipeline job ID
+          schema:
+            type: string
+          example: job_eb229947-bb3a-42b8-a1
+      responses:
+        '200':
+          description: Enrichment results for the job
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/EnrichmentResult'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+              example:
+                data:
+                  job_id: job_eb229947-bb3a-42b8-a1
+                  tenant_id: tenant_3fa3cd27-fb76-4608-8
+                  summary: "The transcript discusses quarterly revenue targets and team restructuring plans for Q3."
+                  entities:
+                    - text: Q3
+                      type: TIME
+                      count: 3
+                    - text: revenue targets
+                      type: TOPIC
+                      count: 2
+                  action_items:
+                    - "Review Q3 revenue projections by Friday"
+                    - "Schedule team restructuring meeting"
+                  sentiment: neutral
+                  provider: stub
+                  model: stub-v1
+                  processing_ms: 150
+                  created_at: "2026-06-29T10:53:00Z"
+                meta:
+                  request_id: req_abc123
+                  timestamp: "2026-06-29T10:53:01Z"
+        '401':
+          description: Missing or invalid authentication
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: No enrichment results found for this job
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 
   # ==================== TTS ====================
 

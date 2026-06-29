@@ -1,14 +1,14 @@
 # UnifiedVoice — Post-MVP Roadmap
 
-> Created: 2026-06-27 | Updated: 2026-06-28 | Baseline: MVP + all platform services complete
+> Created: 2026-06-27 | Updated: 2026-06-29 | Baseline: MVP + all platform services + enrichment + AI agents complete
 
 ## What We Have (Current State)
 
-Batch STT pipeline end-to-end: upload audio → preprocess (FFmpeg) → detect language → transcribe (Whisper) → diarize speakers → translate → view/edit/export transcript. Real-time streaming STT via WebSocket. Text-to-speech synthesis. Auth with JWT RS256 + API keys + RBAC. In-app notification center with bell icon + webhook notifications with HMAC signing. Billing with usage tracking and quota enforcement. Analytics with pipeline metrics. Admin dashboard with feature flags, tenant management, and health aggregation. Next.js frontend with 15+ pages. NGINX Ingress with rate limiting and CORS. CI/CD via GitHub Actions. Kind cluster deployment with HPA and PDB. 80+ E2E tests + scale tests passing.
+Batch STT pipeline end-to-end: upload audio → preprocess (FFmpeg) → detect language → transcribe (Whisper) → diarize speakers → LLM enrichment (summary, entities, action items, sentiment) → translate → view/edit/export/search transcript. AI agent orchestrator with routing, quality, and recovery agents for intelligent pipeline decisions. Real-time streaming STT via WebSocket. Text-to-speech synthesis. Auth with JWT RS256 + API keys + RBAC. In-app notification center with bell icon + webhook notifications with HMAC signing. Billing with usage tracking and quota enforcement. Analytics with pipeline metrics. Admin dashboard with feature flags, tenant management, and health aggregation. Observability with Prometheus metrics and Grafana dashboards. Full-text transcript search with highlighted snippets. Next.js frontend with 18+ pages. NGINX Ingress with rate limiting and CORS. CI/CD via GitHub Actions. Kind cluster deployment with HPA and PDB. 80+ E2E tests + scale tests passing.
 
-**16 services:** Auth, Storage, Ingestion, Orchestrator, Preprocessing, STT Engine, Transcript, Language Detection, Diarization, Translation, Notification, Streaming STT, Billing, Analytics, Admin, TTS
-**12 databases:** auth, ingestion, orchestrator, transcript, diarization, translation, notification, streaming, billing, analytics, admin, tts
-**18+ Kafka topics active**
+**17 services:** Auth, Storage, Ingestion, Orchestrator, Preprocessing, STT Engine, Transcript, Language Detection, Diarization, Translation, Notification, Streaming STT, Billing, Analytics, Admin, TTS, LLM Enrichment
+**13 databases:** auth, ingestion, orchestrator, transcript, diarization, translation, notification, streaming, billing, analytics, admin, tts, enrichment
+**20+ Kafka topics active**
 
 ---
 
@@ -49,7 +49,13 @@ All 4 platform services deployed and passing E2E tests.
 - **3D — Admin & Configuration** (DONE) — Feature flags (Redis-backed), system config, tenant overview, health aggregation, DB: `unifiedvoice_admin`
 - **3E — TTS Generation** (DONE) — OpenAI + Piper + stub providers, voice catalog, Kafka wired, DB: `unifiedvoice_tts`
 
-### Frontend (DONE — 11 of 14 modules)
+### Agentic & ML (DONE — 2 of 3)
+
+- **4A — LLM Post-Processing Service** (DONE) — Transcript enrichment: summarization, entity extraction, action items, sentiment analysis. OpenAI + Vertex AI + stub providers. Kafka: consumes `dispatch.llm`, publishes `llm.completed/failed`. DB: `unifiedvoice_enrichment`
+- **4B — AI Agent Orchestrator** (DONE) — Intelligent pipeline routing (provider/model selection based on audio characteristics), quality assessment (confidence scoring, retry decisions), and automatic failure recovery (provider fallback, parameter adjustment). Integrated into orchestrator service.
+- **4C — Kubeflow ML Pipeline Integration** — **Not started** — model training, experiment tracking, A/B testing
+
+### Frontend (DONE — 14 of 14 modules)
 
 | Module | Status |
 |--------|--------|
@@ -64,8 +70,11 @@ All 4 platform services deployed and passing E2E tests.
 | Dashboard | **Done** |
 | Upload + Jobs + Pipeline Viewer | **Done** |
 | Transcript Editor | **Done** |
+| Transcript Search | **Done** — full-text search with debounce, highlighted snippets, relevance scoring |
+| Advanced Settings | **Done** — pipeline defaults, provider preferences, enrichment toggles |
+| Enrichment Panel | **Done** — summary, entities, action items, sentiment in transcript viewer |
 
-### Infrastructure (DONE — 4 of 9)
+### Infrastructure (DONE — 6 of 9)
 
 | Item | Status |
 |------|--------|
@@ -73,6 +82,8 @@ All 4 platform services deployed and passing E2E tests.
 | HPA (Horizontal Pod Autoscaler) | **Done** |
 | PDB (Pod Disruption Budgets) | **Done** |
 | OTEL Collector | **Done** |
+| Prometheus metrics middleware | **Done** — request count, duration, error counters for all services |
+| Grafana + Prometheus stack | **Done** — deployed in-cluster, accessible via nginx ingress at /grafana/ and /prometheus/ |
 
 ---
 
@@ -85,48 +96,22 @@ All 4 platform services deployed and passing E2E tests.
 | 1 | **Job status desync** — Ingestion `jobs` table never gets updated when orchestrator completes/fails a pipeline | Jobs always show "queued" in DB; frontend works around it by querying pipeline status separately | 1-2 days |
 | 9 | **Whisper CPU-only in Kind** — No GPU scheduling | Slow inference (~3s per short clip, ~80s for 100 jobs) | Depends on hardware |
 
-### Frontend (3 pending modules)
+### Agentic & ML (1 pending item)
 
-| Priority | Module | What | Backend Dependency |
-|----------|--------|------|--------------------|
-| P1 | Transcript Search | Full-text search with filters, highlighting | Transcript service (needs search endpoint) |
-| P3 | Advanced Settings | STT config, pipeline config, custom vocabularies | Admin Config |
-| P4 | Enrichment Panel | Summary, entities, actions, sentiment in transcript viewer | LLM Enrichment service (not yet built) |
+| Priority | Item | Details |
+|----------|------|---------|
+| P2 | **4C — Kubeflow ML Pipeline Integration** | Model training, experiment tracking, A/B testing, canary deployments, KServe model registry |
 
 ### Infrastructure (5 pending items)
 
 | Priority | Item | Details |
 |----------|------|---------|
 | P1 | Helm charts | Replace Kustomize with Helm for parameterized deployments |
-| P1 | Observability stack | Prometheus + Grafana + Tempo/Jaeger dashboards in-cluster |
 | P2 | GPU node pool | GPU worker nodes for Whisper/TTS/LLM inference |
 | P2 | Istio service mesh | mTLS, traffic management, circuit breaking |
 | P2 | Staging environment | Separate namespace or cluster for pre-production testing |
 | P3 | Production cluster | EKS/GKE/AKS with managed services (RDS, ElastiCache, MSK) |
 | P3 | Disaster recovery | Multi-AZ, database backups, cross-region replication |
-
-### Phase 4: Agentic & ML Ops (NEW — Weeks 1-12)
-
-This is the next major development phase.
-
-#### 4A — LLM Post-Processing Service
-- **What:** Transcript enrichment — summarization, entity extraction, action items, sentiment, PII detection/redaction
-- **How:** Custom LLM via KServe, ReAct reasoning pattern, configurable enrichment pipeline
-- **Kafka:** Consumes `dispatch.llm`, publishes `llm.completed/failed`
-- **Frontend:** Enrichment results panel in transcript viewer (summary, entities, actions, sentiment)
-- **Effort:** 3-4 weeks
-
-#### 4B — AI Agent Orchestrator
-- **What:** Intelligent pipeline routing, auto-recovery, quality optimization
-- **How:** ReAct loop with Planning, Routing, Recovery, Quality, and Cost agents
-- **Why:** Replace static pipeline config with dynamic agent decisions (e.g., auto-select model based on audio quality, retry with different provider on failure)
-- **Effort:** 4-6 weeks (research-heavy)
-
-#### 4C — Kubeflow ML Pipeline Integration
-- **What:** Model training, experiment tracking, A/B testing, canary deployments
-- **How:** Kubeflow Pipelines + KServe model registry, automated retraining triggers
-- **Frontend:** Model management UI (catalog, deploy, metrics, GPU status)
-- **Effort:** 3-4 weeks
 
 ---
 
@@ -137,45 +122,41 @@ This is the next major development phase.
     │         Immediate (1-2 weeks)                        │
     │                                                      │
     │  1. Fix job status desync (tech debt #1)             │
-    │  2. Transcript search (frontend + backend endpoint)  │
-    │  3. Helm charts (replace Kustomize)                  │
-    │  4. Observability (Prometheus + Grafana dashboards)   │
+    │  2. Helm charts (replace Kustomize)                  │
     └──────────────────────┬───────────────────────────────┘
                            │
               ┌────────────┼────────────┐
               ▼                         ▼
     ┌─────────────────────┐   ┌─────────────────────┐
-    │  4A: LLM Post-      │   │  Infrastructure     │
-    │  Processing Service │   │                     │
-    │  Summarization,     │   │  GPU node pool,     │
-    │  entity extraction, │   │  Istio mesh,        │
-    │  PII redaction,     │   │  staging env        │
-    │  sentiment          │   │                     │
+    │  4C: Kubeflow ML    │   │  Infrastructure     │
+    │  Pipelines          │   │                     │
+    │  Model training,    │   │  GPU node pool,     │
+    │  experiment         │   │  Istio mesh,        │
+    │  tracking, A/B      │   │  staging env        │
+    │  testing            │   │                     │
     │  (3-4 weeks)        │   │  (2-3 weeks)        │
     └─────────┬───────────┘   └─────────┬───────────┘
               │                         │
               └────────────┬────────────┘
                            ▼
               ┌─────────────────────────┐
-              │  4B-4C: Agentic +       │
-              │  ML Ops                 │
-              │  AI Agent Orchestrator, │
-              │  Kubeflow pipelines,    │
-              │  model management       │
-              │  (7-10 weeks)           │
+              │  Production Readiness   │
+              │  EKS/GKE/AKS,          │
+              │  managed services,      │
+              │  disaster recovery      │
+              │  (3-4 weeks)            │
               └─────────────────────────┘
 ```
 
-**Estimated remaining timeline:** ~14-16 weeks for full platform completion.
+**Estimated remaining timeline:** ~10-12 weeks for full platform completion.
 
 ---
 
 ## Decision Points
 
-Before starting Phase 4, answer these:
+Before starting next steps, answer these:
 
 1. **GPU availability?** Do we have GPU hardware for local LLM/Whisper/TTS inference, or should we use cloud APIs (OpenAI, etc.)?
-2. **LLM provider?** Self-hosted (Llama, Mistral via KServe) or cloud API (OpenAI, Anthropic)?
-3. **Agentic scope?** Full ReAct agent loop, or start with simpler rule-based routing and auto-retry?
-4. **Production target?** Self-hosted Kubernetes, or managed cloud (EKS/GKE/AKS)?
-5. **Managed services?** Move to RDS/ElastiCache/MSK, or stay on in-cluster Postgres/Redis/Kafka?
+2. **Production target?** Self-hosted Kubernetes, or managed cloud (EKS/GKE/AKS)?
+3. **Managed services?** Move to RDS/ElastiCache/MSK, or stay on in-cluster Postgres/Redis/Kafka?
+4. **ML Ops scope?** Full Kubeflow integration, or lighter-weight model management?

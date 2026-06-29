@@ -1,6 +1,6 @@
 # UnifiedVoice — Feature Status
 
-> Last updated: 2026-06-28 | API version: 1.8.0
+> Last updated: 2026-06-29 | API version: 1.9.0
 
 ## MVP Batch STT Pipeline
 
@@ -26,6 +26,7 @@ End-to-end audio transcription pipeline: upload audio → preprocess → STT →
 | Analytics & Reporting | 8093 | Done | 8 |
 | Admin & Configuration | 8094 | Done | 9 |
 | TTS (Text-to-Speech) | 8095 | Done | 10 |
+| LLM Enrichment | 8096 | Done | 11 |
 
 ### Sprint 1 — Foundation
 
@@ -90,6 +91,7 @@ End-to-end audio transcription pipeline: upload audio → preprocess → STT →
 | Export VTT | Done | WebVTT format with HH:MM:SS.mmm timestamps |
 | Export TXT | Done | Plain text (full_text) |
 | Export JSON | Done | Full transcript object as indented JSON |
+| Transcript search | Done | PostgreSQL FTS with tsvector/tsquery, GIN index, `GET /v1/transcripts/search` with highlighted snippets and relevance scoring |
 | Orchestrator STT events | Done | Consumes stt.completed/stt.failed to advance pipeline |
 
 ### Sprint 5 — Integration & Deployment
@@ -248,6 +250,41 @@ Feature flags, system health aggregation, tenant overview, and global configurat
 | NGINX Ingress | Done | /v1/admin routes with CORS and rate limiting |
 | Admin UI | Done | Tabbed page: health grid, flags table with toggles, tenant table, config editor |
 
+## LLM Enrichment & AI Agents
+
+Transcript enrichment via LLM providers and intelligent pipeline orchestration with AI agents.
+
+| Service | Port | Status | Details |
+|---------|------|--------|---------|
+| LLM Enrichment | 8096 | Done | Kafka consumer + REST API, PostgreSQL |
+
+### Enrichment Features
+
+| Feature | Status | Details |
+|---------|--------|---------|
+| LLM enrichment service | Done | Summarization, entity extraction, action items, sentiment analysis |
+| OpenAI provider | Done | GPT-based enrichment via OpenAI API |
+| Vertex AI provider | Done | Google Vertex AI enrichment |
+| Stub provider | Done | Deterministic output for testing |
+| Kafka pipeline | Done | Consumes `dispatch.llm`, publishes `llm.completed/llm.failed` |
+| Enrichment REST API | Done | `GET /v1/enrichments/job/:job_id` — returns enrichment results |
+| Database migrations | Done | 1 table: `enrichment_results` |
+| AI routing agent | Done | Selects optimal provider/model based on audio characteristics |
+| AI quality agent | Done | Confidence scoring and retry decisions |
+| AI recovery agent | Done | Automatic provider fallback and parameter adjustment on failure |
+| STT provider fallback | Done | Graceful degradation when requested provider not found |
+| Enrichment panel UI | Done | Summary, entities, action items, sentiment in transcript viewer |
+| Advanced settings UI | Done | Pipeline defaults, provider preferences, enrichment toggles |
+
+### Observability
+
+| Feature | Status | Details |
+|---------|--------|---------|
+| Prometheus metrics middleware | Done | Request count, duration, error counters for all 17 services |
+| Grafana dashboards | Done | In-cluster at `/grafana/` via nginx ingress, pinned to v11.4.0 |
+| Prometheus server | Done | In-cluster at `/prometheus/` via nginx ingress |
+| Standard metrics | Done | `{service}_requests_total`, `{service}_request_duration_seconds`, `{service}_errors_total` |
+
 ## In-App Notification Center
 
 Real-time in-app notifications for pipeline lifecycle events with bell icon, unread badge, and mark-read functionality.
@@ -308,7 +345,7 @@ Speech synthesis service with dual providers (OpenAI TTS, local Piper) and direc
 | `dispatch.stt` | Orchestrator | STT Engine | `DispatchEvent` |
 | `dispatch.langdetect` | Orchestrator | Language Detection | `DispatchEvent` |
 | `dispatch.diarization` | Orchestrator | Diarization | `DispatchEvent` |
-| `dispatch.llm` | Orchestrator | — (future) | `DispatchEvent` |
+| `dispatch.llm` | Orchestrator | LLM Enrichment | `DispatchEvent` |
 | `dispatch.translation` | Orchestrator | Translation | `DispatchEvent` |
 | `dispatch.notification` | Orchestrator | — (future) | `DispatchEvent` |
 | `preprocessing.completed` | Preprocessing | Orchestrator | `PreprocessingCompletedEvent` |
@@ -325,6 +362,8 @@ Speech synthesis service with dual providers (OpenAI TTS, local Piper) and direc
 | `dispatch.tts` | Orchestrator | TTS | `DispatchEvent` |
 | `tts.completed` | TTS | Orchestrator | `TTSCompletedEvent` |
 | `tts.failed` | TTS | Orchestrator | `TTSFailedEvent` |
+| `llm.completed` | LLM Enrichment | Orchestrator | `LLMCompletedEvent` |
+| `llm.failed` | LLM Enrichment | Orchestrator | `LLMFailedEvent` |
 | `billing.alerts` | Billing | — (future) | `QuotaAlert` (JSON) |
 
 ## REST API Summary
@@ -355,6 +394,7 @@ Speech synthesis service with dual providers (OpenAI TTS, local Piper) and direc
 | GET | `/v1/transcripts/:id` | Transcript | Get transcript |
 | GET | `/v1/transcripts/job/:job_id` | Transcript | Get by job ID |
 | PUT | `/v1/transcripts/:id` | Transcript | Update transcript |
+| GET | `/v1/transcripts/search` | Transcript | Full-text search with filters |
 | GET | `/v1/transcripts/:id/export` | Transcript | Export (txt/srt/vtt/json) |
 | POST | `/v1/webhooks` | Notification | Register webhook |
 | GET | `/v1/webhooks` | Notification | List webhooks |
@@ -388,6 +428,7 @@ Speech synthesis service with dual providers (OpenAI TTS, local Piper) and direc
 | GET | `/v1/tts/voices` | TTS | List available voices |
 | GET | `/v1/tts/requests` | TTS | List user's TTS requests (paginated) |
 | GET | `/v1/tts/requests/:id` | TTS | Get specific TTS request |
+| GET | `/v1/enrichments/job/:job_id` | LLM Enrichment | Get enrichment results for a job |
 
 ## STT Providers
 
@@ -428,6 +469,8 @@ Speech synthesis service with dual providers (OpenAI TTS, local Piper) and direc
 | Kafka (KRaft) | StatefulSet | apache/kafka:latest |
 | MinIO | Deployment | minio/minio |
 | faster-whisper | Deployment | fedirz/faster-whisper-server:latest-cpu |
+| Prometheus | Deployment | prom/prometheus:latest |
+| Grafana | Deployment | grafana/grafana:11.4.0 |
 
 ## Databases
 
@@ -445,6 +488,7 @@ Speech synthesis service with dual providers (OpenAI TTS, local Piper) and direc
 | unifiedvoice_analytics | Analytics | pipeline_events, daily_pipeline_stats, daily_step_stats |
 | unifiedvoice_admin | Admin | feature_flags, system_configs |
 | unifiedvoice_tts | TTS | tts_requests, voices |
+| unifiedvoice_enrichment | LLM Enrichment | enrichment_results |
 
 ## Frontend UI
 
@@ -469,6 +513,7 @@ Next.js 16 App Router with React 19, shadcn/ui, Tailwind CSS 4, Zustand 5, TanSt
 | Analytics | `/analytics` | Done | Overview cards, daily trend chart, step performance table, error summary |
 | TTS Playground | `/tts` | Done | Text input, voice/format/language selectors, audio player, request history |
 | Admin | `/admin` | Done | System health grid, feature flags, tenant overview, config editor (super_admin) |
+| Settings — Advanced | `/settings/advanced` | Done | Pipeline defaults, provider preferences, enrichment toggles |
 
 ### Frontend Features
 

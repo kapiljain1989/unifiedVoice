@@ -44,13 +44,12 @@ export default function TranscriptsPage() {
   const [searchPage, setSearchPage] = useState(1);
 
   useEffect(() => {
-    const timer = setTimeout(() => setDebouncedQuery(searchQuery), 300);
+    const timer = setTimeout(() => {
+      setDebouncedQuery(searchQuery);
+      setSearchPage(1);
+    }, 300);
     return () => clearTimeout(timer);
   }, [searchQuery]);
-
-  useEffect(() => {
-    setSearchPage(1);
-  }, [debouncedQuery]);
 
   const isSearching = debouncedQuery.length >= 2;
 
