@@ -78,7 +78,7 @@ func newTestService() (*orchestratorService, *mockPipelineRepo, *mockDispatcher,
 	repo := &mockPipelineRepo{}
 	dispatcher := &mockDispatcher{}
 	lifecycle := &mockLifecyclePublisher{}
-	svc := NewOrchestratorService(repo, dispatcher, lifecycle).(*orchestratorService)
+	svc := NewOrchestratorService(repo, dispatcher, lifecycle, nil).(*orchestratorService)
 	return svc, repo, dispatcher, lifecycle
 }
 

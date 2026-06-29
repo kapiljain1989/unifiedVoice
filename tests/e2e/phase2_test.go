@@ -119,9 +119,8 @@ func TestStandardPipelinePhase2Steps(t *testing.T) {
 			}
 		}
 
-		// llm_enrichment should be pending or dispatched (no service to consume it)
 		if llmStatus, ok := stepMap["llm_enrichment"]; ok {
-			t.Logf("  llm_enrichment status: %s (expected — no LLM service running)", llmStatus)
+			t.Logf("  llm_enrichment status: %s", llmStatus)
 		}
 	})
 }

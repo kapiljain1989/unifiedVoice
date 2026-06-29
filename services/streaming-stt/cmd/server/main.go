@@ -115,6 +115,9 @@ func main() {
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
 	router.Use(gin.Recovery())
+	metrics := observability.NewStandardMetrics("streaming-stt")
+	router.Use(observability.MetricsMiddleware(metrics))
+	observability.RegisterMetricsHandler(router)
 
 	// Register WebSocket routes
 	handler.RegisterRoutes(router, streamingSvc, jwtValidator)

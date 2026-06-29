@@ -9,6 +9,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Skeleton } from "@/components/ui/skeleton";
 import { TranscriptHeader } from "@/components/transcripts/transcript-header";
 import { SegmentsView } from "@/components/transcripts/segments-view";
+import { EnrichmentPanel } from "@/components/transcripts/enrichment-panel";
 import { ExportDialog } from "@/components/transcripts/export-dialog";
 import { useTranscript, useUpdateTranscript } from "@/hooks/use-transcripts";
 
@@ -66,6 +67,7 @@ export default function TranscriptDetailPage({
             <TabsList>
               <TabsTrigger value="segments">Segments</TabsTrigger>
               <TabsTrigger value="fulltext">Full Text</TabsTrigger>
+              <TabsTrigger value="enrichment">Enrichment</TabsTrigger>
             </TabsList>
             <TabsContent value="segments" className="mt-4">
               {transcript.segments?.length > 0 ? (
@@ -87,6 +89,9 @@ export default function TranscriptDetailPage({
                   </span>
                 )}
               </div>
+            </TabsContent>
+            <TabsContent value="enrichment" className="mt-4">
+              <EnrichmentPanel jobId={transcript.job_id} />
             </TabsContent>
           </Tabs>
         </CardContent>

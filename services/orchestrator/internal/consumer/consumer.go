@@ -13,6 +13,7 @@ import (
 	"github.com/unifiedvoice/services/orchestrator/internal/domain"
 	"github.com/unifiedvoice/services/orchestrator/internal/service"
 	diarizationv1 "github.com/unifiedvoice/proto/gen/diarization/v1"
+	enrichmentv1 "github.com/unifiedvoice/proto/gen/enrichment/v1"
 	eventsv1 "github.com/unifiedvoice/proto/gen/events/v1"
 	ingestionv1 "github.com/unifiedvoice/proto/gen/ingestion/v1"
 	langdetectv1 "github.com/unifiedvoice/proto/gen/langdetect/v1"
@@ -35,6 +36,8 @@ type Consumers struct {
 	translationFailed       *kafka.Consumer
 	ttsCompleted            *kafka.Consumer
 	ttsFailed               *kafka.Consumer
+	llmCompleted            *kafka.Consumer
+	llmFailed               *kafka.Consumer
 	svc                     service.OrchestratorService
 	logger                  *zap.Logger
 }
@@ -54,6 +57,8 @@ type Config struct {
 	TranslationFailedTopic       string   `mapstructure:"translation_failed_topic"`
 	TTSCompletedTopic            string   `mapstructure:"tts_completed_topic"`
 	TTSFailedTopic               string   `mapstructure:"tts_failed_topic"`
+	LLMCompletedTopic            string   `mapstructure:"llm_completed_topic"`
+	LLMFailedTopic               string   `mapstructure:"llm_failed_topic"`
 	GroupID                      string   `mapstructure:"group_id"`
 }
 
@@ -143,11 +148,23 @@ func New(cfg Config, svc service.OrchestratorService) *Consumers {
 		GroupID: cfg.GroupID + "-tts-failed",
 	}, c.handleTTSFailed)
 
+	c.llmCompleted = kafka.NewConsumer(kafka.ConsumerConfig{
+		Brokers: cfg.Brokers,
+		Topic:   cfg.LLMCompletedTopic,
+		GroupID: cfg.GroupID + "-llm-completed",
+	}, c.handleLLMCompleted)
+
+	c.llmFailed = kafka.NewConsumer(kafka.ConsumerConfig{
+		Brokers: cfg.Brokers,
+		Topic:   cfg.LLMFailedTopic,
+		GroupID: cfg.GroupID + "-llm-failed",
+	}, c.handleLLMFailed)
+
 	return c
 }
 
 func (c *Consumers) Run(ctx context.Context) error {
-	errc := make(chan error, 13)
+	errc := make(chan error, 15)
 
 	go func() { errc <- c.jobCreated.Run(ctx) }()
 	go func() { errc <- c.stepDone.Run(ctx) }()
@@ -162,6 +179,8 @@ func (c *Consumers) Run(ctx context.Context) error {
 	go func() { errc <- c.translationFailed.Run(ctx) }()
 	go func() { errc <- c.ttsCompleted.Run(ctx) }()
 	go func() { errc <- c.ttsFailed.Run(ctx) }()
+	go func() { errc <- c.llmCompleted.Run(ctx) }()
+	go func() { errc <- c.llmFailed.Run(ctx) }()
 
 	return <-errc
 }
@@ -180,6 +199,8 @@ func (c *Consumers) Close() {
 	c.translationFailed.Close()
 	c.ttsCompleted.Close()
 	c.ttsFailed.Close()
+	c.llmCompleted.Close()
+	c.llmFailed.Close()
 }
 
 func (c *Consumers) handleJobCreated(ctx context.Context, msg kafka.Message) error {
@@ -376,4 +397,32 @@ func (c *Consumers) handleTTSFailed(ctx context.Context, msg kafka.Message) erro
 	)
 
 	return c.svc.HandleStepFailed(ctx, event.JobId, event.TenantId, domain.StepTTS, event.ErrorMessage)
+}
+
+func (c *Consumers) handleLLMCompleted(ctx context.Context, msg kafka.Message) error {
+	var event enrichmentv1.EnrichmentCompletedEvent
+	if err := proto.Unmarshal(msg.Value, &event); err != nil {
+		return fmt.Errorf("unmarshaling EnrichmentCompletedEvent: %w", err)
+	}
+
+	c.logger.Info("received llm.completed",
+		zap.String("job_id", event.JobId),
+		zap.String("provider", event.Provider),
+	)
+
+	return c.svc.HandleStepCompleted(ctx, event.JobId, event.TenantId, domain.StepLLMEnrichment)
+}
+
+func (c *Consumers) handleLLMFailed(ctx context.Context, msg kafka.Message) error {
+	var event enrichmentv1.EnrichmentFailedEvent
+	if err := proto.Unmarshal(msg.Value, &event); err != nil {
+		return fmt.Errorf("unmarshaling EnrichmentFailedEvent: %w", err)
+	}
+
+	c.logger.Info("received llm.failed",
+		zap.String("job_id", event.JobId),
+		zap.String("error", event.ErrorMessage),
+	)
+
+	return c.svc.HandleStepFailed(ctx, event.JobId, event.TenantId, domain.StepLLMEnrichment, event.ErrorMessage)
 }

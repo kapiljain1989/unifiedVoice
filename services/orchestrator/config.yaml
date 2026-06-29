@@ -36,6 +36,8 @@ kafka:
   translation_failed_topic: translation.failed
   tts_completed_topic: tts.completed
   tts_failed_topic: tts.failed
+  llm_completed_topic: llm.completed
+  llm_failed_topic: llm.failed
   group_id: orchestrator
 
 jwt:

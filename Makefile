@@ -1,8 +1,8 @@
 .PHONY: setup dev dev-down migrate build test lint clean proto docker-build \
-       docker-build-all kind-up kind-down kind-deploy kind-status kind-logs seed
+       docker-build-all kind-up kind-down kind-deploy kind-status kind-logs kind-test kind-test-scale seed
 
-SERVICES := auth ingestion orchestrator transcript notification billing analytics admin tts
-ALL_SERVICES := auth storage-svc ingestion orchestrator preprocessing stt-engine transcript langdetect diarization translation notification streaming-stt billing analytics admin tts
+SERVICES := auth ingestion orchestrator transcript notification billing analytics admin tts llm-enrichment
+ALL_SERVICES := auth storage-svc ingestion orchestrator preprocessing stt-engine transcript langdetect diarization translation notification streaming-stt billing analytics admin tts llm-enrichment
 
 # ──────────────────────────────────────────────────────────
 # Dev environment
@@ -108,6 +108,9 @@ run-streaming-stt:
 run-tts:
 	go run ./services/tts/cmd/server
 
+run-llm-enrichment:
+	go run ./services/llm-enrichment/cmd/server
+
 run-docs:
 	@echo "API docs at http://localhost:8090"
 	DOCS_DIR=$(CURDIR)/docs/api go run github.com/unifiedvoice/cmd/docs
@@ -117,7 +120,7 @@ run-docs:
 # ──────────────────────────────────────────────────────────
 
 test:
-	go test ./pkg/... ./services/auth/... ./services/ingestion/... ./services/orchestrator/... ./services/preprocessing/... ./services/stt-engine/... ./services/transcript/... ./services/langdetect/... ./services/diarization/... ./services/translation/... ./services/notification/... ./services/streaming-stt/... ./services/billing/... ./services/analytics/... ./services/admin/... ./services/tts/...
+	go test ./pkg/... ./services/auth/... ./services/ingestion/... ./services/orchestrator/... ./services/preprocessing/... ./services/stt-engine/... ./services/transcript/... ./services/langdetect/... ./services/diarization/... ./services/translation/... ./services/notification/... ./services/streaming-stt/... ./services/billing/... ./services/analytics/... ./services/admin/... ./services/tts/... ./services/llm-enrichment/...
 
 e2e-test:
 	go test -v -count=1 -timeout 300s ./tests/e2e/...
@@ -168,7 +171,7 @@ proto:
 		--go-grpc_out=proto/gen --go-grpc_opt=paths=source_relative \
 		common/v1/common.proto storage/v1/storage.proto ingestion/v1/ingestion.proto \
 		orchestrator/v1/orchestrator.proto events/v1/preprocessing.proto \
-		stt/v1/stt.proto tts/v1/tts.proto
+		stt/v1/stt.proto tts/v1/tts.proto enrichment/v1/enrichment.proto
 
 # ──────────────────────────────────────────────────────────
 # Docker
@@ -219,6 +222,53 @@ kind-status:
 
 kind-logs:
 	@./scripts/kind-deploy.sh logs $(SVC)
+
+kind-test:
+	@echo "Setting up port-forwards..."
+	@pkill -f "kubectl port-forward" 2>/dev/null || true
+	@sleep 1
+	@kubectl port-forward svc/auth 8081:8081 -n unifiedvoice &>/dev/null &
+	@kubectl port-forward svc/ingestion 8082:8082 -n unifiedvoice &>/dev/null &
+	@kubectl port-forward svc/orchestrator 8083:8083 -n unifiedvoice &>/dev/null &
+	@kubectl port-forward svc/preprocessing 8084:8084 -n unifiedvoice &>/dev/null &
+	@kubectl port-forward svc/stt-engine 8085:8085 -n unifiedvoice &>/dev/null &
+	@kubectl port-forward svc/transcript 8086:8086 -n unifiedvoice &>/dev/null &
+	@kubectl port-forward svc/notification 8090:8090 -n unifiedvoice &>/dev/null &
+	@kubectl port-forward svc/streaming-stt 8091:8091 -n unifiedvoice &>/dev/null &
+	@kubectl port-forward svc/billing 8092:8092 -n unifiedvoice &>/dev/null &
+	@kubectl port-forward svc/analytics 8093:8093 -n unifiedvoice &>/dev/null &
+	@kubectl port-forward svc/admin 8094:8094 -n unifiedvoice &>/dev/null &
+	@kubectl port-forward svc/tts 8095:8095 -n unifiedvoice &>/dev/null &
+	@kubectl port-forward svc/llm-enrichment 8096:8096 -n unifiedvoice &>/dev/null &
+	@sleep 3
+	@echo "Running e2e tests on Kind cluster..."
+	PG_K8S_NAMESPACE=unifiedvoice \
+	go test -v -count=1 -timeout 300s \
+		-run 'Test(Health|Auth|Full|Upload|Pipeline|Job|Transcript|Standard|Notification|Streaming|Phase2|Ingress|Billing|APIKey|Member|Analytics|Admin|TTS|Enrichment)' \
+		./tests/e2e/... ; \
+	rc=$$? ; \
+	echo "Cleaning up port-forwards..." ; \
+	pkill -f "kubectl port-forward" 2>/dev/null || true ; \
+	exit $$rc
+
+kind-test-scale:
+	@echo "Setting up port-forwards for scale tests..."
+	@pkill -f "kubectl port-forward" 2>/dev/null || true
+	@sleep 1
+	@kubectl port-forward svc/auth 8081:8081 -n unifiedvoice &>/dev/null &
+	@kubectl port-forward svc/ingestion 8082:8082 -n unifiedvoice &>/dev/null &
+	@kubectl port-forward svc/orchestrator 8083:8083 -n unifiedvoice &>/dev/null &
+	@kubectl port-forward svc/transcript 8086:8086 -n unifiedvoice &>/dev/null &
+	@kubectl port-forward svc/notification 8090:8090 -n unifiedvoice &>/dev/null &
+	@kubectl port-forward svc/streaming-stt 8091:8091 -n unifiedvoice &>/dev/null &
+	@sleep 3
+	@echo "Running scale tests on Kind cluster..."
+	PG_K8S_NAMESPACE=unifiedvoice \
+	go test -v -count=1 -timeout 600s -run TestScale ./tests/e2e/... ; \
+	rc=$$? ; \
+	echo "Cleaning up port-forwards..." ; \
+	pkill -f "kubectl port-forward" 2>/dev/null || true ; \
+	exit $$rc
 
 # ──────────────────────────────────────────────────────────
 # Seed

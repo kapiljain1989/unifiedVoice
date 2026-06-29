@@ -110,6 +110,9 @@ func main() {
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
 	router.Use(gin.Recovery())
+	metrics := observability.NewStandardMetrics("notification")
+	router.Use(observability.MetricsMiddleware(metrics))
+	observability.RegisterMetricsHandler(router)
 
 	// Health checks
 	healthRegistry := health.NewRegistry()

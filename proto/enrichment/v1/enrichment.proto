@@ -1,0 +1,32 @@
+syntax = "proto3";
+package unifiedvoice.enrichment.v1;
+
+option go_package = "github.com/unifiedvoice/proto/gen/enrichment/v1;enrichmentv1";
+
+import "google/protobuf/timestamp.proto";
+
+message Entity {
+  string text = 1;
+  string type = 2;
+  int32 count = 3;
+}
+
+message EnrichmentCompletedEvent {
+  string job_id = 1;
+  string tenant_id = 2;
+  string summary = 3;
+  repeated Entity entities = 4;
+  repeated string action_items = 5;
+  string sentiment = 6;
+  string provider = 7;
+  string model = 8;
+  int64 processing_ms = 9;
+  google.protobuf.Timestamp completed_at = 10;
+}
+
+message EnrichmentFailedEvent {
+  string job_id = 1;
+  string tenant_id = 2;
+  string error_message = 3;
+  google.protobuf.Timestamp failed_at = 4;
+}

@@ -10,6 +10,10 @@ spec:
       app: auth
   template:
     metadata:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8081"
+        prometheus.io/path: "/metrics"
       labels:
         app: auth
     spec:
@@ -81,6 +85,10 @@ spec:
       app: storage-svc
   template:
     metadata:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9050"
+        prometheus.io/path: "/metrics"
       labels:
         app: storage-svc
     spec:
@@ -141,6 +149,10 @@ spec:
       app: ingestion
   template:
     metadata:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8082"
+        prometheus.io/path: "/metrics"
       labels:
         app: ingestion
     spec:
@@ -215,6 +227,10 @@ spec:
       app: orchestrator
   template:
     metadata:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8083"
+        prometheus.io/path: "/metrics"
       labels:
         app: orchestrator
     spec:
@@ -289,6 +305,10 @@ spec:
       app: preprocessing
   template:
     metadata:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8084"
+        prometheus.io/path: "/metrics"
       labels:
         app: preprocessing
     spec:
@@ -350,6 +370,10 @@ spec:
       app: stt-engine
   template:
     metadata:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8085"
+        prometheus.io/path: "/metrics"
       labels:
         app: stt-engine
     spec:
@@ -413,6 +437,10 @@ spec:
       app: transcript
   template:
     metadata:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8086"
+        prometheus.io/path: "/metrics"
       labels:
         app: transcript
     spec:
@@ -487,6 +515,10 @@ spec:
       app: langdetect
   template:
     metadata:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8087"
+        prometheus.io/path: "/metrics"
       labels:
         app: langdetect
     spec:
@@ -548,6 +580,10 @@ spec:
       app: diarization
   template:
     metadata:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8088"
+        prometheus.io/path: "/metrics"
       labels:
         app: diarization
     spec:
@@ -614,6 +650,10 @@ spec:
       app: translation
   template:
     metadata:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8089"
+        prometheus.io/path: "/metrics"
       labels:
         app: translation
     spec:
@@ -680,6 +720,10 @@ spec:
       app: notification
   template:
     metadata:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8090"
+        prometheus.io/path: "/metrics"
       labels:
         app: notification
     spec:
@@ -754,6 +798,10 @@ spec:
       app: streaming-stt
   template:
     metadata:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8091"
+        prometheus.io/path: "/metrics"
       labels:
         app: streaming-stt
     spec:
@@ -825,6 +873,10 @@ spec:
       app: billing
   template:
     metadata:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8092"
+        prometheus.io/path: "/metrics"
       labels:
         app: billing
     spec:
@@ -898,6 +950,10 @@ spec:
       app: analytics
   template:
     metadata:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8093"
+        prometheus.io/path: "/metrics"
       labels:
         app: analytics
     spec:
@@ -971,6 +1027,10 @@ spec:
       app: admin
   template:
     metadata:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8094"
+        prometheus.io/path: "/metrics"
       labels:
         app: admin
     spec:
@@ -1041,6 +1101,10 @@ spec:
       app: tts
   template:
     metadata:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8095"
+        prometheus.io/path: "/metrics"
       labels:
         app: tts
     spec:
@@ -1100,4 +1164,81 @@ spec:
   ports:
     - port: 8095
       targetPort: 8095
+  type: ClusterIP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: llm-enrichment
+  namespace: unifiedvoice
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: llm-enrichment
+  template:
+    metadata:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8096"
+        prometheus.io/path: "/metrics"
+      labels:
+        app: llm-enrichment
+    spec:
+      initContainers:
+        - name: wait-postgres
+          image: postgres:16-alpine
+          command: ['sh', '-c', 'until pg_isready -h postgres -U unifiedvoice; do sleep 2; done']
+        - name: wait-kafka
+          image: busybox:1.36
+          command: ['sh', '-c', 'until nc -z kafka-0.kafka.unifiedvoice.svc.cluster.local 9092; do sleep 2; done']
+      containers:
+        - name: llm-enrichment
+          image: unifiedvoice/llm-enrichment:latest
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8096
+          env:
+            - name: LLM_ENRICHMENT_CONFIG_PATH
+              value: /etc/config/config.yaml
+            - name: LLM_ENRICHMENT_MIGRATIONS_PATH
+              value: /migrations/enrichment
+          volumeMounts:
+            - name: config
+              mountPath: /etc/config
+            - name: jwt-keys
+              mountPath: /keys
+              readOnly: true
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8096
+            initialDelaySeconds: 5
+            periodSeconds: 5
+      volumes:
+        - name: config
+          configMap:
+            name: llm-enrichment-config
+        - name: jwt-keys
+          secret:
+            secretName: jwt-keys
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: llm-enrichment
+  namespace: unifiedvoice
+spec:
+  selector:
+    app: llm-enrichment
+  ports:
+    - port: 8096
+      targetPort: 8096
   type: ClusterIP

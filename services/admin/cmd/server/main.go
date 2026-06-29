@@ -100,6 +100,9 @@ func main() {
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
 	router.Use(gin.Recovery())
+	metrics := observability.NewStandardMetrics("admin")
+	router.Use(observability.MetricsMiddleware(metrics))
+	observability.RegisterMetricsHandler(router)
 
 	healthRegistry := health.NewRegistry()
 	healthRegistry.Register(health.PostgresChecker(pool))

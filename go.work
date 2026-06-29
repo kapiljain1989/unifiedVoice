@@ -17,6 +17,7 @@ use (
 	./services/stt-engine
 	./services/streaming-stt
 	./services/tts
+	./services/llm-enrichment
 	./services/transcript
 	./services/translation
 	./cmd/docs

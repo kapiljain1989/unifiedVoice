@@ -12,6 +12,7 @@ import (
 
 	apperrors "github.com/unifiedvoice/pkg/errors"
 	"github.com/unifiedvoice/pkg/observability"
+	"github.com/unifiedvoice/services/orchestrator/internal/agent"
 	"github.com/unifiedvoice/services/orchestrator/internal/domain"
 	"github.com/unifiedvoice/services/orchestrator/internal/repository"
 	ingestionv1 "github.com/unifiedvoice/proto/gen/ingestion/v1"
@@ -22,14 +23,16 @@ type orchestratorService struct {
 	repo       repository.PipelineRepository
 	dispatcher StepDispatcher
 	lifecycle  LifecyclePublisher
+	agents     *agent.AgentManager
 	logger     *zap.Logger
 }
 
-func NewOrchestratorService(repo repository.PipelineRepository, dispatcher StepDispatcher, lifecycle LifecyclePublisher) OrchestratorService {
+func NewOrchestratorService(repo repository.PipelineRepository, dispatcher StepDispatcher, lifecycle LifecyclePublisher, agents *agent.AgentManager) OrchestratorService {
 	return &orchestratorService{
 		repo:       repo,
 		dispatcher: dispatcher,
 		lifecycle:  lifecycle,
+		agents:     agents,
 		logger:     observability.Logger().Named("orchestrator"),
 	}
 }
@@ -106,6 +109,32 @@ func (s *orchestratorService) HandleStepCompleted(ctx context.Context, jobID, te
 		}
 	}
 
+	if s.agents != nil {
+		qd := s.agents.CheckQuality(ctx, jobID, tenantID, step, pipeline.DispatchParams)
+		if qd.Action == agent.ActionRetry && pipeline.RetryCount < pipeline.MaxRetries {
+			pipeline.RetryCount++
+			for i := range pipeline.Steps {
+				if pipeline.Steps[i].Step == step {
+					pipeline.Steps[i].Status = domain.StepPending
+					pipeline.Steps[i].CompletedAt = nil
+					break
+				}
+			}
+			if qd.Provider != "" {
+				pipeline.DispatchParams["provider"] = qd.Provider
+			}
+			if err := s.repo.Update(ctx, pipeline); err != nil {
+				return fmt.Errorf("updating pipeline for quality retry: %w", err)
+			}
+			s.logger.Info("quality agent triggered retry",
+				zap.String("job_id", jobID),
+				zap.String("step", string(step)),
+				zap.String("reason", qd.Reason),
+			)
+			return s.dispatcher.Dispatch(ctx, jobID, tenantID, step, pipeline.DispatchParams)
+		}
+	}
+
 	if pipeline.Status == domain.PipelineCancelled {
 		s.logger.Info("pipeline cancelled, skipping next step dispatch",
 			zap.String("job_id", jobID),
@@ -128,6 +157,13 @@ func (s *orchestratorService) HandleStepCompleted(ctx context.Context, jobID, te
 			now := time.Now()
 			pipeline.Steps[i].StartedAt = &now
 			break
+		}
+	}
+
+	if s.agents != nil {
+		rd := s.agents.RouteStep(ctx, jobID, tenantID, *next, pipeline.DispatchParams)
+		if rd.Provider != "" {
+			pipeline.DispatchParams["provider"] = rd.Provider
 		}
 	}
 
@@ -164,6 +200,20 @@ func (s *orchestratorService) HandleStepFailed(ctx context.Context, jobID, tenan
 
 	if pipeline.RetryCount < pipeline.MaxRetries {
 		pipeline.RetryCount++
+
+		if s.agents != nil {
+			rd := s.agents.HandleFailure(ctx, jobID, tenantID, step, pipeline.DispatchParams["provider"], pipeline.DispatchParams)
+			if rd.Action == agent.ActionRetry && rd.Provider != "" {
+				pipeline.DispatchParams["provider"] = rd.Provider
+				s.logger.Warn("recovery agent suggested alternate provider",
+					zap.String("job_id", jobID),
+					zap.String("step", string(step)),
+					zap.String("provider", rd.Provider),
+					zap.String("reason", rd.Reason),
+				)
+			}
+		}
+
 		s.logger.Warn("step failed, retrying",
 			zap.String("job_id", jobID),
 			zap.String("step", string(step)),
@@ -327,16 +377,23 @@ func (s *orchestratorService) dispatchStep(ctx context.Context, pipeline *domain
 		}
 	}
 
-	if err := s.repo.Update(ctx, pipeline); err != nil {
-		return fmt.Errorf("updating pipeline: %w", err)
-	}
-
 	params := map[string]string{
 		"job_id":    event.JobId,
 		"tenant_id": event.TenantId,
 		"file_path": event.FilePath,
 		"language":  event.Language,
 		"provider":  event.Provider,
+	}
+
+	if s.agents != nil {
+		rd := s.agents.RouteStep(ctx, event.JobId, event.TenantId, step, params)
+		if rd.Provider != "" {
+			params["provider"] = rd.Provider
+		}
+	}
+
+	if err := s.repo.Update(ctx, pipeline); err != nil {
+		return fmt.Errorf("updating pipeline: %w", err)
 	}
 
 	return s.dispatcher.Dispatch(ctx, event.JobId, event.TenantId, step, params)

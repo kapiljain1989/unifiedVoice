@@ -10,6 +10,7 @@ const tabs = [
   { label: "Webhooks", href: "/settings/webhooks" },
   { label: "Billing", href: "/settings/billing" },
   { label: "API Keys", href: "/settings/api-keys" },
+  { label: "Advanced", href: "/settings/advanced" },
 ];
 
 export default function SettingsLayout({

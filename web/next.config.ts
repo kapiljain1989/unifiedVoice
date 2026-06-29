@@ -72,6 +72,10 @@ const nextConfig: NextConfig = {
         source: "/api/tts/:path*",
         destination: `${process.env.API_TTS_URL || "http://localhost:8095"}/v1/tts/:path*`,
       },
+      {
+        source: "/api/enrichments/:path*",
+        destination: `${process.env.API_ENRICHMENT_URL || "http://localhost:8096"}/v1/enrichments/:path*`,
+      },
     ];
   },
 };

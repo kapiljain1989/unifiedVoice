@@ -1,0 +1,37 @@
+server:
+  port: 8096
+
+database:
+  host: localhost
+  port: 5433
+  user: unifiedvoice
+  password: dev_password
+  database: unifiedvoice_enrichment
+  max_conns: 10
+
+kafka:
+  brokers:
+    - localhost:9094
+  dispatch_topic: dispatch.llm
+  completed_topic: llm.completed
+  failed_topic: llm.failed
+  group_id: llm-enrichment
+
+transcript:
+  base_url: http://localhost:8086
+
+provider:
+  type: stub
+
+vertex:
+  project_id: ""
+  location: us-central1
+  model: gemini-2.0-flash
+
+openai:
+  api_key: ""
+  model: gpt-4o-mini
+  base_url: https://api.openai.com
+
+auth:
+  jwt_public_key_path: .keys/jwt-public.pem

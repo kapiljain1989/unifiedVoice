@@ -169,6 +169,9 @@ func main() {
 	}
 	router := gin.New()
 	router.Use(gin.Recovery())
+	metrics := observability.NewStandardMetrics("ingestion")
+	router.Use(observability.MetricsMiddleware(metrics))
+	observability.RegisterMetricsHandler(router)
 
 	health.GinHandler(router, healthRegistry)
 	httpHandler.RegisterRoutes(router, jwtValidator, rateLimiter)

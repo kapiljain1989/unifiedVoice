@@ -87,6 +87,9 @@ func main() {
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
 	router.Use(gin.Recovery())
+	metrics := observability.NewStandardMetrics("langdetect")
+	router.Use(observability.MetricsMiddleware(metrics))
+	observability.RegisterMetricsHandler(router)
 
 	healthRegistry := health.NewRegistry()
 	healthRegistry.Register(health.KafkaChecker(cfg.Kafka.Brokers))

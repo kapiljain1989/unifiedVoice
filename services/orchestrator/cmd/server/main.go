@@ -19,6 +19,7 @@ import (
 	"github.com/unifiedvoice/pkg/health"
 	"github.com/unifiedvoice/pkg/httputil"
 	"github.com/unifiedvoice/pkg/observability"
+	"github.com/unifiedvoice/services/orchestrator/internal/agent"
 	"github.com/unifiedvoice/services/orchestrator/internal/consumer"
 	"github.com/unifiedvoice/services/orchestrator/internal/handler"
 	"github.com/unifiedvoice/services/orchestrator/internal/repository"
@@ -111,7 +112,8 @@ func main() {
 	}
 	defer dispatcher.Close()
 
-	orchSvc := service.NewOrchestratorService(repo, dispatcher, dispatcher)
+	agents := agent.NewAgentManager()
+	orchSvc := service.NewOrchestratorService(repo, dispatcher, dispatcher, agents)
 
 	// Step reaper (auto-timeout stale steps)
 	reaper := service.NewStepReaper(repo, orchSvc, 15*time.Second)
@@ -142,6 +144,9 @@ func main() {
 	}
 	router := gin.New()
 	router.Use(gin.Recovery())
+	metrics := observability.NewStandardMetrics("orchestrator")
+	router.Use(observability.MetricsMiddleware(metrics))
+	observability.RegisterMetricsHandler(router)
 
 	health.GinHandler(router, healthRegistry)
 	httpHandler.RegisterRoutes(router, jwtValidator, rateLimiter)

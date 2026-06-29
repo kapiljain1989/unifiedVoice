@@ -112,6 +112,8 @@ data:
       translation_failed_topic: translation.failed
       tts_completed_topic: tts.completed
       tts_failed_topic: tts.failed
+      llm_completed_topic: llm.completed
+      llm_failed_topic: llm.failed
       group_id: orchestrator
     jwt:
       public_key_path: /keys/jwt-public.pem
@@ -541,3 +543,46 @@ data:
       jwt_public_key_path: /keys/jwt-public.pem
     provider:
       type: piper
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: llm-enrichment-config
+  namespace: unifiedvoice
+data:
+  config.yaml: |
+    server:
+      port: 8096
+    obs:
+      service_name: llm-enrichment
+      environment: kind
+      log_level: info
+      otlp_endpoint: otel-collector:4317
+    database:
+      host: postgres
+      port: 5432
+      database: unifiedvoice_enrichment
+      user: unifiedvoice
+      password: dev_password
+      max_conns: 10
+    kafka:
+      brokers:
+        - kafka-0.kafka.unifiedvoice.svc.cluster.local:9092
+      dispatch_topic: dispatch.llm
+      completed_topic: llm.completed
+      failed_topic: llm.failed
+      group_id: llm-enrichment
+    transcript:
+      base_url: http://transcript:8086
+    auth:
+      jwt_public_key_path: /keys/jwt-public.pem
+    provider:
+      type: stub
+    vertex:
+      project_id: ""
+      location: us-central1
+      model: gemini-2.0-flash
+    openai:
+      api_key: ""
+      model: gpt-4o-mini
+      base_url: https://api.openai.com
