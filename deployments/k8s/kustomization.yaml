@@ -9,6 +9,7 @@ resources:
   - infra/kafka.yaml
   - infra/minio.yaml
   - infra/whisper.yaml
+  - infra/piper.yaml
   - infra/otel-collector.yaml
   - infra/prometheus.yaml
   - infra/grafana.yaml

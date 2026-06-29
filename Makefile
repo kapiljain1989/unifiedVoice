@@ -197,7 +197,11 @@ docker-build-web:
 		--build-arg API_TTS_URL=http://tts:8095 \
 		./web
 
-docker-build-all: docker-build-web
+docker-build-piper:
+	@echo "Building Docker image for piper..."
+	docker build -t unifiedvoice/piper:latest services/piper
+
+docker-build-all: docker-build-web docker-build-piper
 	@for svc in $(ALL_SERVICES); do \
 		echo "Building Docker image for $$svc..."; \
 		docker build -t unifiedvoice/$$svc:latest -f services/$$svc/Dockerfile .; \

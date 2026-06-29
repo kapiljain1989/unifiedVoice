@@ -34,6 +34,8 @@ docker_build() {
     echo "    Building unifiedvoice/${svc}..."
     docker build -t "unifiedvoice/${svc}:latest" -f "$ROOT_DIR/services/${svc}/Dockerfile" "$ROOT_DIR"
   done
+  echo "    Building unifiedvoice/piper..."
+  docker build -t "unifiedvoice/piper:latest" "$ROOT_DIR/services/piper"
   echo "    Building unifiedvoice/web..."
   docker build -t "unifiedvoice/web:latest" "$ROOT_DIR/web"
 }
@@ -44,6 +46,8 @@ load_images() {
     echo "    Loading unifiedvoice/${svc}:latest..."
     kind load docker-image "unifiedvoice/${svc}:latest" --name "$KIND_CLUSTER_NAME"
   done
+  echo "    Loading unifiedvoice/piper:latest..."
+  kind load docker-image "unifiedvoice/piper:latest" --name "$KIND_CLUSTER_NAME"
   echo "    Loading unifiedvoice/web:latest..."
   kind load docker-image "unifiedvoice/web:latest" --name "$KIND_CLUSTER_NAME"
 }
@@ -89,6 +93,7 @@ deploy() {
   kubectl -n "$NAMESPACE" rollout status deployment/minio --timeout=60s
   kubectl -n "$NAMESPACE" rollout status statefulset/kafka --timeout=120s
   kubectl -n "$NAMESPACE" rollout status deployment/whisper --timeout=180s
+  kubectl -n "$NAMESPACE" rollout status deployment/piper-tts --timeout=180s
   echo "==> Waiting for services..."
   for svc in "${SERVICES[@]}"; do
     echo "    Waiting for ${svc}..."
