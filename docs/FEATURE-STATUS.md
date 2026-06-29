@@ -439,7 +439,7 @@ Speech synthesis service with dual providers (OpenAI TTS, local Piper) and direc
 | unifiedvoice_transcript | Transcript | transcripts |
 | unifiedvoice_diarization | Diarization | diarization_results |
 | unifiedvoice_translation | Translation | translations |
-| unifiedvoice_notification | Notification | webhook_registrations, webhook_deliveries |
+| unifiedvoice_notification | Notification | webhook_registrations, webhook_deliveries, notifications |
 | unifiedvoice_billing | Billing | usage_events, usage_summaries, plans, tenant_subscriptions |
 | unifiedvoice_streaming | Streaming STT | streaming_sessions |
 | unifiedvoice_analytics | Analytics | pipeline_events, daily_pipeline_stats, daily_step_stats |
