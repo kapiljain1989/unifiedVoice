@@ -184,3 +184,14 @@ spec:
   selector:
     matchLabels:
       app: tts
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: agent-engine-pdb
+  namespace: unifiedvoice
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: agent-engine

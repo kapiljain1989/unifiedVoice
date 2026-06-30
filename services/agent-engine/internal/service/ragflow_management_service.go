@@ -1,0 +1,211 @@
+package service
+
+import (
+	"context"
+	"fmt"
+
+	"go.uber.org/zap"
+
+	"github.com/unifiedvoice/pkg/observability"
+	"github.com/unifiedvoice/services/agent-engine/internal/domain"
+	"github.com/unifiedvoice/services/agent-engine/internal/integration"
+)
+
+type RAGFlowManagementService interface {
+	CreateDataset(ctx context.Context, tenantID, credentialID string, req integration.CreateDatasetRequest) (*integration.DatasetDetail, error)
+	ListDatasets(ctx context.Context, tenantID, credentialID string) ([]integration.DatasetDetail, error)
+	UpdateDataset(ctx context.Context, tenantID, credentialID, datasetID string, req integration.UpdateDatasetRequest) (*integration.DatasetDetail, error)
+	DeleteDatasets(ctx context.Context, tenantID, credentialID string, ids []string) error
+
+	UploadDocuments(ctx context.Context, tenantID, credentialID, datasetID string, files []integration.UploadFile) ([]integration.Document, error)
+	ListDocuments(ctx context.Context, tenantID, credentialID, datasetID string) ([]integration.Document, error)
+	DeleteDocuments(ctx context.Context, tenantID, credentialID, datasetID string, docIDs []string) error
+	StartParsing(ctx context.Context, tenantID, credentialID, datasetID string, docIDs []string) error
+	StopParsing(ctx context.Context, tenantID, credentialID, datasetID string, docIDs []string) error
+
+	CreateChat(ctx context.Context, tenantID, credentialID string, req integration.CreateChatRequest) (*integration.ChatAssistant, error)
+	ListChats(ctx context.Context, tenantID, credentialID string) ([]integration.ChatAssistant, error)
+	UpdateChat(ctx context.Context, tenantID, credentialID, chatID string, req integration.UpdateChatRequest) (*integration.ChatAssistant, error)
+	DeleteChats(ctx context.Context, tenantID, credentialID string, ids []string) error
+
+	ListChunks(ctx context.Context, tenantID, credentialID, datasetID, docID string) ([]integration.Chunk, error)
+	AddChunk(ctx context.Context, tenantID, credentialID, datasetID, docID, content string) (*integration.Chunk, error)
+	UpdateChunk(ctx context.Context, tenantID, credentialID, datasetID, docID, chunkID string, req integration.UpdateChunkRequest) error
+	DeleteChunks(ctx context.Context, tenantID, credentialID, datasetID, docID string, chunkIDs []string) error
+}
+
+type ragflowManagementService struct {
+	credSvc CredentialService
+	logger  *zap.Logger
+}
+
+func NewRAGFlowManagementService(credSvc CredentialService) RAGFlowManagementService {
+	return &ragflowManagementService{
+		credSvc: credSvc,
+		logger:  observability.Logger().Named("ragflow-mgmt"),
+	}
+}
+
+func (s *ragflowManagementService) resolveClient(ctx context.Context, tenantID, credentialID string) (*integration.RAGFlowClient, error) {
+	cred, decrypted, err := s.credSvc.GetDecrypted(ctx, tenantID, credentialID)
+	if err != nil {
+		return nil, fmt.Errorf("resolving credential: %w", err)
+	}
+	if cred.CredentialType != domain.CredTypeRAGFlow {
+		return nil, fmt.Errorf("credential %s is not a RAGFlow credential (type: %s)", credentialID, cred.CredentialType)
+	}
+	return integration.NewRAGFlowClient(decrypted.BaseURL, decrypted.APIKey), nil
+}
+
+func (s *ragflowManagementService) CreateDataset(ctx context.Context, tenantID, credentialID string, req integration.CreateDatasetRequest) (*integration.DatasetDetail, error) {
+	client, err := s.resolveClient(ctx, tenantID, credentialID)
+	if err != nil {
+		return nil, err
+	}
+	defer client.Close()
+	return client.CreateDataset(ctx, req)
+}
+
+func (s *ragflowManagementService) ListDatasets(ctx context.Context, tenantID, credentialID string) ([]integration.DatasetDetail, error) {
+	client, err := s.resolveClient(ctx, tenantID, credentialID)
+	if err != nil {
+		return nil, err
+	}
+	defer client.Close()
+	return client.ListDatasetsDetailed(ctx)
+}
+
+func (s *ragflowManagementService) UpdateDataset(ctx context.Context, tenantID, credentialID, datasetID string, req integration.UpdateDatasetRequest) (*integration.DatasetDetail, error) {
+	client, err := s.resolveClient(ctx, tenantID, credentialID)
+	if err != nil {
+		return nil, err
+	}
+	defer client.Close()
+	return client.UpdateDataset(ctx, datasetID, req)
+}
+
+func (s *ragflowManagementService) DeleteDatasets(ctx context.Context, tenantID, credentialID string, ids []string) error {
+	client, err := s.resolveClient(ctx, tenantID, credentialID)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	return client.DeleteDatasets(ctx, ids)
+}
+
+func (s *ragflowManagementService) UploadDocuments(ctx context.Context, tenantID, credentialID, datasetID string, files []integration.UploadFile) ([]integration.Document, error) {
+	client, err := s.resolveClient(ctx, tenantID, credentialID)
+	if err != nil {
+		return nil, err
+	}
+	defer client.Close()
+	return client.UploadDocuments(ctx, datasetID, files)
+}
+
+func (s *ragflowManagementService) ListDocuments(ctx context.Context, tenantID, credentialID, datasetID string) ([]integration.Document, error) {
+	client, err := s.resolveClient(ctx, tenantID, credentialID)
+	if err != nil {
+		return nil, err
+	}
+	defer client.Close()
+	return client.ListDocuments(ctx, datasetID)
+}
+
+func (s *ragflowManagementService) DeleteDocuments(ctx context.Context, tenantID, credentialID, datasetID string, docIDs []string) error {
+	client, err := s.resolveClient(ctx, tenantID, credentialID)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	return client.DeleteDocuments(ctx, datasetID, docIDs)
+}
+
+func (s *ragflowManagementService) StartParsing(ctx context.Context, tenantID, credentialID, datasetID string, docIDs []string) error {
+	client, err := s.resolveClient(ctx, tenantID, credentialID)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	return client.StartParsing(ctx, datasetID, docIDs)
+}
+
+func (s *ragflowManagementService) StopParsing(ctx context.Context, tenantID, credentialID, datasetID string, docIDs []string) error {
+	client, err := s.resolveClient(ctx, tenantID, credentialID)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	return client.StopParsing(ctx, datasetID, docIDs)
+}
+
+func (s *ragflowManagementService) CreateChat(ctx context.Context, tenantID, credentialID string, req integration.CreateChatRequest) (*integration.ChatAssistant, error) {
+	client, err := s.resolveClient(ctx, tenantID, credentialID)
+	if err != nil {
+		return nil, err
+	}
+	defer client.Close()
+	return client.CreateChat(ctx, req)
+}
+
+func (s *ragflowManagementService) ListChats(ctx context.Context, tenantID, credentialID string) ([]integration.ChatAssistant, error) {
+	client, err := s.resolveClient(ctx, tenantID, credentialID)
+	if err != nil {
+		return nil, err
+	}
+	defer client.Close()
+	return client.ListChats(ctx)
+}
+
+func (s *ragflowManagementService) UpdateChat(ctx context.Context, tenantID, credentialID, chatID string, req integration.UpdateChatRequest) (*integration.ChatAssistant, error) {
+	client, err := s.resolveClient(ctx, tenantID, credentialID)
+	if err != nil {
+		return nil, err
+	}
+	defer client.Close()
+	return client.UpdateChat(ctx, chatID, req)
+}
+
+func (s *ragflowManagementService) DeleteChats(ctx context.Context, tenantID, credentialID string, ids []string) error {
+	client, err := s.resolveClient(ctx, tenantID, credentialID)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	return client.DeleteChats(ctx, ids)
+}
+
+func (s *ragflowManagementService) ListChunks(ctx context.Context, tenantID, credentialID, datasetID, docID string) ([]integration.Chunk, error) {
+	client, err := s.resolveClient(ctx, tenantID, credentialID)
+	if err != nil {
+		return nil, err
+	}
+	defer client.Close()
+	return client.ListChunks(ctx, datasetID, docID)
+}
+
+func (s *ragflowManagementService) AddChunk(ctx context.Context, tenantID, credentialID, datasetID, docID, content string) (*integration.Chunk, error) {
+	client, err := s.resolveClient(ctx, tenantID, credentialID)
+	if err != nil {
+		return nil, err
+	}
+	defer client.Close()
+	return client.AddChunk(ctx, datasetID, docID, content)
+}
+
+func (s *ragflowManagementService) UpdateChunk(ctx context.Context, tenantID, credentialID, datasetID, docID, chunkID string, req integration.UpdateChunkRequest) error {
+	client, err := s.resolveClient(ctx, tenantID, credentialID)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	return client.UpdateChunk(ctx, datasetID, docID, chunkID, req)
+}
+
+func (s *ragflowManagementService) DeleteChunks(ctx context.Context, tenantID, credentialID, datasetID, docID string, chunkIDs []string) error {
+	client, err := s.resolveClient(ctx, tenantID, credentialID)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	return client.DeleteChunks(ctx, datasetID, docID, chunkIDs)
+}

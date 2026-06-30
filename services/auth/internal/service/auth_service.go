@@ -28,13 +28,14 @@ const (
 // authServiceImpl implements AuthService.
 // All dependencies are injected via constructor (Dependency Inversion).
 type authServiceImpl struct {
-	userRepo     repository.UserRepository
-	orgRepo      repository.OrganizationRepository
-	memberRepo   repository.OrgMemberRepository
-	tokenRepo    repository.RefreshTokenRepository
-	attemptRepo  repository.LoginAttemptRepository
-	jwtIssuer    *auth.JWTIssuer
-	jwtValidator auth.TokenValidator
+	userRepo            repository.UserRepository
+	orgRepo             repository.OrganizationRepository
+	memberRepo          repository.OrgMemberRepository
+	tokenRepo           repository.RefreshTokenRepository
+	attemptRepo         repository.LoginAttemptRepository
+	jwtIssuer           *auth.JWTIssuer
+	jwtValidator        auth.TokenValidator
+	ragflowProvisioner  RAGFlowProvisioner
 }
 
 func NewAuthService(
@@ -45,15 +46,17 @@ func NewAuthService(
 	attemptRepo repository.LoginAttemptRepository,
 	jwtIssuer *auth.JWTIssuer,
 	jwtValidator auth.TokenValidator,
+	ragflowProvisioner RAGFlowProvisioner,
 ) AuthService {
 	return &authServiceImpl{
-		userRepo:     userRepo,
-		orgRepo:      orgRepo,
-		memberRepo:   memberRepo,
-		tokenRepo:    tokenRepo,
-		attemptRepo:  attemptRepo,
-		jwtIssuer:    jwtIssuer,
-		jwtValidator: jwtValidator,
+		userRepo:            userRepo,
+		orgRepo:             orgRepo,
+		memberRepo:          memberRepo,
+		tokenRepo:           tokenRepo,
+		attemptRepo:         attemptRepo,
+		jwtIssuer:           jwtIssuer,
+		jwtValidator:        jwtValidator,
+		ragflowProvisioner:  ragflowProvisioner,
 	}
 }
 
@@ -112,6 +115,19 @@ func (s *authServiceImpl) Register(ctx context.Context, req RegisterRequest) (*R
 		zap.String("org_id", orgID),
 		zap.String("tenant_id", tenantID),
 	)
+
+	if s.ragflowProvisioner != nil {
+		go func() {
+			bgCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if err := s.ragflowProvisioner.ProvisionUser(bgCtx, tenantID, userID, req.Email, req.FullName); err != nil {
+				observability.Logger().Warn("ragflow provisioning failed",
+					zap.String("user_id", userID),
+					zap.Error(err),
+				)
+			}
+		}()
+	}
 
 	return &RegisterResponse{
 		User:         user,

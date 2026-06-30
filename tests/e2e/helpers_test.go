@@ -27,6 +27,8 @@ var (
 	analyticsURL     = envOr("ANALYTICS_URL", "http://localhost:8093")
 	adminURL         = envOr("ADMIN_URL", "http://localhost:8094")
 	ttsURL           = envOr("TTS_URL", "http://localhost:8095")
+	agentEngineURL   = envOr("AGENT_ENGINE_URL", "http://localhost:8097")
+	ragflowURL       = envOr("RAGFLOW_URL", "http://localhost:9380")
 )
 
 var httpClient = &http.Client{Timeout: 30 * time.Second}

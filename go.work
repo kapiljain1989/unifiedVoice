@@ -1,25 +1,28 @@
-go 1.23
+go 1.24.0
+
+toolchain go1.24.9
 
 use (
+	./cmd/docs
 	./pkg
 	./proto/gen
 	./services/admin
+	./services/agent-engine
 	./services/analytics
 	./services/auth
 	./services/billing
 	./services/diarization
-	./services/langdetect
-	./services/storage-svc
 	./services/ingestion
+	./services/langdetect
+	./services/llm-enrichment
 	./services/notification
 	./services/orchestrator
 	./services/preprocessing
-	./services/stt-engine
+	./services/storage-svc
 	./services/streaming-stt
-	./services/tts
-	./services/llm-enrichment
+	./services/stt-engine
 	./services/transcript
 	./services/translation
-	./cmd/docs
+	./services/tts
 	./tests/e2e
 )

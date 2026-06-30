@@ -20,5 +20,11 @@ kafka:
   lifecycle_topic: jobs.lifecycle
   group_id: notification
 
+agent_kafka:
+  brokers:
+    - localhost:9094
+  agent_lifecycle_topic: agent.sessions.lifecycle
+  group_id: notification-agent
+
 auth:
   jwt_public_key_path: .keys/jwt-public.pem

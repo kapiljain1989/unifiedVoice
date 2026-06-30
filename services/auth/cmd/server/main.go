@@ -31,12 +31,15 @@ type Config struct {
 	Database database.Config    `mapstructure:"database"`
 	Redis    cache.Config       `mapstructure:"redis"`
 	Obs      observability.Config `mapstructure:"obs"`
-	JWT      struct {
+	JWT struct {
 		PrivateKeyPath string `mapstructure:"private_key_path"`
 		PublicKeyPath  string `mapstructure:"public_key_path"`
 		Issuer         string `mapstructure:"issuer"`
 		Audience       string `mapstructure:"audience"`
 	} `mapstructure:"jwt"`
+	AgentEngine struct {
+		URL string `mapstructure:"url"`
+	} `mapstructure:"agent_engine"`
 }
 
 func main() {
@@ -120,10 +123,17 @@ func main() {
 	attemptRepo := repository.NewPostgresLoginAttemptRepo(pool)
 	apiKeyRepo := repository.NewPostgresAPIKeyRepo(pool)
 
+	// RAGFlow provisioner (optional — fires on registration)
+	var ragflowProvisioner service.RAGFlowProvisioner
+	if cfg.AgentEngine.URL != "" {
+		ragflowProvisioner = service.NewHTTPRAGFlowProvisioner(cfg.AgentEngine.URL)
+		logger.Info("ragflow auto-provisioning enabled", zap.String("agent_engine_url", cfg.AgentEngine.URL))
+	}
+
 	// Service layer — depends on repository interfaces (Dependency Inversion)
 	authService := service.NewAuthService(
 		userRepo, orgRepo, memberRepo, tokenRepo, attemptRepo,
-		jwtIssuer, jwtValidator,
+		jwtIssuer, jwtValidator, ragflowProvisioner,
 	)
 	userService := service.NewUserService(userRepo, orgRepo)
 	apiKeyService := service.NewAPIKeyService(apiKeyRepo, memberRepo, userRepo, orgRepo)

@@ -28,6 +28,8 @@ data:
       public_key_path: /keys/jwt-public.pem
       issuer: unifiedvoice
       audience: unifiedvoice-api
+    agent_engine:
+      url: "http://agent-engine:8097"
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -349,6 +351,11 @@ data:
       group_id: notification
     auth:
       jwt_public_key_path: /keys/jwt-public.pem
+    agent_kafka:
+      brokers:
+        - kafka-0.kafka.unifiedvoice.svc.cluster.local:9092
+      agent_lifecycle_topic: agent.sessions.lifecycle
+      group_id: notification-agent
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -586,3 +593,46 @@ data:
       api_key: ""
       model: gpt-4o-mini
       base_url: https://api.openai.com
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: agent-engine-config
+  namespace: unifiedvoice
+data:
+  config.yaml: |
+    server:
+      port: 8097
+      mode: release
+    obs:
+      service_name: agent-engine
+      environment: dev
+      log_level: info
+      otlp_endpoint: otel-collector:4317
+    database:
+      host: postgres
+      port: 5432
+      user: unifiedvoice
+      password: dev_password
+      database: unifiedvoice_agent_engine
+      max_conns: 20
+    redis:
+      addr: redis:6379
+    kafka:
+      brokers:
+        - kafka-0.kafka.unifiedvoice.svc.cluster.local:9092
+      lifecycle_topic: agent.sessions.lifecycle
+      group_id: agent-engine
+    jwt:
+      public_key_path: /keys/jwt-public.pem
+      issuer: unifiedvoice
+      audience: unifiedvoice-api
+    session:
+      max_concurrent: 50
+      max_duration_s: 3600
+      idle_timeout_s: 300
+    encryption:
+      key_path: /keys/encryption-key
+    ragflow_mysql:
+      dsn: "root:ragflow_root@tcp(mysql:3306)/rag_flow?parseTime=true"
+    ragflow_base_url: "http://ragflow:9380"

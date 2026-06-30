@@ -1,0 +1,40 @@
+syntax = "proto3";
+package unifiedvoice.agent.v1;
+
+option go_package = "github.com/unifiedvoice/proto/gen/agent/v1;agentv1";
+
+import "google/protobuf/timestamp.proto";
+
+message AgentSessionLifecycleEvent {
+  string event_type = 1;
+  string session_id = 2;
+  string agent_id = 3;
+  string tenant_id = 4;
+  int32 agent_version = 5;
+  string status = 6;
+  string end_reason = 7;
+  int32 turn_count = 8;
+  int64 total_duration_ms = 9;
+  int32 llm_tokens_used = 10;
+  int32 tts_characters = 11;
+  int32 tool_calls_count = 12;
+  string error_message = 13;
+  string pod_id = 14;
+  google.protobuf.Timestamp timestamp = 15;
+}
+
+message AgentSessionTurnEvent {
+  string session_id = 1;
+  string agent_id = 2;
+  string tenant_id = 3;
+  int32 turn_number = 4;
+  string user_text = 5;
+  string agent_text = 6;
+  bool was_interrupted = 7;
+  int32 total_latency_ms = 8;
+  int32 llm_tokens_in = 9;
+  int32 llm_tokens_out = 10;
+  int32 tts_characters = 11;
+  int32 tool_calls_count = 12;
+  google.protobuf.Timestamp timestamp = 13;
+}

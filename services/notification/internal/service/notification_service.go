@@ -187,6 +187,35 @@ func (s *notificationService) createInAppNotification(ctx context.Context, tenan
 	}
 }
 
+func (s *notificationService) HandleAgentSessionEvent(ctx context.Context, tenantID, eventType string, payload map[string]string) error {
+	webhookEventType := "agent." + eventType
+
+	webhooks, err := s.repo.FindMatchingWebhooks(ctx, tenantID, webhookEventType)
+	if err != nil {
+		return fmt.Errorf("finding matching webhooks for agent event: %w", err)
+	}
+
+	if len(webhooks) == 0 {
+		s.logger.Debug("no matching webhooks for agent event", zap.String("event_type", webhookEventType))
+		return nil
+	}
+
+	for _, webhook := range webhooks {
+		wh := webhook
+		go func() {
+			if err := s.dispatcher.Dispatch(context.Background(), &wh, webhookEventType, payload); err != nil {
+				s.logger.Error("agent webhook dispatch error",
+					zap.String("webhook_id", wh.WebhookID),
+					zap.String("event_type", webhookEventType),
+					zap.Error(err),
+				)
+			}
+		}()
+	}
+
+	return nil
+}
+
 func (s *notificationService) ListNotifications(ctx context.Context, tenantID string, unreadOnly bool, limit int) ([]domain.Notification, error) {
 	if limit <= 0 || limit > 50 {
 		limit = 20

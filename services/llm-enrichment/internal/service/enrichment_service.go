@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -16,12 +17,13 @@ import (
 )
 
 type enrichmentService struct {
-	providers     map[string]LLMProvider
-	defaultProvider string
-	repo          repository.EnrichmentRepository
-	transcriptURL string
-	httpClient    *http.Client
-	logger        *zap.Logger
+	providers        map[string]LLMProvider
+	defaultProvider  string
+	repo             repository.EnrichmentRepository
+	transcriptURL    string
+	agentEngineURL   string
+	httpClient       *http.Client
+	logger           *zap.Logger
 }
 
 func NewEnrichmentService(
@@ -29,6 +31,7 @@ func NewEnrichmentService(
 	defaultProvider string,
 	repo repository.EnrichmentRepository,
 	transcriptURL string,
+	agentEngineURL string,
 ) EnrichmentService {
 	pm := make(map[string]LLMProvider)
 	for _, p := range providers {
@@ -44,15 +47,28 @@ func NewEnrichmentService(
 		defaultProvider: defaultProvider,
 		repo:            repo,
 		transcriptURL:   transcriptURL,
+		agentEngineURL:  agentEngineURL,
 		httpClient:      &http.Client{Timeout: 30 * time.Second},
 		logger:          observability.Logger().Named("enrichment-service"),
 	}
 }
 
-func (s *enrichmentService) Enrich(ctx context.Context, jobID, tenantID string) (*domain.EnrichmentResult, error) {
+func (s *enrichmentService) Enrich(ctx context.Context, jobID, tenantID string, opts EnrichOptions) (*domain.EnrichmentResult, error) {
 	text, err := s.fetchTranscript(ctx, jobID)
 	if err != nil {
 		return nil, fmt.Errorf("fetching transcript: %w", err)
+	}
+
+	if opts.DatabaseCredentialID != "" && opts.DatabaseQuestion != "" {
+		dbCtx, err := s.fetchDatabaseContext(ctx, tenantID, opts.DatabaseCredentialID, opts.DatabaseQuestion)
+		if err != nil {
+			s.logger.Warn("database context fetch failed, continuing without it",
+				zap.String("job_id", jobID),
+				zap.Error(err),
+			)
+		} else if dbCtx != "" {
+			text = fmt.Sprintf("=== Database Context ===\n%s\n=== End Database Context ===\n\n%s", dbCtx, text)
+		}
 	}
 
 	provider, ok := s.providers[s.defaultProvider]
@@ -61,12 +77,7 @@ func (s *enrichmentService) Enrich(ctx context.Context, jobID, tenantID string) 
 	}
 
 	start := time.Now()
-	output, err := provider.Enrich(ctx, text, EnrichOptions{
-		MaxSummaryWords:  150,
-		ExtractEntities:  true,
-		ExtractActions:   true,
-		AnalyzeSentiment: true,
-	})
+	output, err := provider.Enrich(ctx, text, opts)
 	if err != nil {
 		return nil, fmt.Errorf("enrichment failed: %w", err)
 	}
@@ -140,4 +151,46 @@ func (s *enrichmentService) fetchTranscript(ctx context.Context, jobID string) (
 	}
 
 	return tr.Data.FullText, nil
+}
+
+func (s *enrichmentService) fetchDatabaseContext(ctx context.Context, tenantID, credentialID, question string) (string, error) {
+	if s.agentEngineURL == "" {
+		return "", fmt.Errorf("agent-engine URL not configured")
+	}
+
+	body, err := json.Marshal(map[string]string{
+		"tenant_id":     tenantID,
+		"credential_id": credentialID,
+		"question":      question,
+	})
+	if err != nil {
+		return "", fmt.Errorf("marshaling request: %w", err)
+	}
+
+	url := fmt.Sprintf("%s/internal/v1/database/context", s.agentEngineURL)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return "", fmt.Errorf("creating request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("requesting database context: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		respBody, _ := io.ReadAll(resp.Body)
+		return "", fmt.Errorf("agent-engine returned %d: %s", resp.StatusCode, string(respBody))
+	}
+
+	var result struct {
+		Context string `json:"context"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return "", fmt.Errorf("decoding response: %w", err)
+	}
+
+	return result.Context, nil
 }

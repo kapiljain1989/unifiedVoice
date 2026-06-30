@@ -77,7 +77,12 @@ func (c *Consumer) handle(ctx context.Context, msg kafka.Message) error {
 		zap.String("step", dispatch.Step),
 	)
 
-	result, err := c.svc.Enrich(ctx, dispatch.JobId, dispatch.TenantId)
+	result, err := c.svc.Enrich(ctx, dispatch.JobId, dispatch.TenantId, service.EnrichOptions{
+		MaxSummaryWords:  150,
+		ExtractEntities:  true,
+		ExtractActions:   true,
+		AnalyzeSentiment: true,
+	})
 	if err != nil {
 		c.logger.Error("enrichment failed",
 			zap.String("job_id", dispatch.JobId),

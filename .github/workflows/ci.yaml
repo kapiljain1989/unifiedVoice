@@ -80,6 +80,9 @@ jobs:
           - service: streaming-stt
             context: .
             dockerfile: services/streaming-stt/Dockerfile
+          - service: agent-engine
+            context: .
+            dockerfile: services/agent-engine/Dockerfile
           - service: web
             context: web
             dockerfile: web/Dockerfile

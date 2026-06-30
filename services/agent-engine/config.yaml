@@ -1,0 +1,45 @@
+server:
+  port: 8097
+  mode: debug
+
+database:
+  host: localhost
+  port: 5433
+  database: unifiedvoice_agent_engine
+  user: unifiedvoice
+  password: dev_password
+  max_conns: 20
+  min_conns: 5
+
+obs:
+  service_name: agent-engine
+  environment: dev
+  log_level: info
+
+redis:
+  addrs:
+    - localhost:6380
+
+kafka:
+  brokers:
+    - localhost:9094
+  lifecycle_topic: agent.sessions.lifecycle
+  group_id: agent-engine
+
+jwt:
+  public_key_path: .keys/jwt-public.pem
+  issuer: unifiedvoice
+  audience: unifiedvoice-api
+
+session:
+  max_concurrent: 50
+  max_duration_s: 7200
+  idle_timeout_s: 300
+
+encryption:
+  key_path: .keys/agent-encryption.key
+
+ragflow_mysql:
+  dsn: "root:ragflow_root@tcp(localhost:3306)/rag_flow?parseTime=true"
+
+ragflow_base_url: "http://localhost:9380"

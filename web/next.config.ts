@@ -76,6 +76,42 @@ const nextConfig: NextConfig = {
         source: "/api/enrichments/:path*",
         destination: `${process.env.API_ENRICHMENT_URL || "http://localhost:8096"}/v1/enrichments/:path*`,
       },
+      {
+        source: "/api/ragflow/:path*",
+        destination: `${process.env.API_AGENT_ENGINE_URL || "http://localhost:8097"}/v1/ragflow/:path*`,
+      },
+      {
+        source: "/api/ragflow",
+        destination: `${process.env.API_AGENT_ENGINE_URL || "http://localhost:8097"}/v1/ragflow`,
+      },
+      {
+        source: "/api/agents/:path*",
+        destination: `${process.env.API_AGENT_ENGINE_URL || "http://localhost:8097"}/v1/agents/:path*`,
+      },
+      {
+        source: "/api/sessions/:path*",
+        destination: `${process.env.API_AGENT_ENGINE_URL || "http://localhost:8097"}/v1/sessions/:path*`,
+      },
+      {
+        source: "/api/credentials/:path*",
+        destination: `${process.env.API_AGENT_ENGINE_URL || "http://localhost:8097"}/v1/credentials/:path*`,
+      },
+      {
+        source: "/api/credentials",
+        destination: `${process.env.API_AGENT_ENGINE_URL || "http://localhost:8097"}/v1/credentials`,
+      },
+      {
+        source: "/api/templates",
+        destination: `${process.env.API_AGENT_ENGINE_URL || "http://localhost:8097"}/v1/templates`,
+      },
+      {
+        source: "/api/database/:path*",
+        destination: `${process.env.API_AGENT_ENGINE_URL || "http://localhost:8097"}/v1/database/:path*`,
+      },
+      {
+        source: "/api/database",
+        destination: `${process.env.API_AGENT_ENGINE_URL || "http://localhost:8097"}/v1/database`,
+      },
     ];
   },
 };

@@ -27,9 +27,10 @@ type Config struct {
 	Server struct {
 		Port int `mapstructure:"port"`
 	} `mapstructure:"server"`
-	Obs      observability.Config `mapstructure:"obs"`
-	Database database.Config      `mapstructure:"database"`
-	Kafka    consumer.Config      `mapstructure:"kafka"`
+	Obs          observability.Config         `mapstructure:"obs"`
+	Database     database.Config              `mapstructure:"database"`
+	Kafka        consumer.Config              `mapstructure:"kafka"`
+	AgentKafka   consumer.AgentConsumerConfig  `mapstructure:"agent_kafka"`
 	Auth     struct {
 		JWTPublicKeyPath string `mapstructure:"jwt_public_key_path"`
 	} `mapstructure:"auth"`
@@ -97,7 +98,7 @@ func main() {
 	dispatcher := service.NewWebhookDispatcher(webhookRepo, logger)
 	notificationSvc := service.NewNotificationService(webhookRepo, notifRepo, dispatcher, logger)
 
-	// Start Kafka consumer
+	// Start Kafka consumers
 	cons := consumer.New(cfg.Kafka, notificationSvc)
 	go func() {
 		if err := cons.Run(ctx); err != nil {
@@ -105,6 +106,16 @@ func main() {
 		}
 	}()
 	defer cons.Close()
+
+	if cfg.AgentKafka.AgentLifecycleTopic != "" {
+		agentCons := consumer.NewAgentConsumer(cfg.AgentKafka, notificationSvc)
+		go func() {
+			if err := agentCons.Run(ctx); err != nil {
+				logger.Error("agent consumer error", zap.Error(err))
+			}
+		}()
+		defer agentCons.Close()
+	}
 
 	// Set up HTTP server
 	gin.SetMode(gin.ReleaseMode)

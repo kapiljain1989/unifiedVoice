@@ -13,6 +13,9 @@ resources:
   - infra/otel-collector.yaml
   - infra/prometheus.yaml
   - infra/grafana.yaml
+  - infra/elasticsearch.yaml
+  - infra/mysql.yaml
+  - infra/ragflow.yaml
   # Application
   - base/configmaps.yaml
   - base/services.yaml

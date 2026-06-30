@@ -1,0 +1,255 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	_ "github.com/go-sql-driver/mysql"
+	"go.uber.org/zap"
+
+	pkgauth "github.com/unifiedvoice/pkg/auth"
+	"github.com/unifiedvoice/pkg/cache"
+	pkgconfig "github.com/unifiedvoice/pkg/config"
+	"github.com/unifiedvoice/pkg/database"
+	"github.com/unifiedvoice/pkg/health"
+	"github.com/unifiedvoice/pkg/observability"
+	pkgkafka "github.com/unifiedvoice/pkg/kafka"
+	"github.com/unifiedvoice/services/agent-engine/internal/consumer"
+	"github.com/unifiedvoice/services/agent-engine/internal/handler"
+	"github.com/unifiedvoice/services/agent-engine/internal/integration"
+	"github.com/unifiedvoice/services/agent-engine/internal/provider"
+	"github.com/unifiedvoice/services/agent-engine/internal/repository"
+	"github.com/unifiedvoice/services/agent-engine/internal/service"
+)
+
+type Config struct {
+	Server struct {
+		Port int    `mapstructure:"port"`
+		Mode string `mapstructure:"mode"`
+	} `mapstructure:"server"`
+	Database database.Config     `mapstructure:"database"`
+	Obs      observability.Config `mapstructure:"obs"`
+	Redis    cache.Config         `mapstructure:"redis"`
+	Kafka    struct {
+		Brokers        []string `mapstructure:"brokers"`
+		LifecycleTopic string   `mapstructure:"lifecycle_topic"`
+		GroupID        string   `mapstructure:"group_id"`
+	} `mapstructure:"kafka"`
+	JWT struct {
+		PublicKeyPath string `mapstructure:"public_key_path"`
+		Issuer        string `mapstructure:"issuer"`
+		Audience      string `mapstructure:"audience"`
+	} `mapstructure:"jwt"`
+	Session struct {
+		MaxConcurrent int `mapstructure:"max_concurrent"`
+		MaxDurationS  int `mapstructure:"max_duration_s"`
+		IdleTimeoutS  int `mapstructure:"idle_timeout_s"`
+	} `mapstructure:"session"`
+	Encryption struct {
+		KeyPath string `mapstructure:"key_path"`
+	} `mapstructure:"encryption"`
+	RAGFlowMySQL struct {
+		DSN string `mapstructure:"dsn"`
+	} `mapstructure:"ragflow_mysql"`
+	RAGFlowBaseURL string `mapstructure:"ragflow_base_url"`
+}
+
+func main() {
+	configPath := os.Getenv("AGENT_ENGINE_CONFIG_PATH")
+	if configPath == "" {
+		configPath = "services/agent-engine/config.yaml"
+	}
+
+	cfg := pkgconfig.MustLoad[Config]("AGENT_ENGINE", configPath)
+
+	if cfg.Server.Port == 0 {
+		cfg.Server.Port = 8097
+	}
+
+	cfg.Obs.ServiceName = "agent-engine"
+	cleanup, err := observability.Init(cfg.Obs)
+	if err != nil {
+		panic(fmt.Sprintf("failed to init observability: %v", err))
+	}
+	defer cleanup()
+
+	logger := observability.Logger()
+	logger.Info("starting agent-engine service")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	pool, err := database.NewPool(ctx, cfg.Database)
+	if err != nil {
+		logger.Fatal("failed to connect to database", zap.Error(err))
+	}
+	defer pool.Close()
+
+	migrationsPath := os.Getenv("AGENT_ENGINE_MIGRATIONS_PATH")
+	if migrationsPath == "" {
+		migrationsPath = "migrations/agent-engine"
+	}
+	if err := database.Migrate(cfg.Database.DSN(), migrationsPath); err != nil {
+		logger.Warn("migration note", zap.Error(err))
+	}
+
+	publicKeyPath := cfg.JWT.PublicKeyPath
+	if publicKeyPath == "" {
+		publicKeyPath = ".keys/jwt-public.pem"
+	}
+	publicKeyData, err := os.ReadFile(publicKeyPath)
+	if err != nil {
+		logger.Fatal("failed to read JWT public key", zap.Error(err))
+	}
+	publicKey, err := pkgauth.LoadRSAPublicKey(publicKeyData)
+	if err != nil {
+		logger.Fatal("failed to parse JWT public key", zap.Error(err))
+	}
+	issuer := cfg.JWT.Issuer
+	if issuer == "" {
+		issuer = "unifiedvoice"
+	}
+	audience := cfg.JWT.Audience
+	if audience == "" {
+		audience = "unifiedvoice-api"
+	}
+	jwtValidator := pkgauth.NewLocalJWTValidator(publicKey, issuer, audience)
+
+	redisClient := cache.New(cfg.Redis)
+	_ = redisClient
+
+	kafkaProducer := pkgkafka.NewProducer(pkgkafka.ProducerConfig{
+		Brokers: cfg.Kafka.Brokers,
+		Topic:   cfg.Kafka.LifecycleTopic,
+	})
+	defer kafkaProducer.Close()
+
+	lifecycleProducer := consumer.NewKafkaLifecycleProducer(kafkaProducer)
+
+	agentRepo := repository.NewPostgresAgentRepo(pool)
+	versionRepo := repository.NewPostgresVersionRepo(pool)
+	sessionRepo := repository.NewPostgresSessionRepo(pool)
+	credentialRepo := repository.NewPostgresCredentialRepo(pool)
+	templateRepo := repository.NewPostgresTemplateRepo(pool)
+
+	agentSvc := service.NewAgentService(agentRepo, versionRepo, templateRepo)
+
+	var encryptionKey []byte
+	if cfg.Encryption.KeyPath != "" {
+		encryptionKey, err = os.ReadFile(cfg.Encryption.KeyPath)
+		if err != nil {
+			logger.Warn("could not read encryption key, using default", zap.Error(err))
+			encryptionKey = make([]byte, 32)
+		}
+		if len(encryptionKey) > 32 {
+			encryptionKey = encryptionKey[:32]
+		}
+	} else {
+		encryptionKey = make([]byte, 32)
+	}
+	credSvc := service.NewCredentialService(credentialRepo, encryptionKey)
+
+	var provisioningSvc service.RAGFlowProvisioningService
+	if cfg.RAGFlowMySQL.DSN != "" {
+		mysqlDB, err := sql.Open("mysql", cfg.RAGFlowMySQL.DSN)
+		if err != nil {
+			logger.Warn("failed to open ragflow mysql", zap.Error(err))
+		} else {
+			mysqlDB.SetMaxOpenConns(5)
+			mysqlDB.SetMaxIdleConns(2)
+			mysqlDB.SetConnMaxLifetime(5 * time.Minute)
+			defer mysqlDB.Close()
+
+			ragflowUserRepo := repository.NewMySQLRAGFlowUserRepo(mysqlDB)
+			ragflowBaseURL := cfg.RAGFlowBaseURL
+			if ragflowBaseURL == "" {
+				ragflowBaseURL = "http://localhost:9380"
+			}
+			provisioningSvc = service.NewRAGFlowProvisioningService(ragflowUserRepo, credSvc, ragflowBaseURL)
+			logger.Info("ragflow user provisioning enabled")
+		}
+	}
+
+	maxConcurrent := cfg.Session.MaxConcurrent
+	if maxConcurrent == 0 {
+		maxConcurrent = 50
+	}
+	sessionMgr := service.NewSessionManager(sessionRepo, nil, lifecycleProducer, maxConcurrent)
+
+	providerFactory := provider.NewProviderFactory(nil)
+	mcpPool := integration.NewMCPConnectionPool()
+	defer mcpPool.CloseAll()
+
+	graphEngine := service.NewGraphExecutionEngine(credSvc, providerFactory, mcpPool)
+
+	dbQueryRepo := repository.NewDatabaseQueryRepo(pool)
+	queryHistoryRepo := repository.NewQueryHistoryRepo(pool)
+	dbSvc := service.NewDatabaseService(credSvc, dbQueryRepo, queryHistoryRepo)
+
+	httpHandler := handler.NewHTTPHandler(agentSvc, credSvc, sessionRepo, templateRepo)
+	wsHandler := handler.NewWSHandler(agentSvc, graphEngine, sessionMgr, credSvc)
+	ragflowSvc := service.NewRAGFlowManagementService(credSvc)
+	ragflowHandler := handler.NewRAGFlowHandler(ragflowSvc)
+	dbHandler := handler.NewDatabaseHandler(dbSvc)
+	internalHandler := handler.NewInternalHandler(provisioningSvc, dbSvc)
+
+	go sessionMgr.RunCleanup(ctx, 60*time.Second)
+
+	healthRegistry := health.NewRegistry()
+	healthRegistry.Register(health.PostgresChecker(pool))
+
+	if cfg.Server.Mode == "release" {
+		gin.SetMode(gin.ReleaseMode)
+	}
+	router := gin.New()
+	router.Use(gin.Recovery())
+	metrics := observability.NewStandardMetrics("agent-engine")
+	router.Use(observability.MetricsMiddleware(metrics))
+	observability.RegisterMetricsHandler(router)
+
+	health.GinHandler(router, healthRegistry)
+
+	httpHandler.RegisterRoutes(router, jwtValidator)
+	wsHandler.RegisterRoutes(router, jwtValidator)
+	ragflowHandler.RegisterRoutes(router, jwtValidator)
+	dbHandler.RegisterRoutes(router, jwtValidator)
+	internalHandler.RegisterRoutes(router)
+
+	srv := &http.Server{
+		Addr:         fmt.Sprintf(":%d", cfg.Server.Port),
+		Handler:      router,
+		ReadTimeout:  0,
+		WriteTimeout: 60 * time.Second,
+		IdleTimeout:  60 * time.Second,
+	}
+
+	go func() {
+		logger.Info("agent-engine service listening", zap.Int("port", cfg.Server.Port))
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			logger.Fatal("server error", zap.Error(err))
+		}
+	}()
+
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+	<-quit
+
+	logger.Info("shutting down agent-engine service")
+	cancel()
+
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer shutdownCancel()
+
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		logger.Error("server forced shutdown", zap.Error(err))
+	}
+
+	logger.Info("agent-engine service stopped")
+}

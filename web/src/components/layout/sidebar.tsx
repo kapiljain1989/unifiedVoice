@@ -15,6 +15,8 @@ import {
   ChevronRight,
   AudioLines,
   Volume2,
+  Bot,
+  Database,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -27,6 +29,8 @@ const navItems = [
   { label: "Transcripts", href: "/transcripts", icon: FileText },
   { label: "Live", href: "/live", icon: Mic },
   { label: "TTS", href: "/tts", icon: Volume2 },
+  { label: "Agents", href: "/agents", icon: Bot },
+  { label: "Knowledge", href: "/knowledge", icon: Database },
   { label: "Analytics", href: "/analytics", icon: BarChart3 },
   { label: "Admin", href: "/admin", icon: Shield },
   { label: "Settings", href: "/settings", icon: Settings },

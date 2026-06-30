@@ -1,0 +1,135 @@
+"use client";
+
+import { X, Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { useAgentCanvasStore } from "@/stores/agent-canvas-store";
+import { VoiceTriggerConfig } from "./configs/voice-trigger-config";
+import { STTConfigPanel } from "./configs/stt-config";
+import { LLMBrainConfig } from "./configs/llm-brain-config";
+import { TTSConfigPanel } from "./configs/tts-config";
+import { RAGFlowConfig } from "./configs/ragflow-config";
+import { MCPToolConfig } from "./configs/mcp-tool-config";
+import { ConditionalConfig } from "./configs/conditional-config";
+import { VariableConfig } from "./configs/variable-config";
+import { ConversationMemoryConfig } from "./configs/conversation-memory-config";
+import { HumanHandoffConfig } from "./configs/human-handoff-config";
+import { FunctionConfig } from "./configs/function-config";
+import { DatabaseNodeConfig } from "./configs/database-config";
+
+const nodeTypeLabels: Record<string, string> = {
+  voiceTrigger: "Voice Trigger",
+  stt: "Speech-to-Text",
+  llmBrain: "LLM Brain",
+  tts: "Text-to-Speech",
+  ragflow: "RAGFlow",
+  mcpTool: "MCP Tool",
+  conditional: "Conditional",
+  variable: "Variable",
+  conversationMemory: "Conversation Memory",
+  humanHandoff: "Human Handoff",
+  function: "Function",
+  database: "Database",
+};
+
+export function NodeConfigPanel() {
+  const selectedNodeId = useAgentCanvasStore((s) => s.selectedNodeId);
+  const nodes = useAgentCanvasStore((s) => s.nodes);
+  const selectNode = useAgentCanvasStore((s) => s.selectNode);
+  const updateNodeConfig = useAgentCanvasStore((s) => s.updateNodeConfig);
+  const updateNodeLabel = useAgentCanvasStore((s) => s.updateNodeLabel);
+  const removeNode = useAgentCanvasStore((s) => s.removeNode);
+
+  if (!selectedNodeId) return null;
+  const node = nodes.find((n) => n.id === selectedNodeId);
+  if (!node) return null;
+
+  const nodeType = node.type ?? "";
+  const config = node.data.config;
+
+  const handleConfigChange = (partial: Record<string, unknown>) => {
+    updateNodeConfig(selectedNodeId, partial);
+  };
+
+  const renderConfig = () => {
+    switch (nodeType) {
+      case "voiceTrigger":
+        return <VoiceTriggerConfig config={config} onChange={handleConfigChange} />;
+      case "stt":
+        return <STTConfigPanel config={config} onChange={handleConfigChange} />;
+      case "llmBrain":
+        return <LLMBrainConfig config={config} onChange={handleConfigChange} />;
+      case "tts":
+        return <TTSConfigPanel config={config} onChange={handleConfigChange} />;
+      case "ragflow":
+        return <RAGFlowConfig config={config} onChange={handleConfigChange} />;
+      case "mcpTool":
+        return <MCPToolConfig config={config} onChange={handleConfigChange} />;
+      case "conditional":
+        return <ConditionalConfig config={config} onChange={handleConfigChange} />;
+      case "variable":
+        return <VariableConfig config={config} onChange={handleConfigChange} />;
+      case "conversationMemory":
+        return <ConversationMemoryConfig config={config} onChange={handleConfigChange} />;
+      case "humanHandoff":
+        return <HumanHandoffConfig config={config} onChange={handleConfigChange} />;
+      case "function":
+        return <FunctionConfig config={config} onChange={handleConfigChange} />;
+      case "database":
+        return <DatabaseNodeConfig config={config} onChange={handleConfigChange} />;
+      default:
+        return <p className="text-xs text-muted-foreground">No configuration available.</p>;
+    }
+  };
+
+  return (
+    <div className="w-72 border-l bg-background flex flex-col">
+      <div className="flex items-center justify-between border-b px-3 py-2">
+        <div>
+          <p className="text-xs font-medium">
+            {nodeTypeLabels[nodeType] ?? nodeType}
+          </p>
+          <p className="text-[10px] text-muted-foreground">{node.id}</p>
+        </div>
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          onClick={() => selectNode(null)}
+        >
+          <X className="h-3.5 w-3.5" />
+        </Button>
+      </div>
+
+      <ScrollArea className="flex-1">
+        <div className="p-3 space-y-4">
+          <div className="space-y-1.5">
+            <Label className="text-xs">Label</Label>
+            <Input
+              value={node.data.label}
+              onChange={(e) => updateNodeLabel(selectedNodeId, e.target.value)}
+              className="h-7 text-xs"
+            />
+          </div>
+
+          {renderConfig()}
+        </div>
+      </ScrollArea>
+
+      <div className="border-t p-3">
+        <Button
+          variant="destructive"
+          size="sm"
+          className="w-full"
+          onClick={() => {
+            removeNode(selectedNodeId);
+          }}
+        >
+          <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+          Delete Node
+        </Button>
+      </div>
+    </div>
+  );
+}

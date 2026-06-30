@@ -12,10 +12,12 @@ type LLMProvider interface {
 }
 
 type EnrichOptions struct {
-	MaxSummaryWords  int
-	ExtractEntities  bool
-	ExtractActions   bool
-	AnalyzeSentiment bool
+	MaxSummaryWords      int
+	ExtractEntities      bool
+	ExtractActions       bool
+	AnalyzeSentiment     bool
+	DatabaseCredentialID string
+	DatabaseQuestion     string
 }
 
 type EnrichmentOutput struct {
@@ -27,6 +29,6 @@ type EnrichmentOutput struct {
 }
 
 type EnrichmentService interface {
-	Enrich(ctx context.Context, jobID, tenantID string) (*domain.EnrichmentResult, error)
+	Enrich(ctx context.Context, jobID, tenantID string, opts EnrichOptions) (*domain.EnrichmentResult, error)
 	GetByJobID(ctx context.Context, jobID string) (*domain.EnrichmentResult, error)
 }

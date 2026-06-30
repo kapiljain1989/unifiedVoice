@@ -491,6 +491,364 @@ export interface SynthesizeRequest {
   provider?: string;
 }
 
+// Agent domain types — mirrors services/agent-engine/internal/domain
+export type AgentStatus = "draft" | "deployed" | "paused" | "archived";
+
+export interface AgentSettings {
+  max_session_duration_s: number;
+  max_turns_per_session: number;
+  max_concurrent_sessions: number;
+  greeting_text: string;
+  idle_timeout_s: number;
+  audio_format: string;
+  sample_rate: number;
+}
+
+export interface Agent {
+  agent_id: string;
+  tenant_id: string;
+  created_by: string;
+  name: string;
+  description: string;
+  status: AgentStatus;
+  deployed_version?: number;
+  endpoint_slug?: string;
+  tags: string[];
+  settings: AgentSettings;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface GraphNode {
+  id: string;
+  type: NodeType;
+  position: { x: number; y: number };
+  data: {
+    label: string;
+    config: Record<string, unknown>;
+  };
+}
+
+export interface GraphEdge {
+  id: string;
+  source: string;
+  target: string;
+  sourceHandle?: string;
+  targetHandle?: string;
+  type: EdgeType;
+}
+
+export interface GraphDefinition {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  viewport: { x: number; y: number; zoom: number };
+}
+
+export type NodeType =
+  | "voiceTrigger"
+  | "stt"
+  | "llmBrain"
+  | "tts"
+  | "ragflow"
+  | "mcpTool"
+  | "conditional"
+  | "variable"
+  | "conversationMemory"
+  | "humanHandoff"
+  | "function"
+  | "database";
+
+export type EdgeType = "audio" | "text" | "tool";
+
+export interface ValidationError {
+  node_id: string;
+  message: string;
+}
+
+export interface AgentVersion {
+  version_id: string;
+  agent_id: string;
+  tenant_id: string;
+  version: number;
+  graph_data: GraphDefinition;
+  node_count: number;
+  edge_count: number;
+  is_valid: boolean;
+  validation_errors: ValidationError[];
+  change_summary: string;
+  created_by: string;
+  created_at: string;
+}
+
+export type SessionStatus =
+  | "connecting"
+  | "active"
+  | "ended"
+  | "error"
+  | "recovered";
+
+export type EndReason =
+  | "user_hangup"
+  | "idle_timeout"
+  | "max_duration"
+  | "agent_hangup"
+  | "error"
+  | "pod_restart";
+
+export interface AgentSession {
+  session_id: string;
+  agent_id: string;
+  agent_version: number;
+  tenant_id: string;
+  user_id?: string;
+  caller_identity?: string;
+  status: SessionStatus;
+  end_reason?: EndReason;
+  turn_count: number;
+  total_duration_ms: number;
+  stt_duration_ms: number;
+  llm_tokens_used: number;
+  tts_characters: number;
+  tool_calls_count: number;
+  avg_turn_latency_ms?: number;
+  client_info: {
+    ip: string;
+    user_agent: string;
+    sdk_version: string;
+  };
+  error_message?: string;
+  pod_id?: string;
+  started_at: string;
+  ended_at?: string;
+  updated_at: string;
+}
+
+export interface TurnToolCall {
+  tool_name: string;
+  arguments: string;
+  result: string;
+  duration_ms: number;
+  status: string;
+}
+
+export interface SessionTurn {
+  turn_id: string;
+  session_id: string;
+  tenant_id: string;
+  turn_number: number;
+  user_text?: string;
+  agent_text?: string;
+  was_interrupted: boolean;
+  interrupted_at_char?: number;
+  tool_calls: TurnToolCall[];
+  stt_latency_ms?: number;
+  llm_latency_ms?: number;
+  tts_latency_ms?: number;
+  total_latency_ms?: number;
+  llm_tokens_in?: number;
+  llm_tokens_out?: number;
+  tts_characters?: number;
+  started_at: string;
+  completed_at?: string;
+}
+
+export type CredentialType =
+  | "mcp_server"
+  | "ragflow"
+  | "llm_provider"
+  | "stt_provider"
+  | "tts_provider"
+  | "database";
+
+export type CredentialStatus = "active" | "revoked" | "expired";
+
+export interface ConnectionConfig {
+  transport?: string;
+  command?: string;
+  args?: string[];
+  timeout_s?: number;
+  max_retries?: number;
+  health_check_url?: string;
+}
+
+export interface AgentCredential {
+  credential_id: string;
+  tenant_id: string;
+  name: string;
+  credential_type: CredentialType;
+  provider: string;
+  connection_config: ConnectionConfig;
+  status: CredentialStatus;
+  last_verified_at?: string;
+  created_by: string;
+  extra?: Record<string, string>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DecryptedCredential {
+  api_key: string;
+  base_url: string;
+  extra?: Record<string, string>;
+}
+
+export interface AgentTemplate {
+  template_id: string;
+  name: string;
+  description: string;
+  category: string;
+  graph_data: GraphDefinition;
+  thumbnail_url?: string;
+  is_active: boolean;
+  sort_order: number;
+  created_at: string;
+}
+
+export interface CreateAgentRequest {
+  name: string;
+  description?: string;
+  tags?: string[];
+  template_id?: string;
+}
+
+export interface UpdateAgentRequest {
+  name?: string;
+  description?: string;
+  tags?: string[];
+  settings?: Partial<AgentSettings>;
+  endpoint_slug?: string;
+}
+
+export interface SaveVersionRequest {
+  graph_data: GraphDefinition;
+  change_summary?: string;
+}
+
+export interface CreateCredentialRequest {
+  name: string;
+  credential_type: CredentialType;
+  provider: string;
+  secret_data: DecryptedCredential;
+  connection_config?: ConnectionConfig;
+}
+
+export interface UpdateCredentialRequest {
+  name?: string;
+  secret_data?: DecryptedCredential;
+  connection_config?: ConnectionConfig;
+  status?: CredentialStatus;
+}
+
+export interface ConnectionTestResult {
+  success: boolean;
+  latency_ms: number;
+  message: string;
+}
+
+export interface GraphValidationResult {
+  is_valid: boolean;
+  errors: ValidationError[];
+}
+
+export interface AgentFilters {
+  page?: number;
+  page_size?: number;
+  status?: AgentStatus;
+  search?: string;
+  sort_by?: string;
+  sort_order?: "asc" | "desc";
+}
+
+export interface SessionFilters {
+  page?: number;
+  page_size?: number;
+  status?: SessionStatus;
+  sort_by?: string;
+  sort_order?: "asc" | "desc";
+}
+
+export interface AgentAnalytics {
+  total_sessions: number;
+  active_sessions: number;
+  avg_duration_s: number;
+  avg_latency_ms: number;
+  error_rate: number;
+  total_turns: number;
+  avg_turns_per_session: number;
+  sessions_by_day: { day: string; count: number }[];
+}
+
+// RAGFlow management types
+export interface RAGFlowDataset {
+  id: string;
+  name: string;
+  description: string;
+  embedding_model: string;
+  chunk_method: string;
+  parser_config: Record<string, unknown>;
+  document_count: number;
+  chunk_count: number;
+  create_time: string;
+  update_time: string;
+}
+
+export interface RAGFlowDocument {
+  id: string;
+  name: string;
+  size: number;
+  chunk_count: number;
+  run: string;
+  progress: number;
+  create_time: string;
+}
+
+export interface RAGFlowChatAssistant {
+  id: string;
+  name: string;
+  dataset_ids: string[];
+  llm: Record<string, unknown>;
+  prompt: Record<string, unknown>;
+  create_time: string;
+  update_time: string;
+}
+
+export interface RAGFlowChunk {
+  id: string;
+  content: string;
+  docnm_kwd: string;
+  available: boolean;
+}
+
+export interface CreateRAGFlowDatasetRequest {
+  name: string;
+  description?: string;
+  embedding_model?: string;
+  chunk_method?: string;
+  parser_config?: Record<string, unknown>;
+}
+
+export interface UpdateRAGFlowDatasetRequest {
+  name?: string;
+  description?: string;
+  embedding_model?: string;
+  chunk_method?: string;
+  parser_config?: Record<string, unknown>;
+}
+
+export interface CreateRAGFlowChatRequest {
+  name: string;
+  dataset_ids: string[];
+  llm?: Record<string, unknown>;
+  prompt?: Record<string, unknown>;
+}
+
+export interface UpdateRAGFlowChatRequest {
+  name?: string;
+  dataset_ids?: string[];
+  llm?: Record<string, unknown>;
+  prompt?: Record<string, unknown>;
+}
+
 // Enrichment types
 export interface EnrichmentEntity {
   text: string;
@@ -509,4 +867,90 @@ export interface EnrichmentResult {
   model: string;
   processing_ms: number;
   created_at: string;
+}
+
+// Database Knowledge types
+
+export interface DatabaseSchema {
+  tables: DatabaseTableSchema[];
+}
+
+export interface DatabaseTableSchema {
+  name: string;
+  columns: DatabaseColumnSchema[];
+}
+
+export interface DatabaseColumnSchema {
+  name: string;
+  type: string;
+  nullable: boolean;
+}
+
+export interface SavedQuery {
+  id: string;
+  tenant_id: string;
+  credential_id: string;
+  name: string;
+  description: string;
+  sql_template: string;
+  parameters: QueryParameter[];
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface QueryParameter {
+  name: string;
+  type: string;
+  default_value?: string;
+}
+
+export interface QueryResult {
+  columns: string[];
+  rows: Record<string, unknown>[];
+  row_count: number;
+  execution_ms: number;
+  history_id: string;
+}
+
+export interface TextToSQLResult {
+  history_id: string;
+  generated_sql: string;
+  columns: string[];
+  rows: Record<string, unknown>[];
+  row_count: number;
+  execution_ms: number;
+}
+
+export interface QueryHistoryEntry {
+  id: string;
+  tenant_id: string;
+  credential_id: string;
+  user_id: string;
+  natural_query?: string;
+  generated_sql: string;
+  row_count: number;
+  execution_ms: number;
+  status: string;
+  error_message?: string;
+  source: string;
+  saved_query_id?: string;
+  feedback?: QueryFeedbackEntry;
+  created_at: string;
+}
+
+export interface QueryFeedbackEntry {
+  id: string;
+  rating: string;
+  comment?: string;
+}
+
+export interface FeedbackStats {
+  total_queries: number;
+  rated_queries: number;
+  good_count: number;
+  bad_count: number;
+  accuracy_rate: number;
+  text_to_sql_total: number;
+  text_to_sql_good: number;
 }

@@ -6,7 +6,7 @@ ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 KIND_CLUSTER_NAME="unifiedvoice"
 NAMESPACE="unifiedvoice"
 
-SERVICES=(auth storage-svc ingestion orchestrator preprocessing stt-engine transcript langdetect diarization translation notification streaming-stt billing analytics admin tts)
+SERVICES=(auth storage-svc ingestion orchestrator preprocessing stt-engine transcript langdetect diarization translation notification streaming-stt billing analytics admin tts agent-engine)
 
 usage() {
   echo "Usage: $0 {up|down|deploy|load-images|create-secrets|status|logs}"

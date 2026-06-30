@@ -14,6 +14,7 @@ resources:
   - ingress-analytics.yaml
   - ingress-admin.yaml
   - ingress-tts.yaml
+  - ingress-agent-engine.yaml
   - ingress-healthz.yaml
   - ingress-grafana.yaml
   - ingress-prometheus.yaml

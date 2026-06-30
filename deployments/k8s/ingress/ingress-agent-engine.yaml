@@ -1,0 +1,59 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ingress-agent-engine
+  namespace: unifiedvoice
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: "0"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "14400"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "14400"
+    nginx.ingress.kubernetes.io/proxy-connect-timeout: "30"
+    nginx.ingress.kubernetes.io/websocket-services: "agent-engine"
+    nginx.ingress.kubernetes.io/upstream-hash-by: "$request_uri"
+    nginx.ingress.kubernetes.io/limit-connections: "50"
+    nginx.ingress.kubernetes.io/enable-cors: "true"
+    nginx.ingress.kubernetes.io/cors-allow-origin: "*"
+    nginx.ingress.kubernetes.io/cors-allow-methods: "GET, POST, PUT, DELETE, OPTIONS"
+    nginx.ingress.kubernetes.io/cors-allow-headers: "Authorization, Content-Type, X-API-Key, X-Request-Id"
+    nginx.ingress.kubernetes.io/cors-expose-headers: "X-Request-Id"
+    nginx.ingress.kubernetes.io/cors-max-age: "86400"
+spec:
+  ingressClassName: nginx
+  rules:
+    - http:
+        paths:
+          - path: /v1/agents
+            pathType: Prefix
+            backend:
+              service:
+                name: agent-engine
+                port:
+                  number: 8097
+          - path: /v1/sessions
+            pathType: Prefix
+            backend:
+              service:
+                name: agent-engine
+                port:
+                  number: 8097
+          - path: /v1/credentials
+            pathType: Prefix
+            backend:
+              service:
+                name: agent-engine
+                port:
+                  number: 8097
+          - path: /v1/templates
+            pathType: Prefix
+            backend:
+              service:
+                name: agent-engine
+                port:
+                  number: 8097
+          - path: /v1/database
+            pathType: Prefix
+            backend:
+              service:
+                name: agent-engine
+                port:
+                  number: 8097

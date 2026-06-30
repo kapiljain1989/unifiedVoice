@@ -1,14 +1,14 @@
 # UnifiedVoice — Post-MVP Roadmap
 
-> Created: 2026-06-27 | Updated: 2026-06-29 | Baseline: MVP + all platform services + enrichment + AI agents complete
+> Created: 2026-06-27 | Updated: 2026-06-29 | Baseline: MVP + all platform services + enrichment + AI agents + Advanced Agent Node complete
 
 ## What We Have (Current State)
 
-Batch STT pipeline end-to-end: upload audio → preprocess (FFmpeg) → detect language → transcribe (Whisper) → diarize speakers → LLM enrichment (summary, entities, action items, sentiment) → translate → view/edit/export/search transcript. AI agent orchestrator with routing, quality, and recovery agents for intelligent pipeline decisions. Real-time streaming STT via WebSocket. Text-to-speech synthesis. Auth with JWT RS256 + API keys + RBAC. In-app notification center with bell icon + webhook notifications with HMAC signing. Billing with usage tracking and quota enforcement. Analytics with pipeline metrics. Admin dashboard with feature flags, tenant management, and health aggregation. Observability with Prometheus metrics and Grafana dashboards. Full-text transcript search with highlighted snippets. Next.js frontend with 18+ pages. NGINX Ingress with rate limiting and CORS. CI/CD via GitHub Actions. Kind cluster deployment with HPA and PDB. 80+ E2E tests + scale tests passing.
+Batch STT pipeline end-to-end: upload audio → preprocess (FFmpeg) → detect language → transcribe (Whisper) → diarize speakers → LLM enrichment (summary, entities, action items, sentiment) → translate → view/edit/export/search transcript. AI agent orchestrator with routing, quality, and recovery agents for intelligent pipeline decisions. Real-time streaming STT via WebSocket. Text-to-speech synthesis. **Advanced Agent Node: visual drag-and-drop voice agent builder with React Flow canvas, real-time graph execution engine, 11 node types (VoiceTrigger, STT, LLMBrain, TTS, RAGFlow, MCPTool, Conditional, Variable, ConversationMemory, HumanHandoff, Function), RAGFlow RAG integration, MCP tool protocol (stdio/SSE/HTTP transports), AES-256-GCM credential encryption, WebSocket bidirectional audio sessions, execution trace overlay, version history with rollback, agent analytics, mobile-responsive read-only canvas, agent webhooks via Kafka lifecycle events, and MCP prompt templates.** Auth with JWT RS256 + API keys + RBAC. In-app notification center with bell icon + webhook notifications with HMAC signing. Billing with usage tracking and quota enforcement. Analytics with pipeline metrics. Admin dashboard with feature flags, tenant management, and health aggregation. Observability with Prometheus metrics and Grafana dashboards. Full-text transcript search with highlighted snippets. Next.js frontend with 22+ pages. NGINX Ingress with rate limiting and CORS. CI/CD via GitHub Actions. Kind cluster deployment with HPA and PDB. 147 E2E tests + scale tests passing.
 
-**17 services:** Auth, Storage, Ingestion, Orchestrator, Preprocessing, STT Engine, Transcript, Language Detection, Diarization, Translation, Notification, Streaming STT, Billing, Analytics, Admin, TTS, LLM Enrichment
-**13 databases:** auth, ingestion, orchestrator, transcript, diarization, translation, notification, streaming, billing, analytics, admin, tts, enrichment
-**20+ Kafka topics active**
+**18 services:** Auth, Storage, Ingestion, Orchestrator, Preprocessing, STT Engine, Transcript, Language Detection, Diarization, Translation, Notification, Streaming STT, Billing, Analytics, Admin, TTS, LLM Enrichment, Agent Engine
+**14 databases:** auth, ingestion, orchestrator, transcript, diarization, translation, notification, streaming, billing, analytics, admin, tts, enrichment, agent_engine
+**20+ Kafka topics active** (including `agent.sessions.lifecycle`)
 
 ---
 
@@ -49,13 +49,14 @@ All 4 platform services deployed and passing E2E tests.
 - **3D — Admin & Configuration** (DONE) — Feature flags (Redis-backed), system config, tenant overview, health aggregation, DB: `unifiedvoice_admin`
 - **3E — TTS Generation** (DONE) — OpenAI + Piper + stub providers, voice catalog, Kafka wired, DB: `unifiedvoice_tts`
 
-### Agentic & ML (DONE — 2 of 3)
+### Agentic & ML (DONE — 3 of 4)
 
 - **4A — LLM Post-Processing Service** (DONE) — Transcript enrichment: summarization, entity extraction, action items, sentiment analysis. OpenAI + Vertex AI + stub providers. Kafka: consumes `dispatch.llm`, publishes `llm.completed/failed`. DB: `unifiedvoice_enrichment`
 - **4B — AI Agent Orchestrator** (DONE) — Intelligent pipeline routing (provider/model selection based on audio characteristics), quality assessment (confidence scoring, retry decisions), and automatic failure recovery (provider fallback, parameter adjustment). Integrated into orchestrator service.
-- **4C — Kubeflow ML Pipeline Integration** — **Not started** — model training, experiment tracking, A/B testing
+- **4C — Advanced Agent Node** (DONE) — Visual drag-and-drop voice agent builder. React Flow canvas with 11 node types, real-time graph execution engine, streaming STT/LLM/TTS providers (OpenAI), RAGFlow RAG integration, MCP tool protocol (stdio/SSE/HTTP), AES-256-GCM credential encryption, WebSocket bidirectional audio, execution trace overlay, version history with rollback, agent analytics dashboard, mobile-responsive read-only view, agent webhooks, MCP prompt templates. New `agent-engine` service (port 8097), DB: `unifiedvoice_agent_engine`, Kafka: `agent.sessions.lifecycle`. 12 E2E tests. See [AGENT-NODE-REQUIREMENTS.md](./AGENT-NODE-REQUIREMENTS.md), [AGENT-NODE-HLD.md](./AGENT-NODE-HLD.md), [AGENT-NODE-LLD.md](./AGENT-NODE-LLD.md)
+- **4D — Kubeflow ML Pipeline Integration** — **Not started** — model training, experiment tracking, A/B testing
 
-### Frontend (DONE — 14 of 14 modules)
+### Frontend (DONE — 18 of 18 modules)
 
 | Module | Status |
 |--------|--------|
@@ -73,6 +74,10 @@ All 4 platform services deployed and passing E2E tests.
 | Transcript Search | **Done** — full-text search with debounce, highlighted snippets, relevance scoring |
 | Advanced Settings | **Done** — pipeline defaults, provider preferences, enrichment toggles |
 | Enrichment Panel | **Done** — summary, entities, action items, sentiment in transcript viewer |
+| Agent List + Create Dialog | **Done** — grid/table view, template picker, status badges, deploy/pause actions |
+| Agent Canvas Editor | **Done** — React Flow canvas, 11 custom nodes, 3 edge types, node palette, drag-and-drop, Zustand store with undo/redo, version history panel, trace log panel |
+| Agent Node Config Panels | **Done** — 11 config panels (VoiceTrigger, STT, LLMBrain, TTS, RAGFlow, MCPTool, Conditional, Variable, ConversationMemory, HumanHandoff, Function), credential picker |
+| Agent Session History + Analytics | **Done** — session list, turn detail view, analytics dashboard with Recharts (sessions by day, avg latency, error rate), date range picker |
 
 ### Infrastructure (DONE — 6 of 9)
 
@@ -100,7 +105,7 @@ All 4 platform services deployed and passing E2E tests.
 
 | Priority | Item | Details |
 |----------|------|---------|
-| P2 | **4C — Kubeflow ML Pipeline Integration** | Model training, experiment tracking, A/B testing, canary deployments, KServe model registry |
+| P2 | **4D — Kubeflow ML Pipeline Integration** | Model training, experiment tracking, A/B testing, canary deployments, KServe model registry |
 
 ### Infrastructure (5 pending items)
 
@@ -123,12 +128,14 @@ All 4 platform services deployed and passing E2E tests.
     │                                                      │
     │  1. Fix job status desync (tech debt #1)             │
     │  2. Helm charts (replace Kustomize)                  │
+    │  3. Build demo agents (customer support, IT helpdesk │
+    │     healthcare scheduler) to showcase Agent Node     │
     └──────────────────────┬───────────────────────────────┘
                            │
               ┌────────────┼────────────┐
               ▼                         ▼
     ┌─────────────────────┐   ┌─────────────────────┐
-    │  4C: Kubeflow ML    │   │  Infrastructure     │
+    │  4D: Kubeflow ML    │   │  Infrastructure     │
     │  Pipelines          │   │                     │
     │  Model training,    │   │  GPU node pool,     │
     │  experiment         │   │  Istio mesh,        │
@@ -148,7 +155,7 @@ All 4 platform services deployed and passing E2E tests.
               └─────────────────────────┘
 ```
 
-**Estimated remaining timeline:** ~10-12 weeks for full platform completion.
+**Estimated remaining timeline:** ~8-10 weeks for full platform completion.
 
 ---
 

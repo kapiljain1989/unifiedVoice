@@ -37,9 +37,12 @@ type Config struct {
 	Provider struct {
 		Type string `mapstructure:"type"`
 	} `mapstructure:"provider"`
-	Vertex provider.VertexConfig `mapstructure:"vertex"`
-	OpenAI provider.OpenAIConfig `mapstructure:"openai"`
-	Auth   struct {
+	Vertex      provider.VertexConfig `mapstructure:"vertex"`
+	OpenAI      provider.OpenAIConfig `mapstructure:"openai"`
+	AgentEngine struct {
+		BaseURL string `mapstructure:"base_url"`
+	} `mapstructure:"agent_engine"`
+	Auth struct {
 		JWTPublicKeyPath string `mapstructure:"jwt_public_key_path"`
 		Issuer           string `mapstructure:"issuer"`
 		Audience         string `mapstructure:"audience"`
@@ -111,7 +114,11 @@ func main() {
 	}
 
 	repo := repository.NewPostgresRepository(pool, logger)
-	svc := service.NewEnrichmentService(providers, cfg.Provider.Type, repo, cfg.Transcript.BaseURL)
+	agentEngineURL := cfg.AgentEngine.BaseURL
+	if agentEngineURL == "" {
+		agentEngineURL = "http://localhost:8097"
+	}
+	svc := service.NewEnrichmentService(providers, cfg.Provider.Type, repo, cfg.Transcript.BaseURL, agentEngineURL)
 
 	cons := consumer.New(cfg.Kafka, svc)
 	go func() {

@@ -1,0 +1,143 @@
+package repository
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/unifiedvoice/services/agent-engine/internal/domain"
+)
+
+const createCredentialSQL = `
+	INSERT INTO agent_credentials (credential_id, tenant_id, name, credential_type,
+	    provider, encrypted_data, connection_config, status, created_by)
+	VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`
+
+const getCredentialSQL = `
+	SELECT credential_id, tenant_id, name, credential_type, provider,
+	       encrypted_data, connection_config, status, last_verified_at,
+	       created_by, created_at, updated_at
+	FROM agent_credentials
+	WHERE credential_id = $1 AND tenant_id = $2`
+
+const listCredentialsByTenantSQL = `
+	SELECT credential_id, tenant_id, name, credential_type, provider,
+	       encrypted_data, connection_config, status, last_verified_at,
+	       created_by, created_at, updated_at
+	FROM agent_credentials
+	WHERE tenant_id = $1
+	ORDER BY created_at DESC`
+
+const updateCredentialSQL = `
+	UPDATE agent_credentials
+	SET name = $1, credential_type = $2, provider = $3, encrypted_data = $4,
+	    connection_config = $5, status = $6, last_verified_at = $7
+	WHERE credential_id = $8 AND tenant_id = $9`
+
+const deleteCredentialSQL = `
+	DELETE FROM agent_credentials WHERE credential_id = $1 AND tenant_id = $2`
+
+type PostgresCredentialRepo struct {
+	pool *pgxpool.Pool
+}
+
+func NewPostgresCredentialRepo(pool *pgxpool.Pool) *PostgresCredentialRepo {
+	return &PostgresCredentialRepo{pool: pool}
+}
+
+func (r *PostgresCredentialRepo) Create(ctx context.Context, cred *domain.AgentCredential) error {
+	connConfigJSON, err := json.Marshal(cred.ConnectionConfig)
+	if err != nil {
+		return fmt.Errorf("marshaling connection_config: %w", err)
+	}
+
+	_, err = r.pool.Exec(ctx, createCredentialSQL,
+		cred.CredentialID, cred.TenantID, cred.Name, cred.CredentialType,
+		cred.Provider, cred.EncryptedData, connConfigJSON, cred.Status, cred.CreatedBy,
+	)
+	if err != nil {
+		return fmt.Errorf("inserting credential: %w", err)
+	}
+	return nil
+}
+
+func (r *PostgresCredentialRepo) GetByID(ctx context.Context, tenantID, credentialID string) (*domain.AgentCredential, error) {
+	var c domain.AgentCredential
+	var connConfigJSON []byte
+
+	err := r.pool.QueryRow(ctx, getCredentialSQL, credentialID, tenantID).Scan(
+		&c.CredentialID, &c.TenantID, &c.Name, &c.CredentialType, &c.Provider,
+		&c.EncryptedData, &connConfigJSON, &c.Status, &c.LastVerifiedAt,
+		&c.CreatedBy, &c.CreatedAt, &c.UpdatedAt,
+	)
+	if err != nil {
+		if err == pgx.ErrNoRows {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("querying credential: %w", err)
+	}
+
+	if err := json.Unmarshal(connConfigJSON, &c.ConnectionConfig); err != nil {
+		return nil, fmt.Errorf("unmarshaling connection_config: %w", err)
+	}
+
+	return &c, nil
+}
+
+func (r *PostgresCredentialRepo) ListByTenant(ctx context.Context, tenantID string) ([]domain.AgentCredential, error) {
+	rows, err := r.pool.Query(ctx, listCredentialsByTenantSQL, tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("listing credentials: %w", err)
+	}
+	defer rows.Close()
+
+	var credentials []domain.AgentCredential
+	for rows.Next() {
+		var c domain.AgentCredential
+		var connConfigJSON []byte
+
+		if err := rows.Scan(
+			&c.CredentialID, &c.TenantID, &c.Name, &c.CredentialType, &c.Provider,
+			&c.EncryptedData, &connConfigJSON, &c.Status, &c.LastVerifiedAt,
+			&c.CreatedBy, &c.CreatedAt, &c.UpdatedAt,
+		); err != nil {
+			return nil, fmt.Errorf("scanning credential: %w", err)
+		}
+
+		if err := json.Unmarshal(connConfigJSON, &c.ConnectionConfig); err != nil {
+			return nil, fmt.Errorf("unmarshaling connection_config: %w", err)
+		}
+
+		credentials = append(credentials, c)
+	}
+
+	return credentials, nil
+}
+
+func (r *PostgresCredentialRepo) Update(ctx context.Context, cred *domain.AgentCredential) error {
+	connConfigJSON, err := json.Marshal(cred.ConnectionConfig)
+	if err != nil {
+		return fmt.Errorf("marshaling connection_config: %w", err)
+	}
+
+	_, err = r.pool.Exec(ctx, updateCredentialSQL,
+		cred.Name, cred.CredentialType, cred.Provider, cred.EncryptedData,
+		connConfigJSON, cred.Status, cred.LastVerifiedAt,
+		cred.CredentialID, cred.TenantID,
+	)
+	if err != nil {
+		return fmt.Errorf("updating credential: %w", err)
+	}
+	return nil
+}
+
+func (r *PostgresCredentialRepo) Delete(ctx context.Context, tenantID, credentialID string) error {
+	_, err := r.pool.Exec(ctx, deleteCredentialSQL, credentialID, tenantID)
+	if err != nil {
+		return fmt.Errorf("deleting credential: %w", err)
+	}
+	return nil
+}

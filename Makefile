@@ -1,8 +1,8 @@
 .PHONY: setup dev dev-down migrate build test lint clean proto docker-build \
        docker-build-all kind-up kind-down kind-deploy kind-status kind-logs kind-test kind-test-scale seed
 
-SERVICES := auth ingestion orchestrator transcript notification billing analytics admin tts llm-enrichment
-ALL_SERVICES := auth storage-svc ingestion orchestrator preprocessing stt-engine transcript langdetect diarization translation notification streaming-stt billing analytics admin tts llm-enrichment
+SERVICES := auth ingestion orchestrator transcript notification billing analytics admin tts llm-enrichment agent-engine
+ALL_SERVICES := auth storage-svc ingestion orchestrator preprocessing stt-engine transcript langdetect diarization translation notification streaming-stt billing analytics admin tts llm-enrichment agent-engine
 
 # ──────────────────────────────────────────────────────────
 # Dev environment
@@ -111,6 +111,9 @@ run-tts:
 run-llm-enrichment:
 	go run ./services/llm-enrichment/cmd/server
 
+run-agent-engine:
+	go run ./services/agent-engine/cmd/server
+
 run-docs:
 	@echo "API docs at http://localhost:8090"
 	DOCS_DIR=$(CURDIR)/docs/api go run github.com/unifiedvoice/cmd/docs
@@ -120,7 +123,7 @@ run-docs:
 # ──────────────────────────────────────────────────────────
 
 test:
-	go test ./pkg/... ./services/auth/... ./services/ingestion/... ./services/orchestrator/... ./services/preprocessing/... ./services/stt-engine/... ./services/transcript/... ./services/langdetect/... ./services/diarization/... ./services/translation/... ./services/notification/... ./services/streaming-stt/... ./services/billing/... ./services/analytics/... ./services/admin/... ./services/tts/... ./services/llm-enrichment/...
+	go test ./pkg/... ./services/auth/... ./services/ingestion/... ./services/orchestrator/... ./services/preprocessing/... ./services/stt-engine/... ./services/transcript/... ./services/langdetect/... ./services/diarization/... ./services/translation/... ./services/notification/... ./services/streaming-stt/... ./services/billing/... ./services/analytics/... ./services/admin/... ./services/tts/... ./services/llm-enrichment/... ./services/agent-engine/...
 
 e2e-test:
 	go test -v -count=1 -timeout 300s ./tests/e2e/...
@@ -136,8 +139,11 @@ e2e-test-kind:
 	ANALYTICS_URL=http://localhost \
 	ADMIN_URL=http://localhost \
 	TTS_URL=http://localhost \
+	AGENT_ENGINE_URL=http://localhost:8097 \
+	RAGFLOW_URL=http://localhost:9380 \
+	RAGFLOW_INTERNAL_URL=http://ragflow:9380 \
 	PG_K8S_NAMESPACE=unifiedvoice \
-	go test -v -count=1 -timeout 300s -run 'Test(Health|Auth|Full|Upload|Pipeline|Job|Transcript|Standard|Notification|Streaming|Phase2|Ingress|Billing|APIKey|Member|Analytics|Admin|TTS)' ./tests/e2e/...
+	go test -v -count=1 -timeout 300s -run 'Test(Health|Auth|Full|Upload|Pipeline|Job|Transcript|Standard|Notification|Streaming|Phase2|Ingress|Billing|APIKey|Member|Analytics|Admin|TTS|AgentEngine|RAGFlow)' ./tests/e2e/...
 
 e2e-phase2:
 	go test -v -count=1 -timeout 300s -run 'Test(Standard|FullPipelinePreset|Notification|StreamingSTT|Phase2|MultiplePipeline)' ./tests/e2e/...
@@ -195,6 +201,7 @@ docker-build-web:
 		--build-arg API_ANALYTICS_URL=http://analytics:8093 \
 		--build-arg API_ADMIN_URL=http://admin:8094 \
 		--build-arg API_TTS_URL=http://tts:8095 \
+		--build-arg API_AGENT_ENGINE_URL=http://agent-engine:8097 \
 		./web
 
 docker-build-piper:
@@ -244,16 +251,46 @@ kind-test:
 	@kubectl port-forward svc/admin 8094:8094 -n unifiedvoice &>/dev/null &
 	@kubectl port-forward svc/tts 8095:8095 -n unifiedvoice &>/dev/null &
 	@kubectl port-forward svc/llm-enrichment 8096:8096 -n unifiedvoice &>/dev/null &
+	@kubectl port-forward svc/agent-engine 8097:8097 -n unifiedvoice &>/dev/null &
+	@kubectl port-forward svc/ragflow 9380:9380 -n unifiedvoice &>/dev/null &
 	@sleep 3
+	@echo "Seeding RAGFlow test data..."
+	@kubectl exec deploy/mysql -n unifiedvoice -- mysql -uroot -pragflow_root rag_flow -e " \
+		INSERT IGNORE INTO user (id, create_time, create_date, update_time, update_date, access_token, nickname, password, email, language, is_authenticated, is_active, is_anonymous, login_channel, status, is_superuser) \
+		VALUES ('e2e_test_user_001', UNIX_TIMESTAMP()*1000, NOW(), UNIX_TIMESTAMP()*1000, NOW(), 'e2e-test-access-token-001', 'E2ETest', '', 'e2etest@unifiedvoice.com', 'English', '1', '1', '0', 'password', '1', 1); \
+		INSERT IGNORE INTO tenant (id, create_time, create_date, update_time, update_date, name, llm_id, embd_id, asr_id, img2txt_id, rerank_id, parser_ids, credit, status) \
+		VALUES ('e2e_test_user_001', UNIX_TIMESTAMP()*1000, NOW(), UNIX_TIMESTAMP()*1000, NOW(), 'E2ETest', '', '', '', '', '', '', 1000000, '1'); \
+		INSERT IGNORE INTO user_tenant (id, create_time, create_date, update_time, update_date, user_id, tenant_id, role) \
+		VALUES ('e2e_ut_001', UNIX_TIMESTAMP()*1000, NOW(), UNIX_TIMESTAMP()*1000, NOW(), 'e2e_test_user_001', 'e2e_test_user_001', 'owner'); \
+		INSERT IGNORE INTO api_token (id, create_time, create_date, update_time, update_date, token, tenant_id, dialog_id, source) \
+		VALUES ('e2e_token_001', UNIX_TIMESTAMP()*1000, NOW(), UNIX_TIMESTAMP()*1000, NOW(), 'ragflow-e2e-test-api-key-001', 'e2e_test_user_001', '', 'agent'); \
+	" 2>/dev/null || echo "RAGFlow seed skipped (mysql not ready or data exists)"
 	@echo "Running e2e tests on Kind cluster..."
+	AGENT_ENGINE_URL=http://localhost:8097 \
+	RAGFLOW_URL=http://localhost:9380 \
+	RAGFLOW_INTERNAL_URL=http://ragflow:9380 \
 	PG_K8S_NAMESPACE=unifiedvoice \
 	go test -v -count=1 -timeout 300s \
-		-run 'Test(Health|Auth|Full|Upload|Pipeline|Job|Transcript|Standard|Notification|Streaming|Phase2|Ingress|Billing|APIKey|Member|Analytics|Admin|TTS|Enrichment)' \
+		-run 'Test(Health|Auth|Full|Upload|Pipeline|Job|Transcript|Standard|Notification|Streaming|Phase2|Ingress|Billing|APIKey|Member|Analytics|Admin|TTS|Enrichment|AgentEngine|RAGFlow)' \
 		./tests/e2e/... ; \
 	rc=$$? ; \
 	echo "Cleaning up port-forwards..." ; \
 	pkill -f "kubectl port-forward" 2>/dev/null || true ; \
 	exit $$rc
+
+kind-provision-ragflow:
+	@echo "Provisioning RAGFlow users for all existing users..."
+	@kubectl exec postgres-0 -n unifiedvoice -- psql -U unifiedvoice -d unifiedvoice_auth -t -A -c \
+		"SELECT u.user_id || '|' || u.email || '|' || u.full_name || '|' || o.tenant_id FROM users u JOIN org_members om ON u.user_id = om.user_id JOIN organizations o ON om.org_id = o.org_id" \
+		| while IFS='|' read -r uid email name tid; do \
+			echo "Provisioning $$email..."; \
+			kubectl run provision-tmp-$$$$ --rm -i --restart=Never --image=curlimages/curl -n unifiedvoice -- \
+				curl -s -X POST http://agent-engine:8097/internal/v1/ragflow/provision-user \
+				-H 'Content-Type: application/json' \
+				-d "{\"tenant_id\":\"$$tid\",\"user_id\":\"$$uid\",\"email\":\"$$email\",\"full_name\":\"$$name\"}" 2>/dev/null; \
+			echo ""; \
+		done
+	@echo "RAGFlow provisioning complete."
 
 kind-test-scale:
 	@echo "Setting up port-forwards for scale tests..."
