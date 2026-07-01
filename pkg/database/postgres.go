@@ -25,7 +25,7 @@ type Config struct {
 func (c Config) DSN() string {
 	sslMode := c.SSLMode
 	if sslMode == "" {
-		sslMode = "prefer"
+		sslMode = "disable"
 	}
 	return fmt.Sprintf("postgres://%s:%s@%s:%d/%s?sslmode=%s",
 		c.User, c.Password, c.Host, c.Port, c.Database, sslMode)
