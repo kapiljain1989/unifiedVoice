@@ -13,7 +13,7 @@ import (
 
 const (
 	testEmail    = "e2e-sprint5@test.com"
-	testPassword = "Test1234!"
+	testPassword = "Test1234!Secure"
 	testName     = "E2E Sprint5"
 	testOrg      = "E2E-TestOrg"
 )
