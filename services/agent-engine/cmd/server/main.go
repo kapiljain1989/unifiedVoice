@@ -276,6 +276,9 @@ func main() {
 
 	dbSvc := service.NewDatabaseService(credSvc, dbQueryRepo, queryHistoryRepo, llmProvider, llmModel)
 
+	sipRouteRepo := repository.NewPostgresSIPRouteRepo(pool)
+	sipSvc := service.NewSIPService(sipRouteRepo)
+
 	graphEngine := service.NewGraphExecutionEngine(credSvc, providerFactory, mcpPool, llmProvider, defaultTTS, dbSvc)
 
 	httpHandler := handler.NewHTTPHandler(agentSvc, credSvc, sessionRepo, templateRepo)
@@ -284,6 +287,8 @@ func main() {
 	ragflowHandler := handler.NewRAGFlowHandler(ragflowSvc)
 	dbHandler := handler.NewDatabaseHandler(dbSvc)
 	internalHandler := handler.NewInternalHandler(provisioningSvc, dbSvc)
+	sipRouteHandler := handler.NewSIPRouteHandler(sipSvc)
+	sipCallHandler := handler.NewSIPCallHandler(sipSvc, graphEngine, sessionMgr, agentSvc, credSvc, providerFactory)
 
 	go sessionMgr.RunCleanup(ctx, 60*time.Second)
 
@@ -306,6 +311,11 @@ func main() {
 	ragflowHandler.RegisterRoutes(router, jwtValidator)
 	dbHandler.RegisterRoutes(router, jwtValidator)
 	internalHandler.RegisterRoutes(router)
+
+	v1Auth := router.Group("/v1")
+	v1Auth.Use(pkgauth.GinMiddleware(jwtValidator))
+	sipRouteHandler.RegisterRoutes(v1Auth)
+	sipCallHandler.RegisterRoutes(router)
 
 	srv := &http.Server{
 		Addr:         fmt.Sprintf(":%d", cfg.Server.Port),

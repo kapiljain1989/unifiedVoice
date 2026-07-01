@@ -20,13 +20,19 @@ import { FunctionConfig } from "./configs/function-config";
 import { DatabaseNodeConfig } from "./configs/database-config";
 import { WaitConfig } from "./configs/wait-config";
 import { TextConfig } from "./configs/text-config";
+import { SIPGatewayConfig } from "./configs/sip-gateway-config";
+import { DTMFConfig } from "./configs/dtmf-config";
+import { CallTransferConfig } from "./configs/call-transfer-config";
+import { CallControlConfig } from "./configs/call-control-config";
+import { OutboundDialConfig } from "./configs/outbound-dial-config";
+import { ConferenceConfig } from "./configs/conference-config";
 
 const nodeTypeLabels: Record<string, string> = {
   voiceTrigger: "Voice Trigger",
   stt: "Speech-to-Text",
   llmBrain: "LLM Brain",
   tts: "Text-to-Speech",
-  ragflow: "RAGFlow",
+  ragflow: "Knowledge Base",
   mcpTool: "MCP Tool",
   conditional: "Conditional",
   variable: "Variable",
@@ -36,6 +42,12 @@ const nodeTypeLabels: Record<string, string> = {
   database: "Database",
   wait: "Wait",
   text: "Text Trigger",
+  sipGateway: "SIP Gateway",
+  dtmf: "DTMF Input",
+  callTransfer: "Call Transfer",
+  callControl: "Call Control",
+  outboundDial: "Outbound Dial",
+  conference: "Conference",
 };
 
 export function NodeConfigPanel() {
@@ -87,6 +99,18 @@ export function NodeConfigPanel() {
         return <WaitConfig config={config} onChange={handleConfigChange} />;
       case "text":
         return <TextConfig config={config} onChange={handleConfigChange} />;
+      case "sipGateway":
+        return <SIPGatewayConfig config={config} onChange={handleConfigChange} />;
+      case "dtmf":
+        return <DTMFConfig config={config} onChange={handleConfigChange} />;
+      case "callTransfer":
+        return <CallTransferConfig config={config} onChange={handleConfigChange} />;
+      case "callControl":
+        return <CallControlConfig config={config} onChange={handleConfigChange} />;
+      case "outboundDial":
+        return <OutboundDialConfig config={config} onChange={handleConfigChange} />;
+      case "conference":
+        return <ConferenceConfig config={config} onChange={handleConfigChange} />;
       default:
         return <p className="text-xs text-muted-foreground">No configuration available.</p>;
     }

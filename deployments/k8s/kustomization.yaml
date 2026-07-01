@@ -22,5 +22,5 @@ resources:
   - base/web.yaml
   - base/hpa.yaml
   - base/pdb.yaml
-  # Ingress
-  - ingress/
+  # Gateway API
+  - gateway/

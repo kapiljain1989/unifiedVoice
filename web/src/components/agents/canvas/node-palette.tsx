@@ -16,6 +16,10 @@ import {
   Server,
   Timer,
   Type,
+  Hash,
+  PhoneOff,
+  PhoneOutgoing,
+  Users,
   type LucideIcon,
 } from "lucide-react";
 import type { NodeType } from "@/lib/api/types";
@@ -56,10 +60,21 @@ const palette: PaletteGroup[] = [
   {
     category: "Tools",
     items: [
-      { type: "ragflow", label: "RAGFlow", icon: Database },
+      { type: "ragflow", label: "Knowledge Base", icon: Database },
       { type: "database", label: "Database", icon: Server },
       { type: "mcpTool", label: "MCP Tool", icon: Wrench },
       { type: "function", label: "Function", icon: Code },
+    ],
+  },
+  {
+    category: "Telephony",
+    items: [
+      { type: "sipGateway", label: "SIP Gateway", icon: Phone },
+      { type: "dtmf", label: "DTMF Input", icon: Hash },
+      { type: "callTransfer", label: "Transfer", icon: PhoneForwarded },
+      { type: "callControl", label: "Call Control", icon: PhoneOff },
+      { type: "outboundDial", label: "Outbound Dial", icon: PhoneOutgoing },
+      { type: "conference", label: "Conference", icon: Users },
     ],
   },
   {

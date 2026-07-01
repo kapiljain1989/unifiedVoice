@@ -271,7 +271,7 @@ kind-test:
 	RAGFLOW_INTERNAL_URL=http://ragflow:9380 \
 	PG_K8S_NAMESPACE=unifiedvoice \
 	go test -v -count=1 -timeout 300s \
-		-run 'Test(Health|Auth|Full|Upload|Pipeline|Job|Transcript|Standard|Notification|Streaming|Phase2|Ingress|Billing|APIKey|Member|Analytics|Admin|TTS|Enrichment|AgentEngine|RAGFlow)' \
+		-run 'Test(Health|Auth|Full|Upload|Pipeline|Job|Transcript|Standard|Notification|Streaming|Phase2|Ingress|Billing|APIKey|Member|Analytics|Admin|TTS|Enrichment|AgentEngine|RAGFlow|SIP)' \
 		./tests/e2e/... ; \
 	rc=$$? ; \
 	echo "Cleaning up port-forwards..." ; \

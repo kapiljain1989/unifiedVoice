@@ -10,6 +10,7 @@ type ProviderFactory interface {
 	CreateSTTProvider(providerName string, cred *domain.DecryptedCredential) (STTStreamingProvider, error)
 	CreateLLMProvider(providerName string, cred *domain.DecryptedCredential) (LLMStreamingProvider, error)
 	CreateTTSProvider(providerName string, cred *domain.DecryptedCredential) (TTSStreamingProvider, error)
+	CreateTelephonyProvider(providerType string, cred *domain.DecryptedCredential, config *domain.ConnectionConfig) (TelephonyProvider, error)
 }
 
 type providerFactory struct {
@@ -62,5 +63,20 @@ func (f *providerFactory) CreateTTSProvider(name string, cred *domain.DecryptedC
 		return NewOpenAITTSProvider(cred.APIKey, cred.BaseURL, "tts-1"), nil
 	default:
 		return nil, fmt.Errorf("unknown TTS provider: %s", name)
+	}
+}
+
+func (f *providerFactory) CreateTelephonyProvider(providerType string, cred *domain.DecryptedCredential, config *domain.ConnectionConfig) (TelephonyProvider, error) {
+	switch providerType {
+	case "twilio":
+		accountSID := cred.Extra["account_sid"]
+		if accountSID == "" {
+			return nil, fmt.Errorf("twilio provider requires account_sid in credential extra")
+		}
+		return NewTwilioProvider(accountSID, cred.APIKey, cred.BaseURL), nil
+	case "asterisk":
+		return NewAsteriskProvider(cred.BaseURL, cred.Extra["username"], cred.APIKey), nil
+	default:
+		return nil, fmt.Errorf("unknown telephony provider: %s", providerType)
 	}
 }

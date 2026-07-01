@@ -112,6 +112,14 @@ const nextConfig: NextConfig = {
         source: "/api/database",
         destination: `${process.env.API_AGENT_ENGINE_URL || "http://localhost:8097"}/v1/database`,
       },
+      {
+        source: "/api/sip/:path*",
+        destination: `${process.env.API_AGENT_ENGINE_URL || "http://localhost:8097"}/v1/sip/:path*`,
+      },
+      {
+        source: "/api/sip",
+        destination: `${process.env.API_AGENT_ENGINE_URL || "http://localhost:8097"}/v1/sip`,
+      },
     ];
   },
 };

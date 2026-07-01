@@ -143,6 +143,7 @@ const (
 	CredTypeSTTProvider CredentialType = "stt_provider"
 	CredTypeTTSProvider CredentialType = "tts_provider"
 	CredTypeDatabase    CredentialType = "database"
+	CredTypeTelephony   CredentialType = "telephony"
 )
 
 type CredentialStatus string
@@ -227,6 +228,38 @@ type FeedbackStats struct {
 	AccuracyRate   float64 `json:"accuracy_rate"`
 	TextToSQLTotal int     `json:"text_to_sql_total"`
 	TextToSQLGood  int     `json:"text_to_sql_good"`
+}
+
+type SIPRoute struct {
+	ID            string    `json:"id" db:"id"`
+	TenantID      string    `json:"tenant_id" db:"tenant_id"`
+	CredentialID  string    `json:"credential_id" db:"credential_id"`
+	AgentID       string    `json:"agent_id" db:"agent_id"`
+	PhoneNumber   string    `json:"phone_number" db:"phone_number"`
+	Description   string    `json:"description" db:"description"`
+	Active        bool      `json:"active" db:"active"`
+	MaxConcurrent int       `json:"max_concurrent" db:"max_concurrent"`
+	CreatedBy     string    `json:"created_by" db:"created_by"`
+	CreatedAt     time.Time `json:"created_at" db:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at" db:"updated_at"`
+}
+
+type CallRecording struct {
+	ID           string     `json:"id" db:"id"`
+	TenantID     string     `json:"tenant_id" db:"tenant_id"`
+	CallSID      string     `json:"call_sid" db:"call_sid"`
+	AgentID      string     `json:"agent_id,omitempty" db:"agent_id"`
+	Source       string     `json:"source" db:"source"`
+	CallerURI    string     `json:"caller_uri,omitempty" db:"caller_uri"`
+	CalleeURI    string     `json:"callee_uri,omitempty" db:"callee_uri"`
+	RecordingURL string     `json:"recording_url,omitempty" db:"recording_url"`
+	DurationS    int        `json:"duration_s" db:"duration_s"`
+	StoragePath  string     `json:"storage_path,omitempty" db:"storage_path"`
+	Channels     int        `json:"channels" db:"channels"`
+	SampleRate   int        `json:"sample_rate" db:"sample_rate"`
+	Status       string     `json:"status" db:"status"`
+	CreatedAt    time.Time  `json:"created_at" db:"created_at"`
+	CompletedAt  *time.Time `json:"completed_at,omitempty" db:"completed_at"`
 }
 
 type AgentAnalytics struct {

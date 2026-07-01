@@ -23,6 +23,7 @@ type CredentialService interface {
 	Create(ctx context.Context, tenantID, userID string, req CreateCredentialRequest) (*domain.AgentCredential, error)
 	Get(ctx context.Context, tenantID, credentialID string) (*domain.AgentCredential, error)
 	GetDecrypted(ctx context.Context, tenantID, credentialID string) (*domain.AgentCredential, *domain.DecryptedCredential, error)
+	GetByType(ctx context.Context, tenantID string, credType domain.CredentialType) (*domain.AgentCredential, error)
 	List(ctx context.Context, tenantID string) ([]domain.AgentCredential, error)
 	Update(ctx context.Context, tenantID, credentialID string, req UpdateCredentialRequest) (*domain.AgentCredential, error)
 	Delete(ctx context.Context, tenantID, credentialID string) error
@@ -146,6 +147,20 @@ func (s *credentialService) List(ctx context.Context, tenantID string) ([]domain
 		creds[i].EncryptedData = nil
 	}
 	return creds, nil
+}
+
+func (s *credentialService) GetByType(ctx context.Context, tenantID string, credType domain.CredentialType) (*domain.AgentCredential, error) {
+	creds, err := s.credRepo.ListByTenant(ctx, tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("listing credentials: %w", err)
+	}
+	for i := range creds {
+		if creds[i].CredentialType == credType {
+			creds[i].EncryptedData = nil
+			return &creds[i], nil
+		}
+	}
+	return nil, nil
 }
 
 func (s *credentialService) Update(ctx context.Context, tenantID, credentialID string, req UpdateCredentialRequest) (*domain.AgentCredential, error) {

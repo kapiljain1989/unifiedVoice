@@ -35,6 +35,8 @@ type CompiledGraph struct {
 	ToolNodes    []domain.GraphNode
 	MemoryNode   *domain.GraphNode
 	MemoryConfig *domain.ConversationMemoryConfig
+	SIPGateway       *domain.GraphNode
+	SIPGatewayConfig *domain.SIPGatewayConfig
 	Conditionals     []domain.GraphNode
 	Variables        []domain.GraphNode
 	WaitNodes        []domain.GraphNode
@@ -96,8 +98,11 @@ type ExecutionSession struct {
 	CurrentTurn      *domain.ConversationTurn
 	AudioBuffer      *AudioBuffer
 	BargeInCancel    context.CancelFunc
-	MaxToolCalls     int
-	TotalToolCalls   int
+	TelephonyProvider provider.TelephonyProvider
+	CallID            string
+	CallMetadata      map[string]string
+	MaxToolCalls      int
+	TotalToolCalls    int
 }
 
 type graphExecutionEngine struct {
@@ -198,8 +203,18 @@ func (e *graphExecutionEngine) LoadGraph(ctx context.Context, graphData domain.G
 			compiled.WaitNodes = append(compiled.WaitNodes, node)
 		case domain.NodeText:
 			compiled.TextNodes = append(compiled.TextNodes, node)
+		case domain.NodeSIPGateway:
+			compiled.SIPGateway = &node
+			if cfg, err := parseNodeConfig[domain.SIPGatewayConfig](node); err == nil {
+				compiled.SIPGatewayConfig = &cfg
+			}
+		case domain.NodeDTMF, domain.NodeCallTransfer, domain.NodeCallControl,
+			domain.NodeOutboundDial, domain.NodeConference:
+			compiled.ToolNodes = append(compiled.ToolNodes, node)
 		}
 	}
+
+	e.autoResolveCredentials(ctx, compiled, tenantID)
 
 	for _, toolNode := range compiled.ToolNodes {
 		switch toolNode.Type {
@@ -243,6 +258,116 @@ func (e *graphExecutionEngine) LoadGraph(ctx context.Context, graphData domain.G
 				SourceNodeID: toolNode.ID,
 			})
 			_ = dbCfg
+		case domain.NodeDTMF:
+			dtmfCfg, _ := parseNodeConfig[domain.DTMFConfig](toolNode)
+			compiled.ToolDefs = append(compiled.ToolDefs, LLMToolDefinition{
+				Type: "function",
+				Function: LLMFunctionDef{
+					Name:        "collect_dtmf",
+					Description: fmt.Sprintf("Collect DTMF digit input from the caller. Stores result in variable '%s'.", dtmfCfg.VariableName),
+					Parameters: map[string]interface{}{
+						"type": "object",
+						"properties": map[string]interface{}{
+							"prompt": map[string]interface{}{
+								"type":        "string",
+								"description": "What to say to the caller before collecting digits",
+							},
+						},
+					},
+				},
+				SourceNodeID: toolNode.ID,
+			})
+		case domain.NodeCallTransfer:
+			compiled.ToolDefs = append(compiled.ToolDefs, LLMToolDefinition{
+				Type: "function",
+				Function: LLMFunctionDef{
+					Name:        "transfer_call",
+					Description: "Transfer the current call to another number or agent",
+					Parameters: map[string]interface{}{
+						"type": "object",
+						"properties": map[string]interface{}{
+							"target": map[string]interface{}{
+								"type":        "string",
+								"description": "Phone number or SIP URI to transfer to",
+							},
+							"mode": map[string]interface{}{
+								"type":        "string",
+								"enum":        []string{"blind", "attended"},
+								"description": "Transfer mode: blind (immediate) or attended (announce first)",
+							},
+							"announcement": map[string]interface{}{
+								"type":        "string",
+								"description": "Message to say before transferring (attended mode only)",
+							},
+						},
+						"required": []string{"target"},
+					},
+				},
+				SourceNodeID: toolNode.ID,
+			})
+		case domain.NodeCallControl:
+			compiled.ToolDefs = append(compiled.ToolDefs, LLMToolDefinition{
+				Type: "function",
+				Function: LLMFunctionDef{
+					Name:        "call_control",
+					Description: "Control the current call: hold, resume, mute, unmute, or hangup",
+					Parameters: map[string]interface{}{
+						"type": "object",
+						"properties": map[string]interface{}{
+							"action": map[string]interface{}{
+								"type":        "string",
+								"enum":        []string{"hold", "resume", "mute", "unmute", "hangup"},
+								"description": "The call control action to perform",
+							},
+						},
+						"required": []string{"action"},
+					},
+				},
+				SourceNodeID: toolNode.ID,
+			})
+		case domain.NodeOutboundDial:
+			compiled.ToolDefs = append(compiled.ToolDefs, LLMToolDefinition{
+				Type: "function",
+				Function: LLMFunctionDef{
+					Name:        "outbound_dial",
+					Description: "Make an outbound phone call to a number",
+					Parameters: map[string]interface{}{
+						"type": "object",
+						"properties": map[string]interface{}{
+							"phone_number": map[string]interface{}{
+								"type":        "string",
+								"description": "Phone number to call (E.164 format)",
+							},
+						},
+						"required": []string{"phone_number"},
+					},
+				},
+				SourceNodeID: toolNode.ID,
+			})
+		case domain.NodeConference:
+			compiled.ToolDefs = append(compiled.ToolDefs, LLMToolDefinition{
+				Type: "function",
+				Function: LLMFunctionDef{
+					Name:        "conference",
+					Description: "Create a conference call or add/remove participants",
+					Parameters: map[string]interface{}{
+						"type": "object",
+						"properties": map[string]interface{}{
+							"action": map[string]interface{}{
+								"type":        "string",
+								"enum":        []string{"create", "add", "remove"},
+								"description": "Conference action to perform",
+							},
+							"participant_number": map[string]interface{}{
+								"type":        "string",
+								"description": "Phone number of participant to add/remove",
+							},
+						},
+						"required": []string{"action"},
+					},
+				},
+				SourceNodeID: toolNode.ID,
+			})
 		}
 	}
 
@@ -265,6 +390,38 @@ func (e *graphExecutionEngine) LoadGraph(ctx context.Context, graphData domain.G
 	}
 
 	return compiled, nil
+}
+
+func (e *graphExecutionEngine) autoResolveCredentials(ctx context.Context, compiled *CompiledGraph, tenantID string) {
+	resolve := func(credID *string, credType domain.CredentialType) {
+		if *credID != "" {
+			return
+		}
+		cred, err := e.credSvc.GetByType(ctx, tenantID, credType)
+		if err != nil || cred == nil {
+			return
+		}
+		*credID = cred.CredentialID
+		e.logger.Info("auto-resolved credential",
+			zap.String("type", string(credType)),
+			zap.String("credential_id", cred.CredentialID),
+		)
+	}
+
+	resolve(&compiled.STTConfig.CredentialID, domain.CredTypeSTTProvider)
+	resolve(&compiled.LLMConfig.CredentialID, domain.CredTypeLLMProvider)
+	resolve(&compiled.TTSConfig.CredentialID, domain.CredTypeTTSProvider)
+
+	if compiled.SIPGatewayConfig != nil {
+		resolve(&compiled.SIPGatewayConfig.CredentialID, domain.CredTypeTelephony)
+	}
+
+	for i := range compiled.PreQueryNodes {
+		resolve(&compiled.PreQueryNodes[i].CredentialID, domain.CredTypeDatabase)
+	}
+	for i := range compiled.PreRAGNodes {
+		resolve(&compiled.PreRAGNodes[i].CredentialID, domain.CredTypeRAGFlow)
+	}
 }
 
 func (e *graphExecutionEngine) ExecuteTurn(ctx context.Context, session *ExecutionSession, userText string, audioOut chan<- []byte, traceOut chan<- domain.OutTraceEvent) error {
@@ -993,6 +1150,243 @@ func (e *graphExecutionEngine) dispatchToolCall(ctx context.Context, session *Ex
 			}
 			data, _ := json.Marshal(result.Rows)
 			return fmt.Sprintf("Results (%d rows):\n%s", result.RowCount, string(data)), nil
+
+		case domain.NodeDTMF:
+			if session.TelephonyProvider == nil {
+				return "", fmt.Errorf("telephony provider not initialized")
+			}
+			dtmfCfg, _ := parseNodeConfig[domain.DTMFConfig](*sourceNode)
+			var args struct {
+				MaxDigits   int    `json:"max_digits"`
+				TimeoutS    int    `json:"timeout_s"`
+				FinishOnKey string `json:"finish_on_key"`
+				Prompt      string `json:"prompt"`
+			}
+			json.Unmarshal([]byte(call.ArgumentsBuffer), &args)
+
+			maxDigits := args.MaxDigits
+			if maxDigits == 0 {
+				maxDigits = dtmfCfg.MaxDigits
+			}
+			if maxDigits == 0 {
+				maxDigits = 1
+			}
+			timeoutS := args.TimeoutS
+			if timeoutS == 0 {
+				timeoutS = dtmfCfg.Timeout
+			}
+			if timeoutS == 0 {
+				timeoutS = 10
+			}
+			finishKey := args.FinishOnKey
+			if finishKey == "" {
+				finishKey = dtmfCfg.FinishOnKey
+			}
+			if finishKey == "" {
+				finishKey = "#"
+			}
+
+			digits, err := session.TelephonyProvider.CollectDTMF(ctx, session.CallID, maxDigits, time.Duration(timeoutS)*time.Second, finishKey)
+			if err != nil {
+				return "", fmt.Errorf("collecting DTMF: %w", err)
+			}
+
+			varName := dtmfCfg.VariableName
+			if varName == "" {
+				varName = "dtmf_input"
+			}
+			if session.Variables == nil {
+				session.Variables = make(domain.SessionVariables)
+			}
+			session.Variables[varName] = digits
+
+			return fmt.Sprintf("Collected DTMF digits: %s", digits), nil
+
+		case domain.NodeCallTransfer:
+			if session.TelephonyProvider == nil {
+				return "", fmt.Errorf("telephony provider not initialized")
+			}
+			xferCfg, _ := parseNodeConfig[domain.CallTransferConfig](*sourceNode)
+			var args struct {
+				Target       string `json:"target_number"`
+				Mode         string `json:"mode"`
+				Announcement string `json:"announcement"`
+			}
+			json.Unmarshal([]byte(call.ArgumentsBuffer), &args)
+
+			target := args.Target
+			if target == "" {
+				target = xferCfg.Target
+			}
+			if target == "" {
+				return "", fmt.Errorf("transfer target number is required")
+			}
+			mode := args.Mode
+			if mode == "" {
+				mode = xferCfg.Mode
+			}
+			if mode == "" {
+				mode = "blind"
+			}
+			callerID := xferCfg.CallerID
+
+			switch mode {
+			case "attended":
+				announcement := args.Announcement
+				if announcement == "" {
+					announcement = xferCfg.Announcement
+				}
+				err := session.TelephonyProvider.AttendedTransfer(ctx, session.CallID, target, callerID, announcement)
+				if err != nil {
+					return "", fmt.Errorf("attended transfer: %w", err)
+				}
+				return fmt.Sprintf("Call transferred (attended) to %s", target), nil
+			default:
+				err := session.TelephonyProvider.BlindTransfer(ctx, session.CallID, target, callerID)
+				if err != nil {
+					return "", fmt.Errorf("blind transfer: %w", err)
+				}
+				return fmt.Sprintf("Call transferred (blind) to %s", target), nil
+			}
+
+		case domain.NodeCallControl:
+			if session.TelephonyProvider == nil {
+				return "", fmt.Errorf("telephony provider not initialized")
+			}
+			ctrlCfg, _ := parseNodeConfig[domain.CallControlConfig](*sourceNode)
+			var args struct {
+				Action string `json:"action"`
+			}
+			json.Unmarshal([]byte(call.ArgumentsBuffer), &args)
+
+			action := args.Action
+			if action == "" {
+				action = ctrlCfg.Action
+			}
+
+			switch action {
+			case "hold":
+				err := session.TelephonyProvider.HoldCall(ctx, session.CallID, ctrlCfg.HoldMusic)
+				if err != nil {
+					return "", fmt.Errorf("hold call: %w", err)
+				}
+				return "Call placed on hold", nil
+			case "resume":
+				err := session.TelephonyProvider.ResumeCall(ctx, session.CallID)
+				if err != nil {
+					return "", fmt.Errorf("resume call: %w", err)
+				}
+				return "Call resumed", nil
+			case "mute":
+				err := session.TelephonyProvider.MuteCall(ctx, session.CallID)
+				if err != nil {
+					return "", fmt.Errorf("mute call: %w", err)
+				}
+				return "Call muted", nil
+			case "unmute":
+				err := session.TelephonyProvider.UnmuteCall(ctx, session.CallID)
+				if err != nil {
+					return "", fmt.Errorf("unmute call: %w", err)
+				}
+				return "Call unmuted", nil
+			case "hangup":
+				err := session.TelephonyProvider.EndCall(ctx, session.CallID)
+				if err != nil {
+					return "", fmt.Errorf("hangup call: %w", err)
+				}
+				return "Call ended", nil
+			default:
+				return "", fmt.Errorf("unknown call control action: %s", action)
+			}
+
+		case domain.NodeOutboundDial:
+			if session.TelephonyProvider == nil {
+				return "", fmt.Errorf("telephony provider not initialized")
+			}
+			dialCfg, _ := parseNodeConfig[domain.OutboundDialConfig](*sourceNode)
+			var args struct {
+				PhoneNumber string `json:"phone_number"`
+				CallerID    string `json:"caller_id"`
+			}
+			json.Unmarshal([]byte(call.ArgumentsBuffer), &args)
+
+			phoneNumber := args.PhoneNumber
+			if phoneNumber == "" {
+				return "", fmt.Errorf("phone_number is required for outbound dial")
+			}
+			callerID := args.CallerID
+			if callerID == "" {
+				callerID = dialCfg.CallerID
+			}
+
+			dialTimeout := time.Duration(dialCfg.DialTimeout) * time.Second
+			if dialTimeout == 0 {
+				dialTimeout = 30 * time.Second
+			}
+
+			callID, err := session.TelephonyProvider.MakeCall(ctx, callerID, phoneNumber, provider.OutboundOpts{
+				DialTimeout:   dialTimeout,
+				MachineDetect: dialCfg.MachineDetect,
+				Retries:       dialCfg.Retries,
+			})
+			if err != nil {
+				return "", fmt.Errorf("outbound dial: %w", err)
+			}
+			return fmt.Sprintf("Outbound call initiated, call_id: %s", callID), nil
+
+		case domain.NodeConference:
+			if session.TelephonyProvider == nil {
+				return "", fmt.Errorf("telephony provider not initialized")
+			}
+			confCfg, _ := parseNodeConfig[domain.ConferenceConfig](*sourceNode)
+			var args struct {
+				Action            string `json:"action"`
+				ParticipantNumber string `json:"participant_number"`
+			}
+			json.Unmarshal([]byte(call.ArgumentsBuffer), &args)
+
+			switch args.Action {
+			case "create":
+				maxPart := confCfg.MaxParticipants
+				if maxPart == 0 {
+					maxPart = 10
+				}
+				confID, err := session.TelephonyProvider.CreateConference(ctx, provider.ConferenceOpts{
+					MaxParticipants: maxPart,
+					MuteOnJoin:      confCfg.MuteOnJoin,
+					Record:          confCfg.RecordConf,
+				})
+				if err != nil {
+					return "", fmt.Errorf("create conference: %w", err)
+				}
+				if session.Variables == nil {
+					session.Variables = make(domain.SessionVariables)
+				}
+				session.Variables["conference_id"] = confID
+				return fmt.Sprintf("Conference created, conference_id: %s", confID), nil
+			case "add":
+				confID, _ := session.Variables["conference_id"].(string)
+				if confID == "" {
+					return "", fmt.Errorf("no active conference found")
+				}
+				err := session.TelephonyProvider.AddToConference(ctx, confID, session.CallID)
+				if err != nil {
+					return "", fmt.Errorf("add to conference: %w", err)
+				}
+				return "Added to conference", nil
+			case "remove":
+				confID, _ := session.Variables["conference_id"].(string)
+				if confID == "" {
+					return "", fmt.Errorf("no active conference found")
+				}
+				err := session.TelephonyProvider.RemoveFromConference(ctx, confID, session.CallID)
+				if err != nil {
+					return "", fmt.Errorf("remove from conference: %w", err)
+				}
+				return "Removed from conference", nil
+			default:
+				return "", fmt.Errorf("unknown conference action: %s (expected create, add, or remove)", args.Action)
+			}
 		}
 	}
 

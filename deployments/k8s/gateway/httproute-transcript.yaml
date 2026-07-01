@@ -1,0 +1,16 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: transcript-route
+  namespace: unifiedvoice
+spec:
+  parentRefs:
+    - name: unifiedvoice-gateway
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /v1/transcripts
+      backendRefs:
+        - name: transcript
+          port: 8086

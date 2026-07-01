@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect } from "react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -104,16 +105,26 @@ export function CredentialPicker({
     ? credentials?.filter((c) => c.credential_type === typeFilter)
     : credentials;
 
+  useEffect(() => {
+    if (!value && filtered && filtered.length >= 1) {
+      onChange(filtered[0].credential_id);
+    }
+  }, [value, filtered, onChange]);
+
+  if (!filtered || filtered.length <= 1) {
+    return null;
+  }
+
   return (
     <ConfigSelect
       label={label}
       value={value}
       onChange={onChange}
       options={
-        filtered?.map((c) => ({
+        filtered.map((c) => ({
           value: c.credential_id,
           label: `${c.name} (${c.provider})`,
-        })) ?? []
+        }))
       }
       placeholder="Select credential..."
     />

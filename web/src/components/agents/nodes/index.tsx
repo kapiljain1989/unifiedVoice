@@ -15,6 +15,10 @@ import {
   Server,
   Timer,
   Type,
+  Hash,
+  PhoneOff,
+  PhoneOutgoing,
+  Users,
 } from "lucide-react";
 import { makeAgentNode } from "./base-agent-node";
 
@@ -91,6 +95,38 @@ export const TextNode = makeAgentNode(
   { hasInput: false }
 );
 
+export const SIPGatewayNode = makeAgentNode(
+  <Phone className="h-3.5 w-3.5 text-red-600" />,
+  "sipGateway",
+  { hasInput: false }
+);
+
+export const DTMFNode = makeAgentNode(
+  <Hash className="h-3.5 w-3.5 text-red-600" />,
+  "dtmf"
+);
+
+export const CallTransferNode = makeAgentNode(
+  <PhoneForwarded className="h-3.5 w-3.5 text-red-600" />,
+  "callTransfer",
+  { hasOutput: false }
+);
+
+export const CallControlNode = makeAgentNode(
+  <PhoneOff className="h-3.5 w-3.5 text-red-600" />,
+  "callControl"
+);
+
+export const OutboundDialNode = makeAgentNode(
+  <PhoneOutgoing className="h-3.5 w-3.5 text-red-600" />,
+  "outboundDial"
+);
+
+export const ConferenceNode = makeAgentNode(
+  <Users className="h-3.5 w-3.5 text-red-600" />,
+  "conference"
+);
+
 export const nodeTypes = {
   voiceTrigger: VoiceTriggerNode,
   stt: STTNode,
@@ -106,4 +142,10 @@ export const nodeTypes = {
   database: DatabaseNode,
   wait: WaitNode,
   text: TextNode,
+  sipGateway: SIPGatewayNode,
+  dtmf: DTMFNode,
+  callTransfer: CallTransferNode,
+  callControl: CallControlNode,
+  outboundDial: OutboundDialNode,
+  conference: ConferenceNode,
 };

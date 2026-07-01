@@ -1,0 +1,22 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - gateway.yaml
+  - httproute-web.yaml
+  - httproute-auth.yaml
+  - httproute-ingestion.yaml
+  - httproute-orchestrator.yaml
+  - httproute-transcript.yaml
+  - httproute-notification.yaml
+  - httproute-streaming-stt.yaml
+  - httproute-billing.yaml
+  - httproute-analytics.yaml
+  - httproute-admin.yaml
+  - httproute-tts.yaml
+  - httproute-agent-engine.yaml
+  - httproute-healthz.yaml
+  - httproute-grafana.yaml
+  - httproute-prometheus.yaml
+  - client-settings-ingestion.yaml
+  - cors-policy.yaml

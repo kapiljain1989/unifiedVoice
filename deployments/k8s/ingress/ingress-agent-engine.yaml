@@ -57,3 +57,10 @@ spec:
                 name: agent-engine
                 port:
                   number: 8097
+          - path: /v1/sip
+            pathType: Prefix
+            backend:
+              service:
+                name: agent-engine
+                port:
+                  number: 8097

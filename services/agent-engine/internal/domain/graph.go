@@ -17,6 +17,12 @@ const (
 	NodeDatabase           NodeType = "database"
 	NodeWait               NodeType = "wait"
 	NodeText               NodeType = "text"
+	NodeSIPGateway         NodeType = "sipGateway"
+	NodeDTMF               NodeType = "dtmf"
+	NodeCallTransfer       NodeType = "callTransfer"
+	NodeCallControl        NodeType = "callControl"
+	NodeOutboundDial       NodeType = "outboundDial"
+	NodeConference         NodeType = "conference"
 )
 
 type EdgeType string
@@ -163,6 +169,59 @@ type TextConfig struct {
 	Message string `json:"message"`
 }
 
+type SIPGatewayConfig struct {
+	CredentialID    string `json:"credential_id"`
+	PhoneNumber     string `json:"phone_number"`
+	WelcomeMessage  string `json:"welcome_message,omitempty"`
+	MaxCallDuration int    `json:"max_call_duration_s,omitempty"`
+	RecordCalls     bool   `json:"record_calls"`
+	CallerIDMode    string `json:"caller_id_mode,omitempty"`
+}
+
+type DTMFConfig struct {
+	MaxDigits    int    `json:"max_digits"`
+	Timeout      int    `json:"timeout_s"`
+	FinishOnKey  string `json:"finish_on_key,omitempty"`
+	Prompt       string `json:"prompt,omitempty"`
+	VariableName string `json:"variable_name"`
+}
+
+type CallTransferConfig struct {
+	CredentialID string `json:"credential_id"`
+	Mode         string `json:"mode"`
+	Target       string `json:"target,omitempty"`
+	CallerID     string `json:"caller_id,omitempty"`
+	RingTimeout  int    `json:"ring_timeout_s,omitempty"`
+	Announcement string `json:"announcement,omitempty"`
+}
+
+type CallControlConfig struct {
+	Action    string `json:"action"`
+	HoldMusic string `json:"hold_music_url,omitempty"`
+}
+
+type OutboundDialConfig struct {
+	CredentialID  string `json:"credential_id"`
+	CallerID      string `json:"caller_id"`
+	DialTimeout   int    `json:"dial_timeout_s,omitempty"`
+	Retries       int    `json:"retries,omitempty"`
+	MachineDetect bool   `json:"machine_detection"`
+}
+
+type ConferenceConfig struct {
+	CredentialID    string `json:"credential_id"`
+	MaxParticipants int    `json:"max_participants,omitempty"`
+	MuteOnJoin      bool   `json:"mute_on_join"`
+	RecordConf      bool   `json:"record_conference"`
+}
+
+type SIPRecConfig struct {
+	Enabled       bool   `json:"enabled"`
+	StoragePath   string `json:"storage_path,omitempty"`
+	MetadataMode  string `json:"metadata_mode,omitempty"`
+	RetentionDays int    `json:"retention_days,omitempty"`
+}
+
 type ValidationError struct {
 	NodeID  string `json:"node_id"`
 	Message string `json:"message"`
@@ -173,15 +232,15 @@ func (g *GraphDefinition) Validate() []ValidationError {
 
 	triggerCount := 0
 	for _, n := range g.Nodes {
-		if n.Type == NodeVoiceTrigger {
+		if n.Type == NodeVoiceTrigger || n.Type == NodeSIPGateway || n.Type == NodeText {
 			triggerCount++
 		}
 	}
 	if triggerCount == 0 {
-		errs = append(errs, ValidationError{NodeID: "", Message: "graph must have at least one Voice Trigger node"})
+		errs = append(errs, ValidationError{NodeID: "", Message: "graph must have at least one trigger node (Voice Trigger, SIP Gateway, or Text)"})
 	}
 	if triggerCount > 1 {
-		errs = append(errs, ValidationError{NodeID: "", Message: "graph must have exactly one Voice Trigger node"})
+		errs = append(errs, ValidationError{NodeID: "", Message: "graph must have exactly one trigger node"})
 	}
 
 	hasSTT, hasLLM, hasTTS := false, false, false

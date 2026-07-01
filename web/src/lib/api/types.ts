@@ -558,7 +558,13 @@ export type NodeType =
   | "function"
   | "database"
   | "wait"
-  | "text";
+  | "text"
+  | "sipGateway"
+  | "dtmf"
+  | "callTransfer"
+  | "callControl"
+  | "outboundDial"
+  | "conference";
 
 export type EdgeType = "audio" | "text" | "tool";
 
@@ -660,7 +666,8 @@ export type CredentialType =
   | "llm_provider"
   | "stt_provider"
   | "tts_provider"
-  | "database";
+  | "database"
+  | "telephony";
 
 export type CredentialStatus = "active" | "revoked" | "expired";
 

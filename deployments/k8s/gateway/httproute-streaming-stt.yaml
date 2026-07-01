@@ -1,0 +1,19 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: streaming-stt-route
+  namespace: unifiedvoice
+spec:
+  parentRefs:
+    - name: unifiedvoice-gateway
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /v1/stream
+      timeouts:
+        request: "14400s"
+        backendRequest: "14400s"
+      backendRefs:
+        - name: streaming-stt
+          port: 8091

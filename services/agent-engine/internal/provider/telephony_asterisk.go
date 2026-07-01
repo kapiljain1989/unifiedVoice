@@ -1,0 +1,304 @@
+package provider
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"go.uber.org/zap"
+
+	"github.com/unifiedvoice/pkg/observability"
+)
+
+type asteriskProvider struct {
+	ariURL     string
+	username   string
+	password   string
+	httpClient *http.Client
+	logger     *zap.Logger
+	mu         sync.Mutex
+	channels   map[string]*asteriskChannel
+}
+
+type asteriskChannel struct {
+	channelID string
+	bridgeID  string
+	status    string
+	dtmfCh    chan string
+	dtmfBuf   strings.Builder
+}
+
+func NewAsteriskProvider(ariURL, username, password string) TelephonyProvider {
+	if ariURL == "" {
+		ariURL = "http://localhost:8088"
+	}
+	return &asteriskProvider{
+		ariURL:     strings.TrimRight(ariURL, "/"),
+		username:   username,
+		password:   password,
+		httpClient: &http.Client{Timeout: 30 * time.Second},
+		logger:     observability.Logger().Named("asterisk-provider"),
+		channels:   make(map[string]*asteriskChannel),
+	}
+}
+
+func (p *asteriskProvider) AnswerCall(ctx context.Context, callID string) error {
+	_, err := p.ariRequest(ctx, http.MethodPost, fmt.Sprintf("/ari/channels/%s/answer", callID), nil)
+	if err != nil {
+		return fmt.Errorf("answering call: %w", err)
+	}
+
+	p.mu.Lock()
+	p.channels[callID] = &asteriskChannel{
+		channelID: callID,
+		status:    "answered",
+		dtmfCh:    make(chan string, 10),
+	}
+	p.mu.Unlock()
+	return nil
+}
+
+func (p *asteriskProvider) RejectCall(ctx context.Context, callID string, reason string) error {
+	reasonCode := "decline"
+	if reason != "" {
+		reasonCode = reason
+	}
+	_, err := p.ariRequest(ctx, http.MethodDelete, fmt.Sprintf("/ari/channels/%s?reason=%s", callID, reasonCode), nil)
+	return err
+}
+
+func (p *asteriskProvider) EndCall(ctx context.Context, callID string) error {
+	_, err := p.ariRequest(ctx, http.MethodDelete, fmt.Sprintf("/ari/channels/%s", callID), nil)
+	p.mu.Lock()
+	delete(p.channels, callID)
+	p.mu.Unlock()
+	return err
+}
+
+func (p *asteriskProvider) AudioStream(_ context.Context, _ string) (AudioSource, error) {
+	return nil, fmt.Errorf("asterisk audio streams are established via AudioSocket/ExternalMedia, not this method")
+}
+
+func (p *asteriskProvider) HoldCall(ctx context.Context, callID string, musicURL string) error {
+	if musicURL != "" {
+		_, err := p.ariRequest(ctx, http.MethodPost,
+			fmt.Sprintf("/ari/channels/%s/play?media=%s", callID, musicURL), nil)
+		return err
+	}
+	_, err := p.ariRequest(ctx, http.MethodPost,
+		fmt.Sprintf("/ari/channels/%s/hold", callID), nil)
+	return err
+}
+
+func (p *asteriskProvider) ResumeCall(ctx context.Context, callID string) error {
+	_, err := p.ariRequest(ctx, http.MethodDelete,
+		fmt.Sprintf("/ari/channels/%s/hold", callID), nil)
+	return err
+}
+
+func (p *asteriskProvider) MuteCall(ctx context.Context, callID string) error {
+	_, err := p.ariRequest(ctx, http.MethodPost,
+		fmt.Sprintf("/ari/channels/%s/mute?direction=in", callID), nil)
+	return err
+}
+
+func (p *asteriskProvider) UnmuteCall(ctx context.Context, callID string) error {
+	_, err := p.ariRequest(ctx, http.MethodDelete,
+		fmt.Sprintf("/ari/channels/%s/mute?direction=in", callID), nil)
+	return err
+}
+
+func (p *asteriskProvider) CollectDTMF(ctx context.Context, callID string, maxDigits int, timeout time.Duration, finishKey string) (string, error) {
+	if finishKey == "" {
+		finishKey = "#"
+	}
+
+	p.mu.Lock()
+	ch, ok := p.channels[callID]
+	p.mu.Unlock()
+	if !ok {
+		return "", fmt.Errorf("channel %s not found", callID)
+	}
+
+	var collected strings.Builder
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+
+	for collected.Len() < maxDigits {
+		select {
+		case digit := <-ch.dtmfCh:
+			if digit == finishKey {
+				return collected.String(), nil
+			}
+			collected.WriteString(digit)
+		case <-timer.C:
+			return collected.String(), nil
+		case <-ctx.Done():
+			return collected.String(), ctx.Err()
+		}
+	}
+	return collected.String(), nil
+}
+
+func (p *asteriskProvider) SendDTMF(ctx context.Context, callID string, digits string) error {
+	_, err := p.ariRequest(ctx, http.MethodPost,
+		fmt.Sprintf("/ari/channels/%s/dtmf?dtmf=%s", callID, digits), nil)
+	return err
+}
+
+func (p *asteriskProvider) BlindTransfer(ctx context.Context, callID, target, _ string) error {
+	body := fmt.Sprintf(`{"endpoint":"SIP/%s"}`, target)
+	_, err := p.ariRequest(ctx, http.MethodPost,
+		fmt.Sprintf("/ari/channels/%s/redirect", callID),
+		strings.NewReader(body))
+	return err
+}
+
+func (p *asteriskProvider) AttendedTransfer(ctx context.Context, callID, target, callerID, _ string) error {
+	origBody := fmt.Sprintf(`{"endpoint":"SIP/%s","callerId":"%s","app":"unifiedvoice"}`, target, callerID)
+	resp, err := p.ariRequest(ctx, http.MethodPost, "/ari/channels", strings.NewReader(origBody))
+	if err != nil {
+		return fmt.Errorf("originating attended transfer leg: %w", err)
+	}
+
+	var newChan struct {
+		ID string `json:"id"`
+	}
+	json.Unmarshal(resp, &newChan)
+
+	bridgeBody := `{"type":"mixing"}`
+	bridgeResp, err := p.ariRequest(ctx, http.MethodPost, "/ari/bridges", strings.NewReader(bridgeBody))
+	if err != nil {
+		return fmt.Errorf("creating bridge: %w", err)
+	}
+
+	var bridge struct {
+		ID string `json:"id"`
+	}
+	json.Unmarshal(bridgeResp, &bridge)
+
+	_, err = p.ariRequest(ctx, http.MethodPost,
+		fmt.Sprintf("/ari/bridges/%s/addChannel?channel=%s,%s", bridge.ID, callID, newChan.ID), nil)
+	return err
+}
+
+func (p *asteriskProvider) MakeCall(ctx context.Context, from, to string, opts OutboundOpts) (string, error) {
+	body := fmt.Sprintf(`{"endpoint":"SIP/%s","callerId":"%s","app":"unifiedvoice"}`, to, from)
+	resp, err := p.ariRequest(ctx, http.MethodPost, "/ari/channels", strings.NewReader(body))
+	if err != nil {
+		return "", fmt.Errorf("making call: %w", err)
+	}
+
+	var result struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(resp, &result); err != nil {
+		return "", fmt.Errorf("parsing response: %w", err)
+	}
+
+	p.mu.Lock()
+	p.channels[result.ID] = &asteriskChannel{
+		channelID: result.ID,
+		status:    "ringing",
+		dtmfCh:    make(chan string, 10),
+	}
+	p.mu.Unlock()
+
+	return result.ID, nil
+}
+
+func (p *asteriskProvider) CreateConference(ctx context.Context, opts ConferenceOpts) (string, error) {
+	body := `{"type":"mixing","name":"conference"}`
+	resp, err := p.ariRequest(ctx, http.MethodPost, "/ari/bridges", strings.NewReader(body))
+	if err != nil {
+		return "", fmt.Errorf("creating conference bridge: %w", err)
+	}
+
+	var bridge struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(resp, &bridge); err != nil {
+		return "", fmt.Errorf("parsing response: %w", err)
+	}
+	return bridge.ID, nil
+}
+
+func (p *asteriskProvider) AddToConference(ctx context.Context, confID, callID string) error {
+	_, err := p.ariRequest(ctx, http.MethodPost,
+		fmt.Sprintf("/ari/bridges/%s/addChannel?channel=%s", confID, callID), nil)
+	return err
+}
+
+func (p *asteriskProvider) RemoveFromConference(ctx context.Context, confID, callID string) error {
+	_, err := p.ariRequest(ctx, http.MethodPost,
+		fmt.Sprintf("/ari/bridges/%s/removeChannel?channel=%s", confID, callID), nil)
+	return err
+}
+
+func (p *asteriskProvider) StartRecording(ctx context.Context, callID string) (string, error) {
+	body := fmt.Sprintf(`{"name":"%s","format":"wav","maxDurationSeconds":3600}`, callID)
+	resp, err := p.ariRequest(ctx, http.MethodPost,
+		fmt.Sprintf("/ari/channels/%s/record", callID),
+		strings.NewReader(body))
+	if err != nil {
+		return "", fmt.Errorf("starting recording: %w", err)
+	}
+
+	var result struct {
+		Name string `json:"name"`
+	}
+	json.Unmarshal(resp, &result)
+	return result.Name, nil
+}
+
+func (p *asteriskProvider) StopRecording(ctx context.Context, _, recordingID string) error {
+	_, err := p.ariRequest(ctx, http.MethodPost,
+		fmt.Sprintf("/ari/recordings/live/%s/stop", recordingID), nil)
+	return err
+}
+
+func (p *asteriskProvider) HandleDTMFEvent(channelID, digit string) {
+	p.mu.Lock()
+	ch, ok := p.channels[channelID]
+	p.mu.Unlock()
+	if ok {
+		select {
+		case ch.dtmfCh <- digit:
+		default:
+		}
+	}
+}
+
+func (p *asteriskProvider) ariRequest(ctx context.Context, method, path string, body io.Reader) ([]byte, error) {
+	reqURL := p.ariURL + path
+	if !strings.Contains(reqURL, "?") {
+		reqURL += "?api_key=" + p.username + ":" + p.password
+	} else {
+		reqURL += "&api_key=" + p.username + ":" + p.password
+	}
+
+	req, err := http.NewRequestWithContext(ctx, method, reqURL, body)
+	if err != nil {
+		return nil, err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+
+	resp, err := p.httpClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	respBody, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("ARI error (HTTP %d): %s", resp.StatusCode, string(respBody))
+	}
+	return respBody, nil
+}

@@ -37,7 +37,19 @@ docker_build() {
   echo "    Building unifiedvoice/piper..."
   docker build -t "unifiedvoice/piper:latest" "$ROOT_DIR/services/piper"
   echo "    Building unifiedvoice/web..."
-  docker build -t "unifiedvoice/web:latest" "$ROOT_DIR/web"
+  docker build -t "unifiedvoice/web:latest" \
+    --build-arg API_AUTH_URL=http://auth:8081 \
+    --build-arg API_INGESTION_URL=http://ingestion:8082 \
+    --build-arg API_ORCHESTRATOR_URL=http://orchestrator:8083 \
+    --build-arg API_TRANSCRIPT_URL=http://transcript:8086 \
+    --build-arg API_NOTIFICATION_URL=http://notification:8090 \
+    --build-arg API_BILLING_URL=http://billing:8092 \
+    --build-arg API_ANALYTICS_URL=http://analytics:8093 \
+    --build-arg API_ADMIN_URL=http://admin:8094 \
+    --build-arg API_TTS_URL=http://tts:8095 \
+    --build-arg API_ENRICHMENT_URL=http://llm-enrichment:8096 \
+    --build-arg API_AGENT_ENGINE_URL=http://agent-engine:8097 \
+    "$ROOT_DIR/web"
 }
 
 load_images() {
@@ -71,21 +83,29 @@ create_secrets() {
     --dry-run=client -o yaml | kubectl apply -f -
 }
 
-deploy_ingress() {
-  echo "==> Deploying NGINX Ingress Controller..."
-  kubectl apply -f "$ROOT_DIR/deployments/k8s/ingress/nginx-controller.yaml"
-  kubectl apply -f "$ROOT_DIR/deployments/k8s/ingress/configmap-nginx.yaml"
+deploy_gateway() {
+  echo "==> Installing Gateway API CRDs..."
+  kubectl kustomize "https://github.com/nginx/nginx-gateway-fabric/config/crd/gateway-api/standard?ref=v2.6.6" | kubectl apply --server-side -f -
 
-  echo "==> Waiting for ingress controller..."
-  kubectl -n ingress-nginx rollout status deployment/ingress-nginx-controller --timeout=120s
+  echo "==> Installing NGINX Gateway Fabric CRDs..."
+  kubectl apply --server-side -f https://raw.githubusercontent.com/nginx/nginx-gateway-fabric/v2.6.6/deploy/crds.yaml
 
-  echo "==> Ingress controller ready"
+  echo "==> Deploying NGINX Gateway Fabric controller..."
+  kubectl apply -f "$ROOT_DIR/deployments/k8s/gateway/nginx-gateway-fabric.yaml"
+
+  echo "==> Waiting for cert generator job..."
+  kubectl -n nginx-gateway wait --for=condition=complete job/nginx-gateway-cert-generator --timeout=60s 2>/dev/null || true
+
+  echo "==> Waiting for gateway controller..."
+  kubectl -n nginx-gateway rollout status deployment/nginx-gateway --timeout=120s
+
+  echo "==> Gateway controller ready"
 }
 
 deploy() {
   echo "==> Deploying to Kind cluster..."
   create_secrets
-  deploy_ingress
+  deploy_gateway
   kubectl apply -k "$ROOT_DIR/deployments/k8s/"
   echo "==> Waiting for infrastructure..."
   kubectl -n "$NAMESPACE" rollout status statefulset/postgres --timeout=120s
@@ -112,13 +132,13 @@ status() {
   echo "==> Services:"
   kubectl -n "$NAMESPACE" get svc
   echo ""
-  echo "==> Ingress:"
-  kubectl -n "$NAMESPACE" get ingress
+  echo "==> Gateway:"
+  kubectl -n "$NAMESPACE" get gateway,httproute
   echo ""
-  echo "==> Ingress Controller:"
-  kubectl -n ingress-nginx get pods
+  echo "==> Gateway Controller:"
+  kubectl -n nginx-gateway get pods
   echo ""
-  echo "==> Access (via Ingress):"
+  echo "==> Access (via Gateway):"
   echo "    Web UI:       http://localhost"
   echo "    API:          http://localhost/v1/..."
   echo "    WebSocket:    ws://localhost/v1/stream/stt"
