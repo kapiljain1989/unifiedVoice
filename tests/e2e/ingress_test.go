@@ -52,7 +52,7 @@ func TestIngressCORS(t *testing.T) {
 		t.Run(path, func(t *testing.T) {
 			req, err := http.NewRequest("OPTIONS", "http://localhost"+path, nil)
 			require.NoError(t, err)
-			req.Header.Set("Origin", "http://example.com")
+			req.Header.Set("Origin", "http://localhost:3000")
 			req.Header.Set("Access-Control-Request-Method", "POST")
 			req.Header.Set("Access-Control-Request-Headers", "Authorization, Content-Type")
 
@@ -61,7 +61,9 @@ func TestIngressCORS(t *testing.T) {
 			defer resp.Body.Close()
 
 			assert.Equal(t, 204, resp.StatusCode, "CORS preflight should return 204")
-			assert.Equal(t, "*", resp.Header.Get("Access-Control-Allow-Origin"))
+			allowOrigin := resp.Header.Get("Access-Control-Allow-Origin")
+			assert.True(t, allowOrigin == "http://localhost:3000" || allowOrigin == "*",
+				"CORS should allow localhost origin, got: %s", allowOrigin)
 			assert.Contains(t, resp.Header.Get("Access-Control-Allow-Methods"), "POST")
 			assert.Contains(t, resp.Header.Get("Access-Control-Allow-Headers"), "Authorization")
 			assert.Contains(t, resp.Header.Get("Access-Control-Expose-Headers"), "X-Request-Id")

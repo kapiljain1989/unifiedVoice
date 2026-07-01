@@ -368,6 +368,8 @@ spec:
           volumeMounts:
             - name: config
               mountPath: /etc/config
+            - name: tmp
+              mountPath: /tmp
           resources:
             requests:
               memory: "128Mi"
@@ -385,6 +387,8 @@ spec:
         - name: config
           configMap:
             name: preprocessing-config
+        - name: tmp
+          emptyDir: {}
 ---
 apiVersion: v1
 kind: Service
@@ -1532,6 +1536,8 @@ spec:
             - name: jwt-keys
               mountPath: /keys
               readOnly: true
+            - name: tmp
+              mountPath: /tmp
           resources:
             requests:
               memory: "128Mi"
@@ -1555,6 +1561,8 @@ spec:
         - name: jwt-keys
           secret:
             secretName: jwt-keys
+        - name: tmp
+          emptyDir: {}
 ---
 apiVersion: v1
 kind: Service

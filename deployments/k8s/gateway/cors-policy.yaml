@@ -9,7 +9,7 @@ spec:
       kind: Gateway
       name: unifiedvoice-gateway
   snippets:
-    - context: http.server
+    - context: http
       value: |
         map $http_origin $cors_origin {
             default "";
