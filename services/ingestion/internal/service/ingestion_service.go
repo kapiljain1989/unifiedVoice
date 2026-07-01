@@ -119,6 +119,14 @@ func (s *ingestionService) UploadFile(ctx context.Context, req UploadRequest) (*
 	logger.Info("file uploaded to storage", zap.String("job_id", jobID), zap.String("path", objectPath))
 
 	now := time.Now()
+
+	// Set retention days (default to 90 if not specified)
+	retentionDays := req.RetentionDays
+	if retentionDays <= 0 {
+		retentionDays = 90
+	}
+	expiresAt := now.AddDate(0, 0, retentionDays)
+
 	job := &domain.Job{
 		ID:             jobID,
 		TenantID:       req.TenantID,
@@ -134,6 +142,8 @@ func (s *ingestionService) UploadFile(ctx context.Context, req UploadRequest) (*
 		PipelineConfig: pipelineCfg,
 		CallbackURL:    req.CallbackURL,
 		CustomMetadata: req.Metadata,
+		RetentionDays:  retentionDays,
+		ExpiresAt:      &expiresAt,
 		CreatedAt:      now,
 		UpdatedAt:      now,
 	}
@@ -178,6 +188,8 @@ func (s *ingestionService) UploadFile(ctx context.Context, req UploadRequest) (*
 		Priority:      string(priority),
 		Provider:      provider,
 		Language:      language,
+		RetentionDays: retentionDays,
+		ExpiresAt:     &expiresAt,
 		CreatedAt:     now,
 	}, nil
 }

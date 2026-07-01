@@ -33,13 +33,13 @@ func (r *postgresUserRepo) Create(ctx context.Context, user *domain.User) error 
 
 func (r *postgresUserRepo) GetByID(ctx context.Context, userID string) (*domain.User, error) {
 	query := `
-		SELECT user_id, email, password_hash, full_name, status, mfa_enabled, created_at, updated_at
+		SELECT user_id, email, password_hash, full_name, status, mfa_enabled, COALESCE(mfa_secret, ''), created_at, updated_at
 		FROM users WHERE user_id = $1`
 
 	user := &domain.User{}
 	err := r.pool.QueryRow(ctx, query, userID).Scan(
 		&user.UserID, &user.Email, &user.PasswordHash, &user.FullName,
-		&user.Status, &user.MFAEnabled, &user.CreatedAt, &user.UpdatedAt,
+		&user.Status, &user.MFAEnabled, &user.MFASecret, &user.CreatedAt, &user.UpdatedAt,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -52,13 +52,13 @@ func (r *postgresUserRepo) GetByID(ctx context.Context, userID string) (*domain.
 
 func (r *postgresUserRepo) GetByEmail(ctx context.Context, email string) (*domain.User, error) {
 	query := `
-		SELECT user_id, email, password_hash, full_name, status, mfa_enabled, created_at, updated_at
+		SELECT user_id, email, password_hash, full_name, status, mfa_enabled, COALESCE(mfa_secret, ''), created_at, updated_at
 		FROM users WHERE email = $1`
 
 	user := &domain.User{}
 	err := r.pool.QueryRow(ctx, query, email).Scan(
 		&user.UserID, &user.Email, &user.PasswordHash, &user.FullName,
-		&user.Status, &user.MFAEnabled, &user.CreatedAt, &user.UpdatedAt,
+		&user.Status, &user.MFAEnabled, &user.MFASecret, &user.CreatedAt, &user.UpdatedAt,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -72,11 +72,11 @@ func (r *postgresUserRepo) GetByEmail(ctx context.Context, email string) (*domai
 func (r *postgresUserRepo) Update(ctx context.Context, user *domain.User) error {
 	query := `
 		UPDATE users
-		SET full_name = $2, password_hash = $3, status = $4, mfa_enabled = $5
+		SET full_name = $2, password_hash = $3, status = $4, mfa_enabled = $5, mfa_secret = $6
 		WHERE user_id = $1`
 
 	ct, err := r.pool.Exec(ctx, query,
-		user.UserID, user.FullName, user.PasswordHash, user.Status, user.MFAEnabled,
+		user.UserID, user.FullName, user.PasswordHash, user.Status, user.MFAEnabled, user.MFASecret,
 	)
 	if err != nil {
 		return err

@@ -22,11 +22,24 @@ type RegisterResponse struct {
 type LoginRequest struct {
 	Email    string `json:"email" binding:"required,email"`
 	Password string `json:"password" binding:"required"`
+	MFACode  string `json:"mfa_code,omitempty"`
 }
 
 type LoginResponse struct {
-	TokenPair *domain.TokenPair `json:"token_pair"`
-	User      *domain.User      `json:"user"`
+	TokenPair   *domain.TokenPair `json:"token_pair,omitempty"`
+	User        *domain.User      `json:"user,omitempty"`
+	MFARequired bool              `json:"mfa_required,omitempty"`
+}
+
+type MFASetupResponse struct {
+	Secret         string `json:"secret"`
+	ProvisioningURL string `json:"provisioning_url"`
+}
+
+type MFAService interface {
+	SetupMFA(ctx context.Context, userID string) (*MFASetupResponse, error)
+	VerifyAndEnableMFA(ctx context.Context, userID, code string) error
+	DisableMFA(ctx context.Context, userID, code string) error
 }
 
 // AuthService defines authentication business logic.

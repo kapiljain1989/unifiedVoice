@@ -6,7 +6,7 @@ ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 KIND_CLUSTER_NAME="unifiedvoice"
 NAMESPACE="unifiedvoice"
 
-SERVICES=(auth storage-svc ingestion orchestrator preprocessing stt-engine transcript langdetect diarization translation notification streaming-stt billing analytics admin tts agent-engine)
+SERVICES=(auth storage-svc ingestion orchestrator preprocessing stt-engine transcript langdetect diarization translation notification streaming-stt billing analytics admin tts agent-engine voice-gateway)
 
 usage() {
   echo "Usage: $0 {up|down|deploy|load-images|create-secrets|status|logs}"
@@ -49,6 +49,7 @@ docker_build() {
     --build-arg API_TTS_URL=http://tts:8095 \
     --build-arg API_ENRICHMENT_URL=http://llm-enrichment:8096 \
     --build-arg API_AGENT_ENGINE_URL=http://agent-engine:8097 \
+    --build-arg API_VOICE_GATEWAY_URL=http://voice-gateway:8080 \
     "$ROOT_DIR/web"
 }
 
@@ -80,6 +81,22 @@ create_secrets() {
     --namespace "$NAMESPACE" \
     --from-file=jwt-private.pem="$ROOT_DIR/.keys/jwt-private.pem" \
     --from-file=jwt-public.pem="$ROOT_DIR/.keys/jwt-public.pem" \
+    --dry-run=client -o yaml | kubectl apply -f -
+
+  echo "    Creating voice-gateway-secrets..."
+  # Generate a service token for gateway→agent-engine auth using the JWT private key
+  if [ -f "$ROOT_DIR/.keys/jwt-private.pem" ]; then
+    SERVICE_TOKEN=$(go run "$ROOT_DIR/scripts/gen-service-token.go" \
+      "$ROOT_DIR/.keys/jwt-private.pem" "voice-gateway" 2>/dev/null || echo "")
+    if [ -z "$SERVICE_TOKEN" ]; then
+      SERVICE_TOKEN="dev-service-token-placeholder"
+    fi
+  else
+    SERVICE_TOKEN="dev-service-token-placeholder"
+  fi
+  kubectl create secret generic voice-gateway-secrets \
+    --namespace "$NAMESPACE" \
+    --from-literal=agent-engine-service-token="$SERVICE_TOKEN" \
     --dry-run=client -o yaml | kubectl apply -f -
 }
 

@@ -19,4 +19,5 @@ resources:
   - httproute-grafana.yaml
   - httproute-prometheus.yaml
   - client-settings-ingestion.yaml
+  - httproute-voice-gateway.yaml
   - cors-policy.yaml

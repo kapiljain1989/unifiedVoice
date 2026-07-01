@@ -17,6 +17,7 @@ import (
 	"github.com/unifiedvoice/pkg/database"
 	"github.com/unifiedvoice/pkg/grpcutil"
 	"github.com/unifiedvoice/pkg/health"
+	"github.com/unifiedvoice/pkg/httputil"
 	"github.com/unifiedvoice/pkg/observability"
 	storagev1 "github.com/unifiedvoice/proto/gen/storage/v1"
 	"github.com/unifiedvoice/services/tts/internal/consumer"
@@ -143,6 +144,7 @@ func main() {
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
 	router.Use(gin.Recovery())
+	router.Use(httputil.SecurityHeadersMiddleware())
 	metrics := observability.NewStandardMetrics("tts")
 	router.Use(observability.MetricsMiddleware(metrics))
 	observability.RegisterMetricsHandler(router)

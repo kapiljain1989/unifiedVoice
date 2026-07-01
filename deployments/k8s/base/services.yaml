@@ -27,6 +27,14 @@ spec:
           imagePullPolicy: Never
           ports:
             - containerPort: 8081
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
           env:
             - name: AUTH_CONFIG_PATH
               value: /etc/config/config.yaml
@@ -102,6 +110,14 @@ spec:
           imagePullPolicy: Never
           ports:
             - containerPort: 9050
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
           env:
             - name: STORAGE_CONFIG_PATH
               value: /etc/config/config.yaml
@@ -169,6 +185,14 @@ spec:
           imagePullPolicy: Never
           ports:
             - containerPort: 8082
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
           env:
             - name: INGESTION_CONFIG_PATH
               value: /etc/config/config.yaml
@@ -247,6 +271,14 @@ spec:
           imagePullPolicy: Never
           ports:
             - containerPort: 8083
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
           env:
             - name: ORCHESTRATOR_CONFIG_PATH
               value: /etc/config/config.yaml
@@ -322,6 +354,14 @@ spec:
           imagePullPolicy: Never
           ports:
             - containerPort: 8084
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
           env:
             - name: PREPROCESSING_CONFIG_PATH
               value: /etc/config/config.yaml
@@ -387,6 +427,14 @@ spec:
           imagePullPolicy: Never
           ports:
             - containerPort: 8085
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
           env:
             - name: STT_CONFIG_PATH
               value: /etc/config/config.yaml
@@ -457,6 +505,14 @@ spec:
           imagePullPolicy: Never
           ports:
             - containerPort: 8086
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
           env:
             - name: TRANSCRIPT_CONFIG_PATH
               value: /etc/config/config.yaml
@@ -532,6 +588,14 @@ spec:
           imagePullPolicy: Never
           ports:
             - containerPort: 8087
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
           env:
             - name: LANGDETECT_CONFIG_PATH
               value: /etc/config/config.yaml
@@ -600,6 +664,14 @@ spec:
           imagePullPolicy: Never
           ports:
             - containerPort: 8088
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
           env:
             - name: DIARIZATION_CONFIG_PATH
               value: /etc/config/config.yaml
@@ -670,6 +742,14 @@ spec:
           imagePullPolicy: Never
           ports:
             - containerPort: 8089
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
           env:
             - name: TRANSLATION_CONFIG_PATH
               value: /etc/config/config.yaml
@@ -740,6 +820,14 @@ spec:
           imagePullPolicy: Never
           ports:
             - containerPort: 8090
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
           env:
             - name: NOTIFICATION_CONFIG_PATH
               value: /etc/config/config.yaml
@@ -815,6 +903,14 @@ spec:
           imagePullPolicy: Never
           ports:
             - containerPort: 8091
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
           env:
             - name: STREAMING_STT_CONFIG_PATH
               value: /etc/config/config.yaml
@@ -893,6 +989,14 @@ spec:
           imagePullPolicy: Never
           ports:
             - containerPort: 8092
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
           env:
             - name: BILLING_CONFIG_PATH
               value: /etc/config/config.yaml
@@ -970,6 +1074,14 @@ spec:
           imagePullPolicy: Never
           ports:
             - containerPort: 8093
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
           env:
             - name: ANALYTICS_CONFIG_PATH
               value: /etc/config/config.yaml
@@ -1044,6 +1156,14 @@ spec:
           imagePullPolicy: Never
           ports:
             - containerPort: 8094
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
           env:
             - name: ADMIN_CONFIG_PATH
               value: /etc/config/config.yaml
@@ -1121,6 +1241,14 @@ spec:
           imagePullPolicy: Never
           ports:
             - containerPort: 8095
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
           env:
             - name: TTS_CONFIG_PATH
               value: /etc/config/config.yaml
@@ -1198,6 +1326,14 @@ spec:
           imagePullPolicy: Never
           ports:
             - containerPort: 8096
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
           env:
             - name: LLM_ENRICHMENT_CONFIG_PATH
               value: /etc/config/config.yaml
@@ -1272,6 +1408,14 @@ spec:
           imagePullPolicy: Never
           ports:
             - containerPort: 8097
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
           env:
             - name: AGENT_ENGINE_CONFIG_PATH
               value: /etc/config/config.yaml
@@ -1315,4 +1459,121 @@ spec:
   ports:
     - port: 8097
       targetPort: 8097
+  type: ClusterIP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: voice-gateway
+  namespace: unifiedvoice
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: voice-gateway
+  template:
+    metadata:
+      labels:
+        app: voice-gateway
+    spec:
+      initContainers:
+        - name: wait-postgres
+          image: postgres:16-alpine
+          command: ['sh', '-c', 'until pg_isready -h postgres -U unifiedvoice; do sleep 2; done']
+      containers:
+        - name: voice-gateway
+          image: unifiedvoice/voice-gateway:latest
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8080
+            - containerPort: 5060
+              protocol: UDP
+              hostPort: 5060
+            - containerPort: 5060
+              protocol: TCP
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: VOICEAGENT_MODE
+              value: standalone
+            - name: LISTEN_ADDR
+              value: ":8080"
+            - name: SIP_LISTEN_ADDR
+              value: ":5060"
+            - name: DATABASE_URL
+              value: "postgres://unifiedvoice:dev_password@postgres:5432/unifiedvoice_voice_gateway?sslmode=disable"
+            - name: STT_URL
+              value: "http://whisper:8000/v1/audio/transcriptions"
+            - name: TTS_URL
+              value: "http://piper-tts:5000"
+            - name: REDIS_URL
+              value: "redis://redis:6379/1"
+            - name: AGENT_ENGINE_URL
+              value: "http://agent-engine:8097"
+            - name: UNIFIED_VOICE_AUTH
+              value: "true"
+            - name: JWT_PUBLIC_KEY_PATH
+              value: "/keys/jwt-public.pem"
+            - name: ROUTE_PREFIX
+              value: "/v1/gateway"
+            - name: AGENT_ENGINE_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: voice-gateway-secrets
+                  key: agent-engine-service-token
+                  optional: true
+          volumeMounts:
+            - name: jwt-keys
+              mountPath: /keys
+              readOnly: true
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+          readinessProbe:
+            httpGet:
+              path: /v1/gateway/healthz
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /v1/gateway/healthz
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 10
+      volumes:
+        - name: jwt-keys
+          secret:
+            secretName: jwt-keys
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: voice-gateway
+  namespace: unifiedvoice
+spec:
+  selector:
+    app: voice-gateway
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+    - name: sip-udp
+      port: 5060
+      targetPort: 5060
+      protocol: UDP
+    - name: sip-tcp
+      port: 5060
+      targetPort: 5060
+      protocol: TCP
   type: ClusterIP

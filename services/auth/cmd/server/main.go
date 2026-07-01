@@ -12,11 +12,14 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
+	"github.com/unifiedvoice/pkg/audit"
 	pkgauth "github.com/unifiedvoice/pkg/auth"
 	"github.com/unifiedvoice/pkg/cache"
 	pkgconfig "github.com/unifiedvoice/pkg/config"
 	"github.com/unifiedvoice/pkg/database"
 	"github.com/unifiedvoice/pkg/health"
+	"github.com/unifiedvoice/pkg/httputil"
+	"github.com/unifiedvoice/pkg/kafka"
 	"github.com/unifiedvoice/pkg/observability"
 	"github.com/unifiedvoice/services/auth/internal/handler"
 	"github.com/unifiedvoice/services/auth/internal/repository"
@@ -37,6 +40,9 @@ type Config struct {
 		Issuer         string `mapstructure:"issuer"`
 		Audience       string `mapstructure:"audience"`
 	} `mapstructure:"jwt"`
+	Kafka struct {
+		Brokers []string `mapstructure:"brokers"`
+	} `mapstructure:"kafka"`
 	AgentEngine struct {
 		URL string `mapstructure:"url"`
 	} `mapstructure:"agent_engine"`
@@ -135,13 +141,25 @@ func main() {
 		userRepo, orgRepo, memberRepo, tokenRepo, attemptRepo,
 		jwtIssuer, jwtValidator, ragflowProvisioner,
 	)
-	userService := service.NewUserService(userRepo, orgRepo)
+	userService := service.NewUserService(userRepo, orgRepo, tokenRepo)
 	apiKeyService := service.NewAPIKeyService(apiKeyRepo, memberRepo, userRepo, orgRepo)
 	apiKeyValidator := service.NewAPIKeyValidator(apiKeyRepo, memberRepo, userRepo, orgRepo)
-	memberService := service.NewOrgMemberService(memberRepo, userRepo)
+	memberService := service.NewOrgMemberService(memberRepo, userRepo, tokenRepo)
+	mfaService := service.NewMFAService(userRepo, tokenRepo)
+
+	// Audit logging
+	var auditProducer *kafka.Producer
+	if len(cfg.Kafka.Brokers) > 0 {
+		auditProducer = kafka.NewProducer(kafka.ProducerConfig{
+			Brokers: cfg.Kafka.Brokers,
+			Topic:   "audit.events",
+		})
+	}
+	auditLogger := audit.NewLogger(pool, auditProducer, logger)
+	defer auditLogger.Close()
 
 	// Handler layer — depends on service interfaces (Dependency Inversion)
-	httpHandler := handler.NewHTTPHandler(authService, userService, apiKeyService, memberService)
+	httpHandler := handler.NewHTTPHandler(authService, userService, apiKeyService, memberService, mfaService, auditLogger, redisCache)
 
 	// Health checks
 	healthRegistry := health.NewRegistry()
@@ -154,6 +172,7 @@ func main() {
 	}
 	router := gin.New()
 	router.Use(gin.Recovery())
+	router.Use(httputil.SecurityHeadersMiddleware())
 	metrics := observability.NewStandardMetrics("auth")
 	router.Use(observability.MetricsMiddleware(metrics))
 	observability.RegisterMetricsHandler(router)

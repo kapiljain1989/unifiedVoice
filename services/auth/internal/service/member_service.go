@@ -24,10 +24,11 @@ var invitableRoles = map[string]bool{
 type orgMemberServiceImpl struct {
 	memberRepo repository.OrgMemberRepository
 	userRepo   repository.UserRepository
+	tokenRepo  repository.RefreshTokenRepository
 }
 
-func NewOrgMemberService(memberRepo repository.OrgMemberRepository, userRepo repository.UserRepository) OrgMemberService {
-	return &orgMemberServiceImpl{memberRepo: memberRepo, userRepo: userRepo}
+func NewOrgMemberService(memberRepo repository.OrgMemberRepository, userRepo repository.UserRepository, tokenRepo repository.RefreshTokenRepository) OrgMemberService {
+	return &orgMemberServiceImpl{memberRepo: memberRepo, userRepo: userRepo, tokenRepo: tokenRepo}
 }
 
 func (s *orgMemberServiceImpl) InviteMember(ctx context.Context, orgID, email, role string) (*MemberResponse, error) {
@@ -112,7 +113,11 @@ func (s *orgMemberServiceImpl) UpdateMemberRole(ctx context.Context, orgID, targ
 		}
 	}
 
-	return s.memberRepo.UpdateRole(ctx, targetUserID, orgID, role)
+	if err := s.memberRepo.UpdateRole(ctx, targetUserID, orgID, role); err != nil {
+		return err
+	}
+	_ = s.tokenRepo.RevokeAllForUser(ctx, targetUserID)
+	return nil
 }
 
 func (s *orgMemberServiceImpl) RemoveMember(ctx context.Context, orgID, targetUserID string) error {
@@ -131,5 +136,9 @@ func (s *orgMemberServiceImpl) RemoveMember(ctx context.Context, orgID, targetUs
 		}
 	}
 
-	return s.memberRepo.Remove(ctx, targetUserID, orgID)
+	if err := s.memberRepo.Remove(ctx, targetUserID, orgID); err != nil {
+		return err
+	}
+	_ = s.tokenRepo.RevokeAllForUser(ctx, targetUserID)
+	return nil
 }

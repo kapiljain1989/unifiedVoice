@@ -31,18 +31,21 @@ type UploadRequest struct {
 	TranslationTargets []string
 	CallbackURL        string
 	Metadata           map[string]string
+	RetentionDays      int
 }
 
 type UploadResponse struct {
-	JobID         string    `json:"job_id"`
-	Status        string    `json:"status"`
-	FileName      string    `json:"file_name"`
-	FileSizeBytes int64     `json:"file_size_bytes"`
-	Pipeline      string    `json:"pipeline"`
-	Priority      string    `json:"priority"`
-	Provider      string    `json:"provider"`
-	Language      string    `json:"language"`
-	CreatedAt     time.Time `json:"created_at"`
+	JobID         string     `json:"job_id"`
+	Status        string     `json:"status"`
+	FileName      string     `json:"file_name"`
+	FileSizeBytes int64      `json:"file_size_bytes"`
+	Pipeline      string     `json:"pipeline"`
+	Priority      string     `json:"priority"`
+	Provider      string     `json:"provider"`
+	Language      string     `json:"language"`
+	RetentionDays int        `json:"retention_days"`
+	ExpiresAt     *time.Time `json:"expires_at,omitempty"`
+	CreatedAt     time.Time  `json:"created_at"`
 }
 
 type ListFilter struct {

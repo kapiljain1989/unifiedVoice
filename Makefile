@@ -1,8 +1,8 @@
 .PHONY: setup dev dev-down migrate build test lint clean proto docker-build \
        docker-build-all kind-up kind-down kind-deploy kind-status kind-logs kind-test kind-test-scale seed
 
-SERVICES := auth ingestion orchestrator transcript notification billing analytics admin tts llm-enrichment agent-engine
-ALL_SERVICES := auth storage-svc ingestion orchestrator preprocessing stt-engine transcript langdetect diarization translation notification streaming-stt billing analytics admin tts llm-enrichment agent-engine
+SERVICES := auth ingestion orchestrator transcript notification billing analytics admin tts llm-enrichment agent-engine voice-gateway
+ALL_SERVICES := auth storage-svc ingestion orchestrator preprocessing stt-engine transcript langdetect diarization translation notification streaming-stt billing analytics admin tts llm-enrichment agent-engine voice-gateway
 
 # ──────────────────────────────────────────────────────────
 # Dev environment
@@ -114,6 +114,9 @@ run-llm-enrichment:
 run-agent-engine:
 	go run ./services/agent-engine/cmd/server
 
+run-voice-gateway:
+	go run ./services/voice-gateway
+
 run-docs:
 	@echo "API docs at http://localhost:8090"
 	DOCS_DIR=$(CURDIR)/docs/api go run github.com/unifiedvoice/cmd/docs
@@ -202,6 +205,7 @@ docker-build-web:
 		--build-arg API_ADMIN_URL=http://admin:8094 \
 		--build-arg API_TTS_URL=http://tts:8095 \
 		--build-arg API_AGENT_ENGINE_URL=http://agent-engine:8097 \
+		--build-arg API_VOICE_GATEWAY_URL=http://voice-gateway:8080 \
 		./web
 
 docker-build-piper:
@@ -253,6 +257,7 @@ kind-test:
 	@kubectl port-forward svc/llm-enrichment 8096:8096 -n unifiedvoice &>/dev/null &
 	@kubectl port-forward svc/agent-engine 8097:8097 -n unifiedvoice &>/dev/null &
 	@kubectl port-forward svc/ragflow 9380:9380 -n unifiedvoice &>/dev/null &
+	@kubectl port-forward svc/voice-gateway 8080:8080 -n unifiedvoice &>/dev/null &
 	@sleep 3
 	@echo "Seeding RAGFlow test data..."
 	@kubectl exec deploy/mysql -n unifiedvoice -- mysql -uroot -pragflow_root rag_flow -e " \

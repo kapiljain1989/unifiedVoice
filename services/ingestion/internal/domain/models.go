@@ -50,6 +50,8 @@ type Job struct {
 	CustomMetadata map[string]string `json:"metadata,omitempty" db:"custom_metadata"`
 	ErrorMessage   string            `json:"error_message,omitempty" db:"error_message"`
 	TranscriptID   string            `json:"transcript_id,omitempty" db:"transcript_id"`
+	RetentionDays  int               `json:"retention_days" db:"retention_days"`
+	ExpiresAt      *time.Time        `json:"expires_at,omitempty" db:"expires_at"`
 	CreatedAt      time.Time         `json:"created_at" db:"created_at"`
 	UpdatedAt      time.Time         `json:"updated_at" db:"updated_at"`
 }

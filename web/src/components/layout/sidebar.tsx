@@ -17,6 +17,9 @@ import {
   Volume2,
   Bot,
   Database,
+  Headset,
+  Eye,
+  PhoneCall,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -30,6 +33,9 @@ const navItems = [
   { label: "Live", href: "/live", icon: Mic },
   { label: "TTS", href: "/tts", icon: Volume2 },
   { label: "Agents", href: "/agents", icon: Bot },
+  { label: "Console", href: "/console", icon: Headset },
+  { label: "Supervisor", href: "/supervisor", icon: Eye },
+  { label: "Calls", href: "/calls", icon: PhoneCall },
   { label: "Knowledge", href: "/knowledge", icon: Database },
   { label: "Analytics", href: "/analytics", icon: BarChart3 },
   { label: "Admin", href: "/admin", icon: Shield },

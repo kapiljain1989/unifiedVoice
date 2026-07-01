@@ -5,9 +5,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
+	"github.com/pquerna/otp/totp"
 	"go.uber.org/zap"
 	"golang.org/x/crypto/bcrypt"
 
@@ -19,11 +22,44 @@ import (
 )
 
 const (
-	maxLoginAttempts = 5
-	lockoutDuration  = 15 * time.Minute
-	accessTokenTTL   = 15 * time.Minute
-	refreshTokenTTL  = 7 * 24 * time.Hour
+	maxLoginAttempts   = 5
+	lockoutDuration    = 15 * time.Minute
+	accessTokenTTL     = 15 * time.Minute
+	refreshTokenTTL    = 7 * 24 * time.Hour
+	minPasswordLength  = 12
 )
+
+var commonPasswords = map[string]bool{
+	"password1234": true, "123456789012": true, "qwertyuiop12": true,
+	"admin1234567": true, "letmein12345": true, "welcome12345": true,
+	"password1!ab": true, "changeme1234": true, "iloveyou1234": true,
+}
+
+func validatePasswordComplexity(password string) error {
+	if len(password) < minPasswordLength {
+		return apperrors.InvalidInput(fmt.Sprintf("password must be at least %d characters", minPasswordLength))
+	}
+	var hasUpper, hasLower, hasDigit, hasSpecial bool
+	for _, c := range password {
+		switch {
+		case unicode.IsUpper(c):
+			hasUpper = true
+		case unicode.IsLower(c):
+			hasLower = true
+		case unicode.IsDigit(c):
+			hasDigit = true
+		case unicode.IsPunct(c) || unicode.IsSymbol(c):
+			hasSpecial = true
+		}
+	}
+	if !hasUpper || !hasLower || !hasDigit || !hasSpecial {
+		return apperrors.InvalidInput("password must contain uppercase, lowercase, digit, and special character")
+	}
+	if commonPasswords[strings.ToLower(password)] {
+		return apperrors.InvalidInput("password is too common")
+	}
+	return nil
+}
 
 // authServiceImpl implements AuthService.
 // All dependencies are injected via constructor (Dependency Inversion).
@@ -66,6 +102,10 @@ func (s *authServiceImpl) Register(ctx context.Context, req RegisterRequest) (*R
 	existing, _ := s.userRepo.GetByEmail(ctx, req.Email)
 	if existing != nil {
 		return nil, apperrors.Conflict("email already registered")
+	}
+
+	if err := validatePasswordComplexity(req.Password); err != nil {
+		return nil, err
 	}
 
 	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
@@ -161,6 +201,15 @@ func (s *authServiceImpl) Login(ctx context.Context, req LoginRequest, ipAddress
 	}
 
 	s.recordAttempt(ctx, req.Email, ipAddress, userAgent, true)
+
+	if user.MFAEnabled {
+		if req.MFACode == "" {
+			return &LoginResponse{MFARequired: true}, nil
+		}
+		if !totp.Validate(req.MFACode, user.MFASecret) {
+			return nil, apperrors.Unauthorized("invalid MFA code")
+		}
+	}
 
 	member, err := s.findUserMembership(ctx, user.UserID)
 	if err != nil {

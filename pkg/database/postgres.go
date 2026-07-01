@@ -15,6 +15,7 @@ type Config struct {
 	Database    string        `mapstructure:"database"`
 	User        string        `mapstructure:"user"`
 	Password    string        `mapstructure:"password"`
+	SSLMode     string        `mapstructure:"ssl_mode"`
 	MaxConns    int32         `mapstructure:"max_conns"`
 	MinConns    int32         `mapstructure:"min_conns"`
 	MaxConnLife time.Duration `mapstructure:"max_conn_life"`
@@ -22,8 +23,12 @@ type Config struct {
 }
 
 func (c Config) DSN() string {
-	return fmt.Sprintf("postgres://%s:%s@%s:%d/%s?sslmode=disable",
-		c.User, c.Password, c.Host, c.Port, c.Database)
+	sslMode := c.SSLMode
+	if sslMode == "" {
+		sslMode = "prefer"
+	}
+	return fmt.Sprintf("postgres://%s:%s@%s:%d/%s?sslmode=%s",
+		c.User, c.Password, c.Host, c.Port, c.Database, sslMode)
 }
 
 func (c Config) withDefaults() Config {

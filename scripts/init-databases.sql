@@ -12,6 +12,7 @@ CREATE DATABASE unifiedvoice_admin;
 CREATE DATABASE unifiedvoice_tts;
 CREATE DATABASE unifiedvoice_enrichment;
 CREATE DATABASE unifiedvoice_agent_engine;
+CREATE DATABASE unifiedvoice_voice_gateway;
 
 -- The default database (unifiedvoice_auth) is already created by POSTGRES_DB env var.
 
@@ -125,6 +126,15 @@ END;
 $$ LANGUAGE plpgsql;
 
 \c unifiedvoice_agent_engine
+CREATE OR REPLACE FUNCTION update_updated_at()
+RETURNS TRIGGER AS $$
+BEGIN
+    NEW.updated_at = NOW();
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+\c unifiedvoice_voice_gateway
 CREATE OR REPLACE FUNCTION update_updated_at()
 RETURNS TRIGGER AS $$
 BEGIN

@@ -128,6 +128,7 @@ func main() {
 	}
 	router := gin.New()
 	router.Use(gin.Recovery())
+	router.Use(httputil.SecurityHeadersMiddleware())
 	metrics := observability.NewStandardMetrics("transcript")
 	router.Use(observability.MetricsMiddleware(metrics))
 	observability.RegisterMetricsHandler(router)

@@ -16,6 +16,7 @@ import (
 	pkgconfig "github.com/unifiedvoice/pkg/config"
 	"github.com/unifiedvoice/pkg/database"
 	"github.com/unifiedvoice/pkg/health"
+	"github.com/unifiedvoice/pkg/httputil"
 	pkgkafka "github.com/unifiedvoice/pkg/kafka"
 	"github.com/unifiedvoice/pkg/observability"
 	"github.com/unifiedvoice/services/billing/internal/consumer"
@@ -111,6 +112,7 @@ func main() {
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
 	router.Use(gin.Recovery())
+	router.Use(httputil.SecurityHeadersMiddleware())
 	metrics := observability.NewStandardMetrics("billing")
 	router.Use(observability.MetricsMiddleware(metrics))
 	observability.RegisterMetricsHandler(router)

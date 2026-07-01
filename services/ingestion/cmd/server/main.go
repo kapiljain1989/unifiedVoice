@@ -46,7 +46,11 @@ type Config struct {
 		Issuer        string `mapstructure:"issuer"`
 		Audience      string `mapstructure:"audience"`
 	} `mapstructure:"jwt"`
-	Bucket  string `mapstructure:"bucket"`
+	Bucket    string `mapstructure:"bucket"`
+	Retention struct {
+		JobDataTTLDays  int    `mapstructure:"job_data_ttl_days"`
+		CleanupInterval string `mapstructure:"cleanup_interval"`
+	} `mapstructure:"retention"`
 	Billing struct {
 		URL string `mapstructure:"url"`
 	} `mapstructure:"billing"`
@@ -159,6 +163,21 @@ func main() {
 	}
 	defer consumerCancel()
 
+	// Retention service (data cleanup for SOC 2 compliance)
+	retentionCfg := service.DefaultRetentionConfig()
+	if cfg.Retention.JobDataTTLDays > 0 {
+		retentionCfg.JobDataTTL = time.Duration(cfg.Retention.JobDataTTLDays) * 24 * time.Hour
+	}
+	if cfg.Retention.CleanupInterval != "" {
+		if d, err := time.ParseDuration(cfg.Retention.CleanupInterval); err == nil {
+			retentionCfg.CleanupInterval = d
+		}
+	}
+	retentionSvc := service.NewRetentionService(pool, retentionCfg, logger)
+	retentionCtx, retentionCancel := context.WithCancel(context.Background())
+	go retentionSvc.Start(retentionCtx)
+	defer retentionCancel()
+
 	// Health checks
 	healthRegistry := health.NewRegistry()
 	healthRegistry.Register(health.PostgresChecker(pool))
@@ -169,6 +188,7 @@ func main() {
 	}
 	router := gin.New()
 	router.Use(gin.Recovery())
+	router.Use(httputil.SecurityHeadersMiddleware())
 	metrics := observability.NewStandardMetrics("ingestion")
 	router.Use(observability.MetricsMiddleware(metrics))
 	observability.RegisterMetricsHandler(router)

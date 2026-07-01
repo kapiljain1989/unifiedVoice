@@ -16,6 +16,7 @@ import (
 	pkgconfig "github.com/unifiedvoice/pkg/config"
 	"github.com/unifiedvoice/pkg/database"
 	"github.com/unifiedvoice/pkg/health"
+	"github.com/unifiedvoice/pkg/httputil"
 	"github.com/unifiedvoice/pkg/observability"
 	"github.com/unifiedvoice/services/analytics/internal/consumer"
 	"github.com/unifiedvoice/services/analytics/internal/handler"
@@ -105,6 +106,7 @@ func main() {
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
 	router.Use(gin.Recovery())
+	router.Use(httputil.SecurityHeadersMiddleware())
 	metrics := observability.NewStandardMetrics("analytics")
 	router.Use(observability.MetricsMiddleware(metrics))
 	observability.RegisterMetricsHandler(router)

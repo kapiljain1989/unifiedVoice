@@ -16,5 +16,11 @@ nodes:
       - containerPort: 443
         hostPort: 443
         protocol: TCP
+      - containerPort: 5060
+        hostPort: 5060
+        protocol: UDP
+      - containerPort: 5060
+        hostPort: 5060
+        protocol: TCP
   - role: worker
   - role: worker

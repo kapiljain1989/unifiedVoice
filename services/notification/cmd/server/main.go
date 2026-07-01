@@ -16,6 +16,7 @@ import (
 	"github.com/unifiedvoice/pkg/auth"
 	"github.com/unifiedvoice/pkg/database"
 	"github.com/unifiedvoice/pkg/health"
+	"github.com/unifiedvoice/pkg/httputil"
 	"github.com/unifiedvoice/pkg/observability"
 	"github.com/unifiedvoice/services/notification/internal/consumer"
 	"github.com/unifiedvoice/services/notification/internal/handler"
@@ -121,6 +122,7 @@ func main() {
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
 	router.Use(gin.Recovery())
+	router.Use(httputil.SecurityHeadersMiddleware())
 	metrics := observability.NewStandardMetrics("notification")
 	router.Use(observability.MetricsMiddleware(metrics))
 	observability.RegisterMetricsHandler(router)

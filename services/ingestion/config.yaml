@@ -41,5 +41,9 @@ jwt:
 
 bucket: audio-raw
 
+retention:
+  job_data_ttl_days: 90
+  cleanup_interval: 24h
+
 billing:
   url: http://localhost:8092

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -20,8 +21,22 @@ var upgrader = websocket.Upgrader{
 	ReadBufferSize:  4096,
 	WriteBufferSize: 4096,
 	CheckOrigin: func(r *http.Request) bool {
-		return true
+		return checkWebSocketOrigin(r)
 	},
+}
+
+func checkWebSocketOrigin(r *http.Request) bool {
+	env := os.Getenv("CORS_ALLOWED_ORIGINS")
+	if env == "" {
+		return true
+	}
+	origin := r.Header.Get("Origin")
+	for _, o := range strings.Split(env, ",") {
+		if strings.EqualFold(strings.TrimSpace(o), origin) {
+			return true
+		}
+	}
+	return false
 }
 
 func RegisterRoutes(router *gin.Engine, svc service.StreamingSTTService, jwtValidator auth.TokenValidator) {

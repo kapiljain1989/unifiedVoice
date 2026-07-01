@@ -22,5 +22,6 @@ use (
 	./services/transcript
 	./services/translation
 	./services/tts
+	./services/voice-gateway
 	./tests/e2e
 )
