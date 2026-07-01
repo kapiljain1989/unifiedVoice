@@ -3,11 +3,13 @@ package provider
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -18,12 +20,15 @@ import (
 )
 
 type openAISTTHandle struct {
-	id         string
-	buf        *bytes.Buffer
-	mu         sync.Mutex
-	startedAt  time.Time
-	sampleRate int
-	language   string
+	id              string
+	buf             *bytes.Buffer
+	mu              sync.Mutex
+	startedAt       time.Time
+	sampleRate      int
+	language        string
+	hasSpeech       bool
+	silentChunks    int
+	lastChunkSpeech bool
 }
 
 func (h *openAISTTHandle) ID() string { return h.id }
@@ -64,23 +69,71 @@ func (p *OpenAISTTProvider) StartStream(_ context.Context, language string, samp
 	}, nil
 }
 
-func (p *OpenAISTTProvider) SendAudio(_ context.Context, handle STTStreamHandle, chunk []byte) (*STTPartialResult, *STTFinalResult, error) {
+func (p *OpenAISTTProvider) SendAudio(ctx context.Context, handle STTStreamHandle, chunk []byte) (*STTPartialResult, *STTFinalResult, error) {
 	h, ok := handle.(*openAISTTHandle)
 	if !ok {
 		return nil, nil, fmt.Errorf("invalid handle type")
 	}
 
+	isSpeech := detectSpeech(chunk)
+
 	h.mu.Lock()
 	h.buf.Write(chunk)
 	bufLen := h.buf.Len()
+
+	if isSpeech {
+		h.hasSpeech = true
+		h.silentChunks = 0
+		h.lastChunkSpeech = true
+	} else if h.hasSpeech {
+		h.silentChunks++
+	}
+
+	silenceThreshold := 15
+	shouldTranscribe := h.hasSpeech && h.silentChunks >= silenceThreshold
 	h.mu.Unlock()
 
+	if shouldTranscribe {
+		h.mu.Lock()
+		audioData := make([]byte, h.buf.Len())
+		copy(audioData, h.buf.Bytes())
+		h.buf.Reset()
+		h.hasSpeech = false
+		h.silentChunks = 0
+		h.lastChunkSpeech = false
+		h.mu.Unlock()
+
+		result, err := p.transcribe(ctx, audioData, h.language)
+		if err != nil {
+			p.logger.Error("transcription failed", zap.Error(err))
+			return nil, nil, nil
+		}
+		if result.Text == "" {
+			return nil, nil, nil
+		}
+		return nil, result, nil
+	}
+
 	bytesPerSecond := h.sampleRate * 2
-	if bufLen >= bytesPerSecond {
-		return &STTPartialResult{Text: "(processing...)", Confidence: 0.5}, nil, nil
+	if h.hasSpeech && bufLen >= bytesPerSecond {
+		return &STTPartialResult{Text: "(listening...)", Confidence: 0.5}, nil, nil
 	}
 
 	return nil, nil, nil
+}
+
+func detectSpeech(chunk []byte) bool {
+	if len(chunk) < 2 {
+		return false
+	}
+	var sumSquared int64
+	samples := len(chunk) / 2
+	for i := 0; i < len(chunk)-1; i += 2 {
+		sample := int16(chunk[i]) | int16(chunk[i+1])<<8
+		sumSquared += int64(sample) * int64(sample)
+	}
+	rms := sumSquared / int64(samples)
+	return rms > 500000
 }
 
 func (p *OpenAISTTProvider) EndStream(ctx context.Context, handle STTStreamHandle) (*STTFinalResult, error) {
@@ -118,21 +171,27 @@ func (p *OpenAISTTProvider) Close(handle STTStreamHandle) error {
 }
 
 func (p *OpenAISTTProvider) transcribe(ctx context.Context, audioData []byte, language string) (*STTFinalResult, error) {
+	wavData := pcmToWAV(audioData, 16000, 1, 16)
+
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 
-	part, err := writer.CreateFormFile("file", "audio.raw")
+	part, err := writer.CreateFormFile("file", "audio.wav")
 	if err != nil {
 		return nil, fmt.Errorf("creating form file: %w", err)
 	}
-	if _, err := part.Write(audioData); err != nil {
+	if _, err := part.Write(wavData); err != nil {
 		return nil, fmt.Errorf("writing audio data: %w", err)
 	}
 
 	_ = writer.WriteField("model", p.model)
 	_ = writer.WriteField("response_format", "json")
 	if language != "" {
-		_ = writer.WriteField("language", language)
+		lang := language
+		if idx := strings.IndexByte(lang, '-'); idx > 0 {
+			lang = lang[:idx]
+		}
+		_ = writer.WriteField("language", lang)
 	}
 	writer.Close()
 
@@ -165,4 +224,27 @@ func (p *OpenAISTTProvider) transcribe(ctx context.Context, audioData []byte, la
 		Text:       result.Text,
 		Confidence: 1.0,
 	}, nil
+}
+
+func pcmToWAV(pcm []byte, sampleRate, channels, bitsPerSample int) []byte {
+	dataSize := len(pcm)
+	byteRate := sampleRate * channels * bitsPerSample / 8
+	blockAlign := channels * bitsPerSample / 8
+
+	buf := &bytes.Buffer{}
+	buf.WriteString("RIFF")
+	binary.Write(buf, binary.LittleEndian, uint32(36+dataSize))
+	buf.WriteString("WAVE")
+	buf.WriteString("fmt ")
+	binary.Write(buf, binary.LittleEndian, uint32(16))
+	binary.Write(buf, binary.LittleEndian, uint16(1))
+	binary.Write(buf, binary.LittleEndian, uint16(channels))
+	binary.Write(buf, binary.LittleEndian, uint32(sampleRate))
+	binary.Write(buf, binary.LittleEndian, uint32(byteRate))
+	binary.Write(buf, binary.LittleEndian, uint16(blockAlign))
+	binary.Write(buf, binary.LittleEndian, uint16(bitsPerSample))
+	buf.WriteString("data")
+	binary.Write(buf, binary.LittleEndian, uint32(dataSize))
+	buf.Write(pcm)
+	return buf.Bytes()
 }

@@ -15,6 +15,8 @@ const (
 	NodeHumanHandoff       NodeType = "humanHandoff"
 	NodeFunction           NodeType = "function"
 	NodeDatabase           NodeType = "database"
+	NodeWait               NodeType = "wait"
+	NodeText               NodeType = "text"
 )
 
 type EdgeType string
@@ -146,9 +148,19 @@ type FunctionConfig struct {
 }
 
 type DatabaseConfig struct {
-	CredentialID string `json:"credential_id"`
-	Mode         string `json:"mode"`
-	SavedQueryID string `json:"saved_query_id,omitempty"`
+	CredentialID string            `json:"credential_id"`
+	Mode         string            `json:"mode"`
+	SavedQueryID string            `json:"saved_query_id,omitempty"`
+	Params       map[string]string `json:"params,omitempty"`
+}
+
+type WaitConfig struct {
+	Duration float64 `json:"duration"`
+	Unit     string  `json:"unit"`
+}
+
+type TextConfig struct {
+	Message string `json:"message"`
 }
 
 type ValidationError struct {

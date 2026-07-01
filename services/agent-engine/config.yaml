@@ -43,3 +43,9 @@ ragflow_mysql:
   dsn: "root:ragflow_root@tcp(localhost:3306)/rag_flow?parseTime=true"
 
 ragflow_base_url: "http://localhost:9380"
+
+llm:
+  provider: vertex-claude
+  project_id: ""
+  location: ""
+  model: ""

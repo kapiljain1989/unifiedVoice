@@ -1,18 +1,21 @@
 "use client";
 
-import { X, FlaskConical } from "lucide-react";
+import { useState, type KeyboardEvent } from "react";
+import { X, FlaskConical, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
 import { useAgentTest } from "@/hooks/use-agent-test";
 import { TestTranscript } from "./test-transcript";
 import { TestAudioControls } from "./test-audio-controls";
 
 interface TestPanelProps {
   agentId: string;
+  latestVersion?: number;
   onClose: () => void;
 }
 
-export function TestPanel({ agentId, onClose }: TestPanelProps) {
+export function TestPanel({ agentId, latestVersion, onClose }: TestPanelProps) {
   const {
     isConnected,
     isRecording,
@@ -23,11 +26,28 @@ export function TestPanel({ agentId, onClose }: TestPanelProps) {
     error,
     connect,
     disconnect,
-  } = useAgentTest(agentId);
+    sendText,
+  } = useAgentTest(agentId, latestVersion);
+
+  const [textInput, setTextInput] = useState("");
 
   const handleClose = () => {
     if (isConnected) disconnect();
     onClose();
+  };
+
+  const handleSend = () => {
+    const text = textInput.trim();
+    if (!text || !isConnected) return;
+    sendText(text);
+    setTextInput("");
+  };
+
+  const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      handleSend();
+    }
   };
 
   return (
@@ -62,11 +82,32 @@ export function TestPanel({ agentId, onClose }: TestPanelProps) {
 
       <TestTranscript transcript={transcript} />
 
+      {isConnected && (
+        <div className="flex items-center gap-1.5 border-t px-3 py-2">
+          <Input
+            value={textInput}
+            onChange={(e) => setTextInput(e.target.value)}
+            onKeyDown={handleKeyDown}
+            placeholder="Type a message..."
+            className="h-7 text-xs flex-1"
+          />
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            onClick={handleSend}
+            disabled={!textInput.trim()}
+          >
+            <Send className="h-3.5 w-3.5" />
+          </Button>
+        </div>
+      )}
+
       <TestAudioControls
         isConnected={isConnected}
         isRecording={isRecording}
         isSpeaking={isSpeaking}
-        onConnect={connect}
+        onConnect={() => connect(true)}
+        onConnectTextOnly={() => connect(false)}
         onDisconnect={disconnect}
       />
     </div>

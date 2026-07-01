@@ -18,6 +18,8 @@ import { ConversationMemoryConfig } from "./configs/conversation-memory-config";
 import { HumanHandoffConfig } from "./configs/human-handoff-config";
 import { FunctionConfig } from "./configs/function-config";
 import { DatabaseNodeConfig } from "./configs/database-config";
+import { WaitConfig } from "./configs/wait-config";
+import { TextConfig } from "./configs/text-config";
 
 const nodeTypeLabels: Record<string, string> = {
   voiceTrigger: "Voice Trigger",
@@ -32,6 +34,8 @@ const nodeTypeLabels: Record<string, string> = {
   humanHandoff: "Human Handoff",
   function: "Function",
   database: "Database",
+  wait: "Wait",
+  text: "Text Trigger",
 };
 
 export function NodeConfigPanel() {
@@ -79,6 +83,10 @@ export function NodeConfigPanel() {
         return <FunctionConfig config={config} onChange={handleConfigChange} />;
       case "database":
         return <DatabaseNodeConfig config={config} onChange={handleConfigChange} />;
+      case "wait":
+        return <WaitConfig config={config} onChange={handleConfigChange} />;
+      case "text":
+        return <TextConfig config={config} onChange={handleConfigChange} />;
       default:
         return <p className="text-xs text-muted-foreground">No configuration available.</p>;
     }

@@ -13,6 +13,7 @@ import (
 	"github.com/unifiedvoice/pkg/observability"
 	"github.com/unifiedvoice/services/agent-engine/internal/domain"
 	"github.com/unifiedvoice/services/agent-engine/internal/integration"
+	"github.com/unifiedvoice/services/agent-engine/internal/provider"
 	"github.com/unifiedvoice/services/agent-engine/internal/repository"
 )
 
@@ -72,6 +73,8 @@ type databaseService struct {
 	credSvc     CredentialService
 	queryRepo   repository.DatabaseQueryRepoInterface
 	historyRepo repository.QueryHistoryRepoInterface
+	llmProvider provider.LLMStreamingProvider
+	llmModel    string
 	logger      *zap.Logger
 }
 
@@ -79,11 +82,18 @@ func NewDatabaseService(
 	credSvc CredentialService,
 	queryRepo repository.DatabaseQueryRepoInterface,
 	historyRepo repository.QueryHistoryRepoInterface,
+	llm provider.LLMStreamingProvider,
+	model string,
 ) DatabaseService {
+	if model == "" {
+		model = "claude-sonnet-4@20250514"
+	}
 	return &databaseService{
 		credSvc:     credSvc,
 		queryRepo:   queryRepo,
 		historyRepo: historyRepo,
+		llmProvider: llm,
+		llmModel:    model,
 		logger:      observability.Logger().Named("database-svc"),
 	}
 }
@@ -92,6 +102,9 @@ func (s *databaseService) resolveClient(ctx context.Context, tenantID, credentia
 	cred, decrypted, err := s.credSvc.GetDecrypted(ctx, tenantID, credentialID)
 	if err != nil {
 		return nil, fmt.Errorf("resolving credential: %w", err)
+	}
+	if cred == nil {
+		return nil, fmt.Errorf("credential %s not found for tenant %s", credentialID, tenantID)
 	}
 	if cred.CredentialType != domain.CredTypeDatabase {
 		return nil, fmt.Errorf("credential %s is not a database credential (type: %s)", credentialID, cred.CredentialType)
@@ -152,6 +165,10 @@ func (s *databaseService) ExecuteQuery(ctx context.Context, tenantID, userID, cr
 }
 
 func (s *databaseService) TextToSQL(ctx context.Context, tenantID, userID, credentialID, question string) (*TextToSQLResult, error) {
+	if s.llmProvider == nil {
+		return nil, fmt.Errorf("text-to-sql requires an LLM provider; set AGENT_ENGINE_LLM_API_KEY")
+	}
+
 	client, err := s.resolveClient(ctx, tenantID, credentialID)
 	if err != nil {
 		return nil, err
@@ -165,7 +182,14 @@ func (s *databaseService) TextToSQL(ctx context.Context, tenantID, userID, crede
 
 	examples, _ := s.historyRepo.GetPositiveExamples(ctx, tenantID, credentialID, 5)
 
-	generatedSQL := buildTextToSQLPrompt(schema, examples, question)
+	prompt := buildTextToSQLPrompt(schema, examples, question)
+
+	generatedSQL, err := s.callLLM(ctx, prompt)
+	if err != nil {
+		return nil, fmt.Errorf("LLM call failed: %w", err)
+	}
+
+	generatedSQL = cleanSQLResponse(generatedSQL)
 
 	if err := integration.ValidateReadOnly(generatedSQL); err != nil {
 		return nil, fmt.Errorf("generated SQL is not read-only: %w", err)
@@ -197,6 +221,48 @@ func (s *databaseService) TextToSQL(ctx context.Context, tenantID, userID, crede
 		RowCount:     rowCount,
 		ExecutionMs:  int(elapsed.Milliseconds()),
 	}, nil
+}
+
+func (s *databaseService) callLLM(ctx context.Context, prompt string) (string, error) {
+	messages := []provider.LLMMessage{
+		{Role: "system", Content: "You are a SQL expert. Given a database schema and a natural language question, generate a read-only SQL SELECT query. Return ONLY the raw SQL query, no markdown, no explanation, no code fences."},
+		{Role: "user", Content: prompt},
+	}
+
+	ch, err := s.llmProvider.StreamCompletion(ctx, messages, nil, provider.LLMConfig{
+		Model:       s.llmModel,
+		Temperature: 0,
+		MaxTokens:   1024,
+	})
+	if err != nil {
+		return "", err
+	}
+
+	var sb strings.Builder
+	for chunk := range ch {
+		switch chunk.Type {
+		case provider.LLMChunkTextDelta:
+			sb.WriteString(chunk.Text)
+		case provider.LLMChunkError:
+			return "", chunk.Error
+		}
+	}
+	return sb.String(), nil
+}
+
+func cleanSQLResponse(raw string) string {
+	s := strings.TrimSpace(raw)
+	if strings.HasPrefix(s, "```sql") {
+		s = strings.TrimPrefix(s, "```sql")
+	} else if strings.HasPrefix(s, "```") {
+		s = strings.TrimPrefix(s, "```")
+	}
+	if strings.HasSuffix(s, "```") {
+		s = strings.TrimSuffix(s, "```")
+	}
+	s = strings.TrimSpace(s)
+	s = strings.TrimRight(s, ";")
+	return strings.TrimSpace(s)
 }
 
 func (s *databaseService) CreateSavedQuery(ctx context.Context, tenantID, userID string, req CreateSavedQueryRequest) (*domain.DatabaseQuery, error) {
@@ -374,29 +440,33 @@ func extractColumns(rows []map[string]interface{}) []string {
 
 func buildTextToSQLPrompt(schema []integration.TableSchema, examples []repository.PositiveExample, question string) string {
 	var sb strings.Builder
-	sb.WriteString("-- Database Schema:\n")
+	sb.WriteString("Database Schema:\n\n")
 	for _, t := range schema {
-		sb.WriteString(fmt.Sprintf("-- Table: %s\n", t.Name))
-		for _, c := range t.Columns {
-			nullable := ""
+		sb.WriteString(fmt.Sprintf("CREATE TABLE %s (\n", t.Name))
+		for i, c := range t.Columns {
+			nullable := " NOT NULL"
 			if c.Nullable {
-				nullable = " (nullable)"
+				nullable = ""
 			}
-			sb.WriteString(fmt.Sprintf("--   %s %s%s\n", c.Name, c.Type, nullable))
+			comma := ","
+			if i == len(t.Columns)-1 {
+				comma = ""
+			}
+			sb.WriteString(fmt.Sprintf("  %s %s%s%s\n", c.Name, c.Type, nullable, comma))
 		}
-		sb.WriteString("\n")
+		sb.WriteString(");\n\n")
 	}
 
 	if len(examples) > 0 {
-		sb.WriteString("-- Successful past queries:\n")
-		for _, ex := range examples {
-			sb.WriteString(fmt.Sprintf("-- Q: %s\n-- SQL: %s\n\n", ex.NaturalQuery, ex.GeneratedSQL))
+		sb.WriteString("Here are some previously successful queries for reference:\n\n")
+		for i, ex := range examples {
+			sb.WriteString(fmt.Sprintf("Example %d:\n", i+1))
+			sb.WriteString(fmt.Sprintf("Question: %s\n", ex.NaturalQuery))
+			sb.WriteString(fmt.Sprintf("SQL: %s\n\n", ex.GeneratedSQL))
 		}
 	}
 
-	sb.WriteString(fmt.Sprintf("-- Question: %s\n", question))
-	sb.WriteString("-- Write a read-only SQL SELECT query to answer the question above.\n")
-	sb.WriteString("-- Return ONLY the SQL, no explanation.\n")
+	sb.WriteString(fmt.Sprintf("Question: %s\n", question))
 
 	return sb.String()
 }

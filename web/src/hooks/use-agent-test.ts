@@ -40,7 +40,7 @@ interface AgentTestState {
   error: string | null;
 }
 
-export function useAgentTest(agentId: string) {
+export function useAgentTest(agentId: string, version?: number) {
   const [state, setState] = useState<AgentTestState>({
     isConnected: false,
     isRecording: false,
@@ -66,6 +66,12 @@ export function useAgentTest(agentId: string) {
       setState((prev) => ({ ...prev, isSpeaking: false }));
       return;
     }
+
+    if (ctx.state === "suspended") {
+      ctx.resume().then(playNextChunk);
+      return;
+    }
+
     isPlayingRef.current = true;
     setState((prev) => ({ ...prev, isSpeaking: true }));
 
@@ -114,47 +120,26 @@ export function useAgentTest(agentId: string) {
     []
   );
 
-  const connect = useCallback(async () => {
-    try {
-      useAgentCanvasStore.getState().clearTrace();
-      setState((prev) => ({
-        ...prev,
-        error: null,
-        transcript: [],
-        sessionId: "",
-      }));
-
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { sampleRate: 16000, channelCount: 1, echoCancellation: true },
-      });
-      mediaStreamRef.current = stream;
-
-      const captureCtx = new AudioContext({ sampleRate: 16000 });
-      captureCtxRef.current = captureCtx;
-      if (captureCtx.state === "suspended") {
-        await captureCtx.resume();
-      }
-
-      const playbackCtx = new AudioContext({ sampleRate: 16000 });
-      playbackCtxRef.current = playbackCtx;
-
+  const setupWebSocket = useCallback(
+    (stream: MediaStream | null) => {
       const token = getAccessToken();
       if (!token) {
         setState((prev) => ({ ...prev, error: "Not authenticated" }));
-        stream.getTracks().forEach((t) => t.stop());
-        captureCtx.close();
-        playbackCtx.close();
+        if (stream) stream.getTracks().forEach((t) => t.stop());
         return;
       }
 
       const wsBase =
-        process.env.NEXT_PUBLIC_AGENT_ENGINE_WS_URL || "ws://localhost:8097";
-      const wsUrl = `${wsBase}/v1/agents/${agentId}/connect?token=${token}`;
+        process.env.NEXT_PUBLIC_AGENT_ENGINE_WS_URL ||
+        `${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}`;
+      const versionParam = version ? `&version=${version}` : "";
+      const wsUrl = `${wsBase}/v1/agents/${agentId}/connect?token=${token}${versionParam}`;
 
       const ws = new WebSocket(wsUrl);
       wsRef.current = ws;
-
       ws.binaryType = "arraybuffer";
+
+      let captureCtx: AudioContext | null = null;
 
       ws.onopen = () => {
         setState((prev) => ({ ...prev, isConnected: true }));
@@ -177,9 +162,16 @@ export function useAgentTest(agentId: string) {
               ...prev,
               sessionId: msg.session_id ?? "",
               agentName: msg.agent_name ?? "",
-              isRecording: true,
+              isRecording: !!stream,
             }));
-            startAudioCapture(stream, ws, captureCtx);
+            if (stream) {
+              captureCtx = new AudioContext({ sampleRate: 16000 });
+              captureCtxRef.current = captureCtx;
+              if (captureCtx.state === "suspended") {
+                captureCtx.resume();
+              }
+              startAudioCapture(stream, ws, captureCtx);
+            }
             break;
 
           case "partial":
@@ -203,6 +195,7 @@ export function useAgentTest(agentId: string) {
             });
             break;
 
+          case "transcript_final":
           case "stt_final":
             setState((prev) => {
               const t = [...prev.transcript];
@@ -327,12 +320,58 @@ export function useAgentTest(agentId: string) {
           isSpeaking: false,
         }));
       };
-    } catch (err) {
-      const message =
-        err instanceof Error ? err.message : "Failed to access microphone";
-      setState((prev) => ({ ...prev, error: message }));
-    }
-  }, [agentId, startAudioCapture, playNextChunk, stopPlayback]);
+    },
+    [agentId, version, startAudioCapture, playNextChunk, stopPlayback]
+  );
+
+  const connect = useCallback(
+    async (withMic = true) => {
+      try {
+        useAgentCanvasStore.getState().clearTrace();
+        setState((prev) => ({
+          ...prev,
+          error: null,
+          transcript: [],
+          sessionId: "",
+        }));
+
+        const playbackCtx = new AudioContext({ sampleRate: 16000 });
+        playbackCtxRef.current = playbackCtx;
+        if (playbackCtx.state === "suspended") {
+          await playbackCtx.resume();
+        }
+
+        let stream: MediaStream | null = null;
+        if (withMic) {
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({
+              audio: {
+                sampleRate: 16000,
+                channelCount: 1,
+                echoCancellation: true,
+              },
+            });
+            mediaStreamRef.current = stream;
+          } catch {
+            // Mic denied — continue in text-only mode
+          }
+        }
+
+        setupWebSocket(stream);
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : "Failed to connect";
+        setState((prev) => ({ ...prev, error: message }));
+      }
+    },
+    [setupWebSocket]
+  );
+
+  const sendText = useCallback((text: string) => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify({ type: "text_input", text }));
+  }, []);
 
   const disconnect = useCallback(() => {
     stopPlayback();
@@ -370,5 +409,6 @@ export function useAgentTest(agentId: string) {
     ...state,
     connect,
     disconnect,
+    sendText,
   };
 }

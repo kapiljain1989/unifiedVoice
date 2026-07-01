@@ -4,10 +4,12 @@ import (
 	"strconv"
 
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 
 	"github.com/unifiedvoice/pkg/auth"
 	apperrors "github.com/unifiedvoice/pkg/errors"
 	"github.com/unifiedvoice/pkg/httputil"
+	"github.com/unifiedvoice/pkg/observability"
 	"github.com/unifiedvoice/services/agent-engine/internal/service"
 )
 
@@ -126,6 +128,7 @@ func (h *DatabaseHandler) TextToSQL(c *gin.Context) {
 	}
 	result, err := h.dbSvc.TextToSQL(c.Request.Context(), tenantID, userID, body.CredentialID, body.Question)
 	if err != nil {
+		observability.Logger().Error("text-to-sql failed", zap.Error(err), zap.String("credential_id", body.CredentialID))
 		httputil.Error(c, apperrors.Wrap(err, "text-to-sql"))
 		return
 	}

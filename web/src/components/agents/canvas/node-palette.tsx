@@ -14,6 +14,8 @@ import {
   PhoneForwarded,
   Code,
   Server,
+  Timer,
+  Type,
   type LucideIcon,
 } from "lucide-react";
 import type { NodeType } from "@/lib/api/types";
@@ -34,6 +36,7 @@ const palette: PaletteGroup[] = [
     category: "Trigger",
     items: [
       { type: "voiceTrigger", label: "Voice Trigger", icon: Phone },
+      { type: "text", label: "Text Trigger", icon: Type },
     ],
   },
   {
@@ -65,6 +68,7 @@ const palette: PaletteGroup[] = [
       { type: "conditional", label: "Conditional", icon: GitBranch },
       { type: "variable", label: "Variable", icon: Variable },
       { type: "humanHandoff", label: "Handoff", icon: PhoneForwarded },
+      { type: "wait", label: "Wait", icon: Timer },
     ],
   },
 ];

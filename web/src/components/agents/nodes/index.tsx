@@ -12,6 +12,9 @@ import {
   MessageSquare,
   PhoneForwarded,
   Code,
+  Server,
+  Timer,
+  Type,
 } from "lucide-react";
 import { makeAgentNode } from "./base-agent-node";
 
@@ -72,6 +75,22 @@ export const FunctionNode = makeAgentNode(
   "function"
 );
 
+export const DatabaseNode = makeAgentNode(
+  <Server className="h-3.5 w-3.5 text-orange-600" />,
+  "database"
+);
+
+export const WaitNode = makeAgentNode(
+  <Timer className="h-3.5 w-3.5 text-yellow-600" />,
+  "wait"
+);
+
+export const TextNode = makeAgentNode(
+  <Type className="h-3.5 w-3.5 text-green-600" />,
+  "text",
+  { hasInput: false }
+);
+
 export const nodeTypes = {
   voiceTrigger: VoiceTriggerNode,
   stt: STTNode,
@@ -84,4 +103,7 @@ export const nodeTypes = {
   conversationMemory: ConversationMemoryNode,
   humanHandoff: HumanHandoffNode,
   function: FunctionNode,
+  database: DatabaseNode,
+  wait: WaitNode,
+  text: TextNode,
 };

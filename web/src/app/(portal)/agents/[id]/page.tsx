@@ -186,6 +186,7 @@ export default function AgentCanvasPage({
             {testPanelOpen && !isMobile && (
               <TestPanel
                 agentId={agentId}
+                latestVersion={versions?.[0]?.version}
                 onClose={() => setTestPanelOpen(false)}
               />
             )}

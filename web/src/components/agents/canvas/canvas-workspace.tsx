@@ -53,6 +53,13 @@ export function CanvasWorkspace({ readOnly }: CanvasWorkspaceProps = {}) {
     [addNode]
   );
 
+  const onNodeClick = useCallback(
+    (_event: React.MouseEvent, node: AgentNode) => {
+      selectNode(node.id);
+    },
+    [selectNode]
+  );
+
   const onPaneClick = useCallback(() => {
     selectNode(null);
   }, [selectNode]);
@@ -106,6 +113,7 @@ export function CanvasWorkspace({ readOnly }: CanvasWorkspaceProps = {}) {
         }}
         onDragOver={readOnly ? undefined : onDragOver}
         onDrop={readOnly ? undefined : onDrop}
+        onNodeClick={readOnly ? undefined : onNodeClick}
         onPaneClick={onPaneClick}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}

@@ -1,6 +1,6 @@
 "use client";
 
-import { Mic, MicOff, Phone, PhoneOff, Volume2 } from "lucide-react";
+import { Mic, Phone, PhoneOff, Volume2, MessageSquare } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 
@@ -9,6 +9,7 @@ interface TestAudioControlsProps {
   isRecording: boolean;
   isSpeaking: boolean;
   onConnect: () => void;
+  onConnectTextOnly: () => void;
   onDisconnect: () => void;
 }
 
@@ -17,6 +18,7 @@ export function TestAudioControls({
   isRecording,
   isSpeaking,
   onConnect,
+  onConnectTextOnly,
   onDisconnect,
 }: TestAudioControlsProps) {
   return (
@@ -49,10 +51,16 @@ export function TestAudioControls({
           End
         </Button>
       ) : (
-        <Button size="sm" onClick={onConnect}>
-          <Phone className="mr-1.5 h-3.5 w-3.5" />
-          Connect
-        </Button>
+        <div className="flex items-center gap-1.5">
+          <Button size="sm" variant="outline" onClick={onConnectTextOnly} title="Text only">
+            <MessageSquare className="mr-1.5 h-3.5 w-3.5" />
+            Text
+          </Button>
+          <Button size="sm" onClick={onConnect} title="Voice + Text">
+            <Mic className="mr-1.5 h-3.5 w-3.5" />
+            Voice
+          </Button>
+        </div>
       )}
     </div>
   );

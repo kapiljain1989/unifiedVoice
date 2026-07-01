@@ -22,9 +22,12 @@ const categoryByType: Record<string, string> = {
   ragflow: "tools",
   mcpTool: "tools",
   function: "tools",
+  database: "tools",
   conditional: "logic",
   variable: "logic",
   humanHandoff: "logic",
+  wait: "logic",
+  text: "trigger",
 };
 
 interface BaseAgentNodeProps {

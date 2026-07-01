@@ -556,7 +556,9 @@ export type NodeType =
   | "conversationMemory"
   | "humanHandoff"
   | "function"
-  | "database";
+  | "database"
+  | "wait"
+  | "text";
 
 export type EdgeType = "audio" | "text" | "tool";
 

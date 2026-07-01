@@ -90,16 +90,22 @@ export const useAgentCanvasStore = create<AgentCanvasState>()((set, get) => ({
   setEdges: (edges) => set({ edges, isDirty: true }),
 
   onNodesChange: (changes) => {
+    const structural = changes.some(
+      (c) => c.type === "add" || c.type === "remove" || c.type === "replace" || c.type === "position"
+    );
     set({
       nodes: applyNodeChanges(changes, get().nodes),
-      isDirty: true,
+      ...(structural ? { isDirty: true } : {}),
     });
   },
 
   onEdgesChange: (changes) => {
+    const structural = changes.some(
+      (c) => c.type === "add" || c.type === "remove" || c.type === "replace"
+    );
     set({
       edges: applyEdgeChanges(changes, get().edges),
-      isDirty: true,
+      ...(structural ? { isDirty: true } : {}),
     });
   },
 
@@ -303,6 +309,7 @@ function inferEdgeType(connection: Connection, nodes: AgentNode[]): string {
     case "mcpTool":
     case "ragflow":
     case "function":
+    case "database":
       return "tool";
     default:
       return "text";

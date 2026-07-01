@@ -24,10 +24,14 @@ func (f *providerFactory) CreateSTTProvider(name string, cred *domain.DecryptedC
 	switch name {
 	case "openai":
 		return NewOpenAISTTProvider(cred.APIKey, cred.BaseURL, "whisper-1"), nil
-	case "local":
+	case "local", "deepgram":
 		baseURL := cred.BaseURL
 		if baseURL == "" {
-			baseURL = "http://localhost:8000"
+			if f.defaults != nil && f.defaults["stt_base_url"] != "" {
+				baseURL = f.defaults["stt_base_url"]
+			} else {
+				baseURL = "http://whisper:8000"
+			}
 		}
 		return NewOpenAISTTProvider("", baseURL, "whisper-1"), nil
 	default:
@@ -41,6 +45,12 @@ func (f *providerFactory) CreateLLMProvider(name string, cred *domain.DecryptedC
 		return NewOpenAILLMProvider(cred.APIKey, cred.BaseURL), nil
 	case "anthropic":
 		return NewOpenAILLMProvider(cred.APIKey, cred.BaseURL), nil
+	case "vertex-claude":
+		return NewVertexClaudeLLMProvider(VertexClaudeConfig{
+			ProjectID: cred.Extra["project_id"],
+			Location:  cred.Extra["location"],
+			Model:     cred.Extra["model"],
+		})
 	default:
 		return nil, fmt.Errorf("unknown LLM provider: %s", name)
 	}

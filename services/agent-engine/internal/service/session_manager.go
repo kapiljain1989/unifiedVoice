@@ -240,6 +240,9 @@ func (m *sessionManager) cleanupIdleSessions(ctx context.Context) {
 const sessionStateTTL = 7200
 
 func (m *sessionManager) GetSessionState(ctx context.Context, sessionID string) (*domain.SessionState, error) {
+	if m.redisCache == nil {
+		return nil, nil
+	}
 	key := "session:" + sessionID + ":state"
 	data, err := m.redisCache.Get(ctx, key)
 	if err != nil || data == "" {
@@ -255,11 +258,17 @@ func (m *sessionManager) GetSessionState(ctx context.Context, sessionID string) 
 }
 
 func (m *sessionManager) UpdateSessionState(ctx context.Context, state *domain.SessionState) error {
+	if m.redisCache == nil {
+		return nil
+	}
 	key := "session:" + state.SessionID + ":state"
 	return m.redisCache.Set(ctx, key, state, sessionStateTTL)
 }
 
 func (m *sessionManager) AppendConversationHistory(ctx context.Context, sessionID string, msg domain.ConversationMessage) error {
+	if m.redisCache == nil {
+		return nil
+	}
 	key := "session:" + sessionID + ":history"
 	msgJSON, err := json.Marshal(msg)
 	if err != nil {
@@ -272,6 +281,9 @@ func (m *sessionManager) AppendConversationHistory(ctx context.Context, sessionI
 }
 
 func (m *sessionManager) GetConversationHistory(ctx context.Context, sessionID string) ([]domain.ConversationMessage, error) {
+	if m.redisCache == nil {
+		return nil, nil
+	}
 	key := "session:" + sessionID + ":history"
 	items, err := m.redisCache.LRange(ctx, key, 0, -1)
 	if err != nil {
@@ -291,6 +303,9 @@ func (m *sessionManager) GetConversationHistory(ctx context.Context, sessionID s
 }
 
 func (m *sessionManager) DeleteSessionState(ctx context.Context, sessionID string) error {
+	if m.redisCache == nil {
+		return nil
+	}
 	return m.redisCache.Del(ctx,
 		"session:"+sessionID+":state",
 		"session:"+sessionID+":history",

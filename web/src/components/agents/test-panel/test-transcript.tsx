@@ -2,6 +2,8 @@
 
 import { useEffect, useRef } from "react";
 import { User, Bot, Wrench } from "lucide-react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { cn } from "@/lib/utils";
 
 interface TranscriptEntry {
@@ -24,7 +26,7 @@ export function TestTranscript({ transcript }: TestTranscriptProps) {
   if (transcript.length === 0) {
     return (
       <div className="flex-1 flex items-center justify-center text-sm text-muted-foreground">
-        Start speaking to begin the conversation
+        Start a conversation to begin
       </div>
     );
   }
@@ -48,13 +50,47 @@ export function TestTranscript({ transcript }: TestTranscriptProps) {
               <Wrench className="h-3 w-3" />
               {entry.text}
             </span>
+          ) : entry.role === "agent" ? (
+            <div
+              className={cn(
+                "rounded-lg px-3 py-1.5 text-xs max-w-[85%] bg-muted overflow-x-auto",
+                entry.isPartial && "opacity-60 italic"
+              )}
+            >
+              <ReactMarkdown
+                remarkPlugins={[remarkGfm]}
+                components={{
+                  table: ({ children }) => (
+                    <table className="w-full text-[10px] border-collapse my-1">
+                      {children}
+                    </table>
+                  ),
+                  thead: ({ children }) => (
+                    <thead className="border-b border-border">{children}</thead>
+                  ),
+                  th: ({ children }) => (
+                    <th className="text-left px-1.5 py-0.5 font-semibold">{children}</th>
+                  ),
+                  td: ({ children }) => (
+                    <td className="px-1.5 py-0.5 border-t border-border/50">{children}</td>
+                  ),
+                  p: ({ children }) => <p className="mb-1 last:mb-0">{children}</p>,
+                  ul: ({ children }) => <ul className="list-disc pl-3 mb-1">{children}</ul>,
+                  ol: ({ children }) => <ol className="list-decimal pl-3 mb-1">{children}</ol>,
+                  li: ({ children }) => <li className="mb-0.5">{children}</li>,
+                  strong: ({ children }) => <strong className="font-semibold">{children}</strong>,
+                  code: ({ children }) => (
+                    <code className="bg-background/50 px-0.5 rounded text-[10px]">{children}</code>
+                  ),
+                }}
+              >
+                {entry.text}
+              </ReactMarkdown>
+            </div>
           ) : (
             <div
               className={cn(
-                "rounded-lg px-3 py-1.5 text-xs max-w-[85%]",
-                entry.role === "user"
-                  ? "bg-primary text-primary-foreground"
-                  : "bg-muted",
+                "rounded-lg px-3 py-1.5 text-xs max-w-[85%] bg-primary text-primary-foreground",
                 entry.isPartial && "opacity-60 italic"
               )}
             >

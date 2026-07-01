@@ -30,6 +30,7 @@ type WSHandler struct {
 	graphEngine service.GraphExecutionEngine
 	sessionMgr  service.SessionManager
 	credSvc     service.CredentialService
+	dbSvc       service.DatabaseService
 	logger      *zap.Logger
 }
 
@@ -38,12 +39,14 @@ func NewWSHandler(
 	graphEngine service.GraphExecutionEngine,
 	sessionMgr service.SessionManager,
 	credSvc service.CredentialService,
+	dbSvc service.DatabaseService,
 ) *WSHandler {
 	return &WSHandler{
 		agentSvc:    agentSvc,
 		graphEngine: graphEngine,
 		sessionMgr:  sessionMgr,
 		credSvc:     credSvc,
+		dbSvc:       dbSvc,
 		logger:      observability.Logger().Named("ws-handler"),
 	}
 }
@@ -102,7 +105,7 @@ func (h *WSHandler) handleConnect(validator auth.TokenValidator) gin.HandlerFunc
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "credential service does not support resolution"})
 			return
 		}
-		compiledGraph, err := h.graphEngine.LoadGraph(c.Request.Context(), version.GraphData, credResolver)
+		compiledGraph, err := h.graphEngine.LoadGraph(c.Request.Context(), version.GraphData, credResolver, userCtx.TenantID)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to compile graph"})
 			return
@@ -132,11 +135,14 @@ func (h *WSHandler) handleConnect(validator auth.TokenValidator) gin.HandlerFunc
 		defer cancel()
 
 		execSession := &service.ExecutionSession{
-			SessionID:    session.SessionID,
-			Graph:        compiledGraph,
-			Variables:    make(domain.SessionVariables),
-			AudioBuffer:  service.NewAudioBuffer(),
-			MaxToolCalls: 5,
+			SessionID:       session.SessionID,
+			TenantID:        userCtx.TenantID,
+			UserID:          userCtx.UserID,
+			Graph:           compiledGraph,
+			DatabaseService: h.dbSvc,
+			Variables:       make(domain.SessionVariables),
+			AudioBuffer:     service.NewAudioBuffer(),
+			MaxToolCalls:    5,
 		}
 
 		_ = conn.WriteJSON(domain.OutSessionStarted{
@@ -148,8 +154,10 @@ func (h *WSHandler) handleConnect(validator auth.TokenValidator) gin.HandlerFunc
 
 		audioOut := make(chan []byte, 100)
 		traceOut := make(chan domain.OutTraceEvent, 50)
+		textOut := make(chan domain.OutLLMToken, 100)
+		execSession.TextOut = textOut
 
-		go h.writeLoop(ctx, conn, audioOut, traceOut, session.SessionID)
+		go h.writeLoop(ctx, conn, audioOut, traceOut, textOut, session.SessionID)
 
 		idleTimeout := time.Duration(agent.Settings.IdleTimeoutS) * time.Second
 		if idleTimeout == 0 {
@@ -226,6 +234,24 @@ func (h *WSHandler) handleConnect(validator auth.TokenValidator) gin.HandlerFunc
 					for k, v := range msg.Variables {
 						execSession.Variables[k] = v
 					}
+				case "text_input":
+					var msg struct {
+						Type string `json:"type"`
+						Text string `json:"text"`
+					}
+					json.Unmarshal(message, &msg)
+					if msg.Text != "" {
+						idleTimer.Reset(idleTimeout)
+						_ = conn.WriteJSON(domain.OutFinalSTT{Type: "transcript_final", Text: msg.Text})
+						go func(text string) {
+							_ = conn.WriteJSON(domain.OutTTSStart{Type: "tts_start"})
+							if err := h.graphEngine.ExecuteTurn(ctx, execSession, text, audioOut, traceOut); err != nil {
+								h.logger.Error("turn execution error", zap.String("session_id", session.SessionID), zap.Error(err))
+								_ = conn.WriteJSON(domain.OutError{Type: "error", Code: "TURN_ERROR", Message: err.Error()})
+							}
+							_ = conn.WriteJSON(domain.OutTTSEnd{Type: "tts_end"})
+						}(msg.Text)
+					}
 				}
 			}
 		}
@@ -237,7 +263,7 @@ func (h *WSHandler) handleConnect(validator auth.TokenValidator) gin.HandlerFunc
 	}
 }
 
-func (h *WSHandler) writeLoop(ctx context.Context, conn *websocket.Conn, audioOut <-chan []byte, traceOut <-chan domain.OutTraceEvent, sessionID string) {
+func (h *WSHandler) writeLoop(ctx context.Context, conn *websocket.Conn, audioOut <-chan []byte, traceOut <-chan domain.OutTraceEvent, textOut <-chan domain.OutLLMToken, sessionID string) {
 	for {
 		select {
 		case <-ctx.Done():
@@ -256,6 +282,14 @@ func (h *WSHandler) writeLoop(ctx context.Context, conn *websocket.Conn, audioOu
 			}
 			if err := conn.WriteJSON(trace); err != nil {
 				h.logger.Error("failed to write trace", zap.String("session_id", sessionID), zap.Error(err))
+				return
+			}
+		case token, ok := <-textOut:
+			if !ok {
+				return
+			}
+			if err := conn.WriteJSON(token); err != nil {
+				h.logger.Error("failed to write token", zap.String("session_id", sessionID), zap.Error(err))
 				return
 			}
 		}

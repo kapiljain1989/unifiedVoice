@@ -17,7 +17,7 @@ import (
 )
 
 type GraphExecutionEngine interface {
-	LoadGraph(ctx context.Context, graphData domain.GraphDefinition, credResolver CredentialResolver) (*CompiledGraph, error)
+	LoadGraph(ctx context.Context, graphData domain.GraphDefinition, credResolver CredentialResolver, tenantID string) (*CompiledGraph, error)
 	ExecuteTurn(ctx context.Context, session *ExecutionSession, userText string, audioOut chan<- []byte, traceOut chan<- domain.OutTraceEvent) error
 	RouteAudioChunk(ctx context.Context, session *ExecutionSession, audioData []byte) (*domain.OutPartialSTT, *domain.OutFinalSTT, error)
 	HandleBargeIn(ctx context.Context, session *ExecutionSession) error
@@ -35,10 +35,14 @@ type CompiledGraph struct {
 	ToolNodes    []domain.GraphNode
 	MemoryNode   *domain.GraphNode
 	MemoryConfig *domain.ConversationMemoryConfig
-	Conditionals []domain.GraphNode
-	Variables    []domain.GraphNode
-	Edges        []domain.GraphEdge
-	ToolDefs     []LLMToolDefinition
+	Conditionals     []domain.GraphNode
+	Variables        []domain.GraphNode
+	WaitNodes        []domain.GraphNode
+	TextNodes        []domain.GraphNode
+	Edges            []domain.GraphEdge
+	ToolDefs         []LLMToolDefinition
+	PreQueryNodes    []PreQueryNode
+	PreRAGNodes      []PreRAGNode
 }
 
 type LLMToolDefinition struct {
@@ -51,6 +55,24 @@ type LLMFunctionDef struct {
 	Name        string      `json:"name"`
 	Description string      `json:"description"`
 	Parameters  interface{} `json:"parameters"`
+}
+
+type PreQueryNode struct {
+	NodeID       string
+	CredentialID string
+	SavedQueryID string
+	QueryName    string
+	Params       map[string]string
+}
+
+type PreRAGNode struct {
+	NodeID              string
+	CredentialID        string
+	DatasetID           string
+	ChatID              string
+	TopK                int
+	SimilarityThreshold float64
+	Reranking           bool
 }
 
 type ExecutionSession struct {
@@ -67,6 +89,7 @@ type ExecutionSession struct {
 	RAGFlowSessionID string
 	RAGFlowChatID    string
 	DatabaseService  DatabaseService
+	TextOut          chan<- domain.OutLLMToken
 	ConvHistory      []domain.ConversationMessage
 	Variables        domain.SessionVariables
 	TurnNumber       int
@@ -78,26 +101,35 @@ type ExecutionSession struct {
 }
 
 type graphExecutionEngine struct {
-	credSvc         CredentialService
-	providerFactory provider.ProviderFactory
-	mcpPool         *integration.MCPConnectionPool
-	logger          *zap.Logger
+	credSvc            CredentialService
+	providerFactory    provider.ProviderFactory
+	mcpPool            *integration.MCPConnectionPool
+	defaultLLMProvider provider.LLMStreamingProvider
+	defaultTTSProvider provider.TTSStreamingProvider
+	dbSvc              DatabaseService
+	logger             *zap.Logger
 }
 
 func NewGraphExecutionEngine(
 	credSvc CredentialService,
 	providerFactory provider.ProviderFactory,
 	mcpPool *integration.MCPConnectionPool,
+	defaultLLM provider.LLMStreamingProvider,
+	defaultTTS provider.TTSStreamingProvider,
+	dbSvc DatabaseService,
 ) GraphExecutionEngine {
 	return &graphExecutionEngine{
-		credSvc:         credSvc,
-		providerFactory: providerFactory,
-		mcpPool:         mcpPool,
-		logger:          observability.Logger().Named("graph-engine"),
+		credSvc:            credSvc,
+		providerFactory:    providerFactory,
+		mcpPool:            mcpPool,
+		defaultLLMProvider: defaultLLM,
+		defaultTTSProvider: defaultTTS,
+		dbSvc:              dbSvc,
+		logger:             observability.Logger().Named("graph-engine"),
 	}
 }
 
-func (e *graphExecutionEngine) LoadGraph(ctx context.Context, graphData domain.GraphDefinition, credResolver CredentialResolver) (*CompiledGraph, error) {
+func (e *graphExecutionEngine) LoadGraph(ctx context.Context, graphData domain.GraphDefinition, credResolver CredentialResolver, tenantID string) (*CompiledGraph, error) {
 	compiled := &CompiledGraph{
 		Edges: graphData.Edges,
 	}
@@ -121,8 +153,38 @@ func (e *graphExecutionEngine) LoadGraph(ctx context.Context, graphData domain.G
 			if cfg, err := parseNodeConfig[domain.TTSConfig](node); err == nil {
 				compiled.TTSConfig = cfg
 			}
-		case domain.NodeRAGFlow, domain.NodeMCPTool, domain.NodeDatabase:
+		case domain.NodeRAGFlow:
+			ragCfg, _ := parseNodeConfig[domain.RAGFlowConfig](node)
+			compiled.PreRAGNodes = append(compiled.PreRAGNodes, PreRAGNode{
+				NodeID:              node.ID,
+				CredentialID:        ragCfg.CredentialID,
+				DatasetID:           ragCfg.DatasetID,
+				ChatID:              ragCfg.ChatID,
+				TopK:                ragCfg.TopK,
+				SimilarityThreshold: ragCfg.SimilarityThreshold,
+				Reranking:           ragCfg.Reranking,
+			})
+		case domain.NodeMCPTool:
 			compiled.ToolNodes = append(compiled.ToolNodes, node)
+		case domain.NodeDatabase:
+			dbCfg, _ := parseNodeConfig[domain.DatabaseConfig](node)
+			if dbCfg.Mode == "saved_query" && dbCfg.SavedQueryID != "" {
+				queryName := dbCfg.SavedQueryID
+				if e.dbSvc != nil {
+					if sq, err := e.dbSvc.GetSavedQuery(ctx, tenantID, dbCfg.SavedQueryID); err == nil && sq != nil {
+						queryName = sq.Name
+					}
+				}
+				compiled.PreQueryNodes = append(compiled.PreQueryNodes, PreQueryNode{
+					NodeID:       node.ID,
+					CredentialID: dbCfg.CredentialID,
+					SavedQueryID: dbCfg.SavedQueryID,
+					QueryName:    queryName,
+					Params:       dbCfg.Params,
+				})
+			} else {
+				compiled.ToolNodes = append(compiled.ToolNodes, node)
+			}
 		case domain.NodeConversationMemory:
 			compiled.MemoryNode = &node
 			if cfg, err := parseNodeConfig[domain.ConversationMemoryConfig](node); err == nil {
@@ -132,6 +194,10 @@ func (e *graphExecutionEngine) LoadGraph(ctx context.Context, graphData domain.G
 			compiled.Conditionals = append(compiled.Conditionals, node)
 		case domain.NodeVariable:
 			compiled.Variables = append(compiled.Variables, node)
+		case domain.NodeWait:
+			compiled.WaitNodes = append(compiled.WaitNodes, node)
+		case domain.NodeText:
+			compiled.TextNodes = append(compiled.TextNodes, node)
 		}
 	}
 
@@ -153,76 +219,92 @@ func (e *graphExecutionEngine) LoadGraph(ctx context.Context, graphData domain.G
 					SourceNodeID: toolNode.ID,
 				})
 			}
-		case domain.NodeRAGFlow:
-			compiled.ToolDefs = append(compiled.ToolDefs, LLMToolDefinition{
-				Type: "function",
-				Function: LLMFunctionDef{
-					Name:        "search_knowledge",
-					Description: "Search the knowledge base for relevant information",
-					Parameters: map[string]interface{}{
-						"type": "object",
-						"properties": map[string]interface{}{
-							"query": map[string]interface{}{
-								"type":        "string",
-								"description": "The search query",
-							},
-						},
-						"required": []string{"query"},
-					},
-				},
-				SourceNodeID: toolNode.ID,
-			})
-
 		case domain.NodeDatabase:
 			dbCfg, err := parseNodeConfig[domain.DatabaseConfig](toolNode)
 			if err != nil {
 				continue
 			}
-			if dbCfg.Mode == "text_to_sql" {
-				compiled.ToolDefs = append(compiled.ToolDefs, LLMToolDefinition{
-					Type: "function",
-					Function: LLMFunctionDef{
-						Name:        "query_database",
-						Description: "Query the connected database using natural language. The system will generate and execute the appropriate SQL.",
-						Parameters: map[string]interface{}{
-							"type": "object",
-							"properties": map[string]interface{}{
-								"question": map[string]interface{}{
-									"type":        "string",
-									"description": "Natural language question about the data",
-								},
-							},
-							"required": []string{"question"},
-						},
-					},
-					SourceNodeID: toolNode.ID,
-				})
-			} else {
-				compiled.ToolDefs = append(compiled.ToolDefs, LLMToolDefinition{
-					Type: "function",
-					Function: LLMFunctionDef{
-						Name:        "run_saved_query",
-						Description: "Execute a pre-configured database query to retrieve relevant data",
-						Parameters: map[string]interface{}{
-							"type": "object",
-							"properties": map[string]interface{}{
-								"params": map[string]interface{}{
-									"type":        "object",
-									"description": "Optional parameters for the query template",
-								},
+			compiled.ToolDefs = append(compiled.ToolDefs, LLMToolDefinition{
+				Type: "function",
+				Function: LLMFunctionDef{
+					Name:        "query_database",
+					Description: "Query the connected database using natural language. The system will generate and execute the appropriate SQL.",
+					Parameters: map[string]interface{}{
+						"type": "object",
+						"properties": map[string]interface{}{
+							"question": map[string]interface{}{
+								"type":        "string",
+								"description": "Natural language question about the data",
 							},
 						},
+						"required": []string{"question"},
 					},
-					SourceNodeID: toolNode.ID,
-				})
-			}
+				},
+				SourceNodeID: toolNode.ID,
+			})
+			_ = dbCfg
 		}
+	}
+
+	e.logger.Info("graph compiled",
+		zap.Int("total_nodes", len(graphData.Nodes)),
+		zap.Int("tool_nodes", len(compiled.ToolNodes)),
+		zap.Int("tool_defs", len(compiled.ToolDefs)),
+		zap.Int("pre_query_nodes", len(compiled.PreQueryNodes)),
+		zap.Int("pre_rag_nodes", len(compiled.PreRAGNodes)),
+	)
+	for _, pq := range compiled.PreQueryNodes {
+		e.logger.Info("pre-query registered",
+			zap.String("node_id", pq.NodeID),
+			zap.String("saved_query_id", pq.SavedQueryID),
+			zap.String("query_name", pq.QueryName),
+		)
+	}
+	for _, td := range compiled.ToolDefs {
+		e.logger.Info("tool def registered", zap.String("name", td.Function.Name))
 	}
 
 	return compiled, nil
 }
 
 func (e *graphExecutionEngine) ExecuteTurn(ctx context.Context, session *ExecutionSession, userText string, audioOut chan<- []byte, traceOut chan<- domain.OutTraceEvent) error {
+	if session.LLMProvider == nil {
+		if session.Graph.LLMConfig.CredentialID != "" {
+			_, cred, err := e.credSvc.GetDecrypted(ctx, session.TenantID, session.Graph.LLMConfig.CredentialID)
+			if err != nil {
+				return fmt.Errorf("resolving LLM credential: %w", err)
+			}
+			llmProv, err := e.providerFactory.CreateLLMProvider(session.Graph.LLMConfig.Provider, cred)
+			if err != nil {
+				return fmt.Errorf("creating LLM provider: %w", err)
+			}
+			session.LLMProvider = llmProv
+		} else if e.defaultLLMProvider != nil {
+			session.LLMProvider = e.defaultLLMProvider
+		} else {
+			return fmt.Errorf("no LLM provider available")
+		}
+	}
+
+	if session.TTSProvider == nil {
+		if session.Graph.TTSConfig.CredentialID != "" {
+			_, cred, err := e.credSvc.GetDecrypted(ctx, session.TenantID, session.Graph.TTSConfig.CredentialID)
+			if err != nil {
+				e.logger.Warn("failed to resolve TTS credential", zap.Error(err))
+			} else if cred != nil {
+				ttsProv, err := e.providerFactory.CreateTTSProvider(session.Graph.TTSConfig.Provider, cred)
+				if err != nil {
+					e.logger.Warn("failed to create TTS provider from credential", zap.Error(err))
+				} else {
+					session.TTSProvider = ttsProv
+				}
+			}
+		}
+		if session.TTSProvider == nil && e.defaultTTSProvider != nil {
+			session.TTSProvider = e.defaultTTSProvider
+		}
+	}
+
 	session.TurnNumber++
 	now := time.Now()
 	session.CurrentTurn = &domain.ConversationTurn{
@@ -240,6 +322,160 @@ func (e *graphExecutionEngine) ExecuteTurn(ctx context.Context, session *Executi
 	}
 
 	messages := e.buildContext(session, userText)
+
+	e.logger.Info("ExecuteTurn pre-enrichment check",
+		zap.Int("pre_query_count", len(session.Graph.PreQueryNodes)),
+		zap.Bool("has_db_svc", session.DatabaseService != nil),
+		zap.Int("pre_rag_count", len(session.Graph.PreRAGNodes)),
+		zap.Int("tool_defs", len(session.Graph.ToolDefs)),
+	)
+
+	if len(session.Graph.PreQueryNodes) > 0 && session.DatabaseService != nil {
+		for _, pq := range session.Graph.PreQueryNodes {
+			traceOut <- domain.OutTraceEvent{
+				Type:      "trace",
+				NodeID:    pq.NodeID,
+				NodeType:  string(domain.NodeDatabase),
+				Event:     "enter",
+				Timestamp: time.Now().UnixMilli(),
+			}
+			start := time.Now()
+			result, err := session.DatabaseService.ExecuteSavedQuery(ctx, session.TenantID, session.UserID, pq.SavedQueryID, pq.Params)
+			elapsed := int(time.Since(start).Milliseconds())
+			if err != nil {
+				e.logger.Warn("pre-query failed", zap.String("query", pq.QueryName), zap.Error(err))
+				traceOut <- domain.OutTraceEvent{
+					Type:       "trace",
+					NodeID:     pq.NodeID,
+					NodeType:   string(domain.NodeDatabase),
+					Event:      "error",
+					DurationMs: &elapsed,
+					Timestamp:  time.Now().UnixMilli(),
+				}
+				continue
+			}
+			data, _ := json.Marshal(result.Rows)
+			contextMsg := fmt.Sprintf("[Database: %s — %d rows, %dms]\n%s", pq.QueryName, result.RowCount, result.ExecutionMs, string(data))
+			messages = append(messages, provider.LLMMessage{
+				Role:    "user",
+				Content: contextMsg,
+			})
+			traceOut <- domain.OutTraceEvent{
+				Type:       "trace",
+				NodeID:     pq.NodeID,
+				NodeType:   string(domain.NodeDatabase),
+				Event:      "exit",
+				DurationMs: &elapsed,
+				Timestamp:  time.Now().UnixMilli(),
+			}
+			e.logger.Info("pre-query executed",
+				zap.String("query", pq.QueryName),
+				zap.Int("rows", result.RowCount),
+				zap.Int("ms", result.ExecutionMs),
+			)
+		}
+	}
+
+	if len(session.Graph.PreRAGNodes) > 0 {
+		for _, pr := range session.Graph.PreRAGNodes {
+			traceOut <- domain.OutTraceEvent{
+				Type:      "trace",
+				NodeID:    pr.NodeID,
+				NodeType:  string(domain.NodeRAGFlow),
+				Event:     "enter",
+				Timestamp: time.Now().UnixMilli(),
+			}
+			start := time.Now()
+
+			ragClient, err := e.resolveRAGFlowClient(ctx, session.TenantID, pr.CredentialID)
+			if err != nil {
+				elapsed := int(time.Since(start).Milliseconds())
+				e.logger.Warn("failed to resolve RAGFlow client", zap.Error(err))
+				traceOut <- domain.OutTraceEvent{
+					Type:       "trace",
+					NodeID:     pr.NodeID,
+					NodeType:   string(domain.NodeRAGFlow),
+					Event:      "error",
+					DurationMs: &elapsed,
+					Timestamp:  time.Now().UnixMilli(),
+				}
+				continue
+			}
+
+			var contextText string
+			if pr.ChatID != "" {
+				convResp, err := ragClient.Converse(ctx, integration.ConversationRequest{
+					ChatID:   pr.ChatID,
+					Question: userText,
+				})
+				if err != nil {
+					elapsed := int(time.Since(start).Milliseconds())
+					e.logger.Warn("RAGFlow converse failed", zap.Error(err))
+					traceOut <- domain.OutTraceEvent{
+						Type:       "trace",
+						NodeID:     pr.NodeID,
+						NodeType:   string(domain.NodeRAGFlow),
+						Event:      "error",
+						DurationMs: &elapsed,
+						Timestamp:  time.Now().UnixMilli(),
+					}
+					ragClient.Close()
+					continue
+				}
+				contextText = convResp.Answer
+			} else if pr.DatasetID != "" {
+				topK := pr.TopK
+				if topK == 0 {
+					topK = 5
+				}
+				result, err := ragClient.Retrieve(ctx, integration.RetrievalRequest{
+					DatasetID:           pr.DatasetID,
+					Question:            userText,
+					TopK:                topK,
+					SimilarityThreshold: pr.SimilarityThreshold,
+					Reranking:           pr.Reranking,
+				})
+				if err != nil {
+					elapsed := int(time.Since(start).Milliseconds())
+					e.logger.Warn("RAGFlow retrieve failed", zap.Error(err))
+					traceOut <- domain.OutTraceEvent{
+						Type:       "trace",
+						NodeID:     pr.NodeID,
+						NodeType:   string(domain.NodeRAGFlow),
+						Event:      "error",
+						DurationMs: &elapsed,
+						Timestamp:  time.Now().UnixMilli(),
+					}
+					ragClient.Close()
+					continue
+				}
+				var sb strings.Builder
+				for _, chunk := range result.Chunks {
+					sb.WriteString(chunk.Content)
+					sb.WriteString("\n---\n")
+				}
+				contextText = sb.String()
+			}
+			ragClient.Close()
+
+			elapsed := int(time.Since(start).Milliseconds())
+			if contextText != "" {
+				messages = append(messages, provider.LLMMessage{
+					Role:    "user",
+					Content: fmt.Sprintf("[Knowledge Base Context]\n%s", contextText),
+				})
+			}
+			traceOut <- domain.OutTraceEvent{
+				Type:       "trace",
+				NodeID:     pr.NodeID,
+				NodeType:   string(domain.NodeRAGFlow),
+				Event:      "exit",
+				DurationMs: &elapsed,
+				Timestamp:  time.Now().UnixMilli(),
+			}
+			e.logger.Info("RAGFlow pre-enrichment done", zap.Int("ms", elapsed), zap.Int("context_len", len(contextText)))
+		}
+	}
 
 	var tools []provider.LLMToolDefinition
 	if session.Graph.LLMConfig.ToolsEnabled && len(session.Graph.ToolDefs) > 0 {
@@ -297,6 +533,10 @@ func (e *graphExecutionEngine) streamLLMAndTTS(
 			}
 			sentenceBuffer += chunk.Text
 			fullResponse += chunk.Text
+
+			if session.TextOut != nil {
+				session.TextOut <- domain.OutLLMToken{Type: "llm_token", Token: chunk.Text}
+			}
 
 			if boundary := findSentenceBoundary(sentenceBuffer); boundary >= 0 {
 				sentence := sentenceBuffer[:boundary+1]
@@ -408,8 +648,39 @@ func (e *graphExecutionEngine) streamLLMAndTTS(
 }
 
 func (e *graphExecutionEngine) RouteAudioChunk(ctx context.Context, session *ExecutionSession, audioData []byte) (*domain.OutPartialSTT, *domain.OutFinalSTT, error) {
-	if session.STTProvider == nil || session.STTHandle == nil {
-		return nil, nil, fmt.Errorf("STT provider not initialized")
+	if session.STTProvider == nil {
+		sttCfg := session.Graph.STTConfig
+		if sttCfg.CredentialID != "" {
+			_, cred, err := e.credSvc.GetDecrypted(ctx, session.TenantID, sttCfg.CredentialID)
+			if err != nil {
+				return nil, nil, fmt.Errorf("resolving STT credential: %w", err)
+			}
+			sttProv, err := e.providerFactory.CreateSTTProvider(sttCfg.Provider, cred)
+			if err != nil {
+				return nil, nil, fmt.Errorf("creating STT provider: %w", err)
+			}
+			session.STTProvider = sttProv
+		} else if sttCfg.Provider != "" {
+			sttProv, err := e.providerFactory.CreateSTTProvider(sttCfg.Provider, &domain.DecryptedCredential{})
+			if err != nil {
+				return nil, nil, fmt.Errorf("creating STT provider (no credential): %w", err)
+			}
+			session.STTProvider = sttProv
+		} else {
+			return nil, nil, fmt.Errorf("no STT provider configured")
+		}
+	}
+
+	if session.STTHandle == nil {
+		lang := session.Graph.STTConfig.Language
+		if lang == "" {
+			lang = "en-US"
+		}
+		handle, err := session.STTProvider.StartStream(ctx, lang, 16000)
+		if err != nil {
+			return nil, nil, fmt.Errorf("starting STT stream: %w", err)
+		}
+		session.STTHandle = handle
 	}
 
 	partial, final, err := session.STTProvider.SendAudio(ctx, session.STTHandle, audioData)
@@ -547,8 +818,16 @@ func (e *graphExecutionEngine) parallelToolDispatch(
 				Timestamp: time.Now().UnixMilli(),
 			}
 
+			if session.TextOut != nil {
+				session.TextOut <- domain.OutLLMToken{Type: "tool_call_start", Token: call.Name}
+			}
+
 			start := time.Now()
-			toolCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			timeout := 30 * time.Second
+			if call.Name == "query_database" || call.Name == "execute_saved_query" {
+				timeout = 60 * time.Second
+			}
+			toolCtx, cancel := context.WithTimeout(ctx, timeout)
 			defer cancel()
 
 			result, err := e.dispatchToolCall(toolCtx, session, call)
@@ -561,6 +840,14 @@ func (e *graphExecutionEngine) parallelToolDispatch(
 				Event:      "exit",
 				DurationMs: &elapsed,
 				Timestamp:  time.Now().UnixMilli(),
+			}
+
+			if session.TextOut != nil {
+				resultPreview := result
+				if len(resultPreview) > 500 {
+					resultPreview = resultPreview[:500] + "..."
+				}
+				session.TextOut <- domain.OutLLMToken{Type: "tool_call_end", Token: resultPreview}
 			}
 
 			resultsCh <- toolResult{CallID: call.ID, Content: result, Error: err}
@@ -672,24 +959,35 @@ func (e *graphExecutionEngine) dispatchToolCall(ctx context.Context, session *Ex
 					Question string `json:"question"`
 				}
 				json.Unmarshal([]byte(call.ArgumentsBuffer), &args)
+				e.logger.Info("database tool call",
+					zap.String("mode", "text_to_sql"),
+					zap.String("credential_id", dbCfg.CredentialID),
+					zap.String("tenant_id", session.TenantID),
+					zap.String("question", args.Question),
+				)
 
 				result, err := session.DatabaseService.TextToSQL(ctx, session.TenantID, session.UserID, dbCfg.CredentialID, args.Question)
 				if err != nil {
+					e.logger.Error("database tool call failed", zap.Error(err))
 					return "", err
 				}
 				data, _ := json.Marshal(result.Rows)
 				return fmt.Sprintf("Query: %s\nResults (%d rows):\n%s", result.GeneratedSQL, result.RowCount, string(data)), nil
 			}
 
+			params := make(map[string]string)
 			var args struct {
 				Params map[string]string `json:"params"`
 			}
 			json.Unmarshal([]byte(call.ArgumentsBuffer), &args)
-			if args.Params == nil {
-				args.Params = map[string]string{}
+			for k, v := range args.Params {
+				params[k] = v
+			}
+			for k, v := range dbCfg.Params {
+				params[k] = v
 			}
 
-			result, err := session.DatabaseService.ExecuteSavedQuery(ctx, session.TenantID, session.UserID, dbCfg.SavedQueryID, args.Params)
+			result, err := session.DatabaseService.ExecuteSavedQuery(ctx, session.TenantID, session.UserID, dbCfg.SavedQueryID, params)
 			if err != nil {
 				return "", err
 			}
@@ -717,6 +1015,20 @@ func (e *graphExecutionEngine) findNode(session *ExecutionSession, nodeID string
 		}
 	}
 	return nil
+}
+
+func (e *graphExecutionEngine) resolveRAGFlowClient(ctx context.Context, tenantID, credentialID string) (*integration.RAGFlowClient, error) {
+	if credentialID == "" {
+		return nil, fmt.Errorf("no credential ID for RAGFlow node")
+	}
+	_, cred, err := e.credSvc.GetDecrypted(ctx, tenantID, credentialID)
+	if err != nil {
+		return nil, fmt.Errorf("resolving RAGFlow credential: %w", err)
+	}
+	if cred == nil {
+		return nil, fmt.Errorf("RAGFlow credential not found")
+	}
+	return integration.NewRAGFlowClient(cred.BaseURL, cred.APIKey), nil
 }
 
 func (e *graphExecutionEngine) streamTTSToClient(ctx context.Context, session *ExecutionSession, text string, audioOut chan<- []byte, traceOut chan<- domain.OutTraceEvent) {

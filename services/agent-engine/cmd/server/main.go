@@ -59,6 +59,14 @@ type Config struct {
 		DSN string `mapstructure:"dsn"`
 	} `mapstructure:"ragflow_mysql"`
 	RAGFlowBaseURL string `mapstructure:"ragflow_base_url"`
+	LLM            struct {
+		Provider  string `mapstructure:"provider"`
+		APIKey    string `mapstructure:"api_key"`
+		BaseURL   string `mapstructure:"base_url"`
+		Model     string `mapstructure:"model"`
+		ProjectID string `mapstructure:"project_id"`
+		Location  string `mapstructure:"location"`
+	} `mapstructure:"llm"`
 }
 
 func main() {
@@ -187,14 +195,91 @@ func main() {
 	mcpPool := integration.NewMCPConnectionPool()
 	defer mcpPool.CloseAll()
 
-	graphEngine := service.NewGraphExecutionEngine(credSvc, providerFactory, mcpPool)
-
 	dbQueryRepo := repository.NewDatabaseQueryRepo(pool)
 	queryHistoryRepo := repository.NewQueryHistoryRepo(pool)
-	dbSvc := service.NewDatabaseService(credSvc, dbQueryRepo, queryHistoryRepo)
+
+	var llmProvider provider.LLMStreamingProvider
+	llmModel := cfg.LLM.Model
+	llmProviderType := cfg.LLM.Provider
+	if envProvider := os.Getenv("LLM_PROVIDER"); envProvider != "" {
+		llmProviderType = envProvider
+	}
+	if llmProviderType == "" {
+		llmProviderType = "vertex-claude"
+	}
+
+	switch llmProviderType {
+	case "vertex-claude":
+		projectID := cfg.LLM.ProjectID
+		if envPID := os.Getenv("VERTEX_PROJECT_ID"); envPID != "" {
+			projectID = envPID
+		}
+		if envPID := os.Getenv("ANTHROPIC_VERTEX_PROJECT_ID"); envPID != "" {
+			projectID = envPID
+		}
+		location := cfg.LLM.Location
+		if envLoc := os.Getenv("VERTEX_LOCATION"); envLoc != "" {
+			location = envLoc
+		}
+		if location == "" {
+			location = "us-east5"
+		}
+		if envModel := os.Getenv("VERTEX_MODEL"); envModel != "" {
+			llmModel = envModel
+		}
+		if llmModel == "" {
+			llmModel = "claude-sonnet-4@20250514"
+		}
+		if projectID != "" {
+			var err error
+			llmProvider, err = provider.NewVertexClaudeLLMProvider(provider.VertexClaudeConfig{
+				ProjectID: projectID,
+				Location:  location,
+				Model:     llmModel,
+			})
+			if err != nil {
+				logger.Error("failed to create vertex claude provider", zap.Error(err))
+			} else {
+				logger.Info("LLM provider enabled", zap.String("provider", "vertex-claude"), zap.String("model", llmModel), zap.String("location", location))
+			}
+		} else {
+			logger.Warn("vertex-claude LLM disabled (no project_id or VERTEX_PROJECT_ID)")
+		}
+	case "openai":
+		apiKey := cfg.LLM.APIKey
+		if envKey := os.Getenv("OPENAI_API_KEY"); envKey != "" {
+			apiKey = envKey
+		}
+		if envModel := os.Getenv("OPENAI_MODEL"); envModel != "" {
+			llmModel = envModel
+		}
+		if llmModel == "" {
+			llmModel = "gpt-4o-mini"
+		}
+		if apiKey != "" {
+			llmProvider = provider.NewOpenAILLMProvider(apiKey, cfg.LLM.BaseURL)
+			logger.Info("LLM provider enabled", zap.String("provider", "openai"), zap.String("model", llmModel))
+		} else {
+			logger.Warn("openai LLM disabled (no api_key or OPENAI_API_KEY)")
+		}
+	default:
+		logger.Warn("unknown LLM provider type", zap.String("type", llmProviderType))
+	}
+
+	piperURL := os.Getenv("PIPER_TTS_URL")
+	if piperURL == "" {
+		piperURL = "http://piper-tts:5000"
+	}
+	piperVoice := os.Getenv("PIPER_TTS_VOICE")
+	defaultTTS := provider.NewPiperTTSProvider(piperURL, piperVoice)
+	logger.Info("TTS provider enabled", zap.String("provider", "piper"), zap.String("url", piperURL))
+
+	dbSvc := service.NewDatabaseService(credSvc, dbQueryRepo, queryHistoryRepo, llmProvider, llmModel)
+
+	graphEngine := service.NewGraphExecutionEngine(credSvc, providerFactory, mcpPool, llmProvider, defaultTTS, dbSvc)
 
 	httpHandler := handler.NewHTTPHandler(agentSvc, credSvc, sessionRepo, templateRepo)
-	wsHandler := handler.NewWSHandler(agentSvc, graphEngine, sessionMgr, credSvc)
+	wsHandler := handler.NewWSHandler(agentSvc, graphEngine, sessionMgr, credSvc, dbSvc)
 	ragflowSvc := service.NewRAGFlowManagementService(credSvc)
 	ragflowHandler := handler.NewRAGFlowHandler(ragflowSvc)
 	dbHandler := handler.NewDatabaseHandler(dbSvc)
