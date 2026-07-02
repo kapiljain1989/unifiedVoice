@@ -366,7 +366,9 @@ func (ah *AuthHandler) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
 
-		if path == "/healthz" || path == "/metrics" || path == "/api/auth/login" ||
+		if path == "/healthz" || strings.HasSuffix(path, "/healthz") ||
+			path == "/metrics" || strings.HasSuffix(path, "/metrics") ||
+			path == "/api/auth/login" ||
 			path == "/ws" || path == "/siprec" || path == "/siprec/events" ||
 			strings.HasPrefix(path, "/_next") || path == "/favicon.ico" {
 			next.ServeHTTP(w, r)

@@ -151,25 +151,60 @@ export async function deleteTrunk(id: string) {
   await apiClient.delete(`${GW}/api/trunks/${id}`);
 }
 
+export async function testTrunk(address: string, port: number): Promise<{ address: string; reachable: boolean; latency_ms: number; error?: string }> {
+  const res = await apiClient.post(`${GW}/api/trunks/test`, { address, port });
+  return res.data;
+}
+
 // ── DID Routes ──
 
 export async function fetchDIDRoutes(): Promise<DIDRoute[]> {
-  const res = await apiClient.get<DIDRoute[]>(`${GW}/api/did-routes`);
+  const res = await apiClient.get<DIDRoute[]>(`${GW}/api/routing/dids`);
   return res.data;
 }
 
 export async function createDIDRoute(route: Partial<DIDRoute>): Promise<DIDRoute> {
-  const res = await apiClient.post<DIDRoute>(`${GW}/api/did-routes`, route);
+  const res = await apiClient.post<DIDRoute>(`${GW}/api/routing/dids`, route);
   return res.data;
 }
 
 export async function updateDIDRoute(id: string, route: Partial<DIDRoute>): Promise<DIDRoute> {
-  const res = await apiClient.put<DIDRoute>(`${GW}/api/did-routes/${id}`, route);
+  const res = await apiClient.put<DIDRoute>(`${GW}/api/routing/dids/${id}`, route);
   return res.data;
 }
 
 export async function deleteDIDRoute(id: string) {
-  await apiClient.delete(`${GW}/api/did-routes/${id}`);
+  await apiClient.delete(`${GW}/api/routing/dids/${id}`);
+}
+
+// ── Agent-Member Sync ──
+
+export interface AgentByUser {
+  agent_id: string;
+  user_id: string;
+  name: string;
+  status: string;
+  department: string;
+}
+
+export async function fetchAgentsByUsers(): Promise<AgentByUser[]> {
+  const res = await apiClient.get<AgentByUser[]>(`${GW}/api/agents/by-users`);
+  return res.data;
+}
+
+export async function syncMemberAgent(
+  userId: string,
+  email: string,
+  fullName: string,
+  enabled: boolean,
+): Promise<{ agent_id?: string; enabled: boolean }> {
+  const res = await apiClient.post(`${GW}/api/agents/sync-member`, {
+    user_id: userId,
+    email,
+    full_name: fullName,
+    enabled,
+  });
+  return res.data;
 }
 
 // ── WebRTC ──

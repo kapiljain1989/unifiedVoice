@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"regexp"
@@ -24,6 +25,7 @@ type DIDRoute struct {
 	OverflowDestination string          `json:"overflow_destination,omitempty"`
 	IvrID               *string         `json:"ivr_id,omitempty"`
 	Enabled             bool            `json:"enabled"`
+	TenantID            string          `json:"tenant_id,omitempty"`
 	CreatedAt           string          `json:"created_at,omitempty"`
 }
 
@@ -198,18 +200,72 @@ func (r *DIDRouter) matchTimeCondition(condJSON json.RawMessage) bool {
 // RegisterRoutes adds DID routing API endpoints
 func (r *DIDRouter) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/routing/dids", r.handleDIDs)
+	mux.HandleFunc("/api/routing/dids/", r.handleDIDByID)
+}
+
+func (r *DIDRouter) handleDIDByID(w http.ResponseWriter, req *http.Request) {
+	id := strings.TrimPrefix(req.URL.Path, "/api/routing/dids/")
+	if id == "" {
+		http.Error(w, `{"error":"route id required"}`, http.StatusBadRequest)
+		return
+	}
+
+	switch req.Method {
+	case "PUT":
+		r.updateDID(w, req, id)
+	case "DELETE":
+		r.deleteDIDByID(w, req, id)
+	default:
+		http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
+	}
 }
 
 func (r *DIDRouter) handleDIDs(w http.ResponseWriter, req *http.Request) {
 	switch req.Method {
 	case "GET":
-		r.mu.RLock()
-		routes := r.routes
-		r.mu.RUnlock()
-		if routes == nil {
-			routes = []DIDRoute{}
+		tenantID := getTenantIDFromContext(req.Context())
+		if r.db != nil && tenantID != "" {
+			rows, err := r.db.QueryContext(req.Context(),
+				`SELECT id, did_pattern, match_type, trunk_id, destination_type, destination_value,
+				        priority, time_condition, COALESCE(overflow_destination,''), enabled, created_at, ivr_id
+				 FROM did_routes WHERE tenant_id=$1 ORDER BY priority DESC, created_at ASC`, tenantID)
+			if err != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+				return
+			}
+			defer rows.Close()
+
+			var routes []DIDRoute
+			for rows.Next() {
+				var rt DIDRoute
+				var trunkID, timeCond, ivrID sql.NullString
+				rows.Scan(&rt.ID, &rt.DIDPattern, &rt.MatchType, &trunkID,
+					&rt.DestinationType, &rt.DestinationValue,
+					&rt.Priority, &timeCond, &rt.OverflowDestination, &rt.Enabled, &rt.CreatedAt, &ivrID)
+				if trunkID.Valid {
+					rt.TrunkID = &trunkID.String
+				}
+				if ivrID.Valid {
+					rt.IvrID = &ivrID.String
+				}
+				if timeCond.Valid && timeCond.String != "" {
+					rt.TimeCondition = json.RawMessage(timeCond.String)
+				}
+				routes = append(routes, rt)
+			}
+			if routes == nil {
+				routes = []DIDRoute{}
+			}
+			writeJSON(w, http.StatusOK, routes)
+		} else {
+			r.mu.RLock()
+			routes := r.routes
+			r.mu.RUnlock()
+			if routes == nil {
+				routes = []DIDRoute{}
+			}
+			writeJSON(w, http.StatusOK, routes)
 		}
-		writeJSON(w, http.StatusOK, routes)
 
 	case "POST":
 		var rt DIDRoute
@@ -230,6 +286,8 @@ func (r *DIDRouter) handleDIDs(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 
+		tenantID := getTenantIDFromContext(req.Context())
+
 		var id string
 		var timeCond *string
 		if len(rt.TimeCondition) > 0 {
@@ -237,10 +295,10 @@ func (r *DIDRouter) handleDIDs(w http.ResponseWriter, req *http.Request) {
 			timeCond = &s
 		}
 		err := r.db.QueryRowContext(req.Context(),
-			`INSERT INTO did_routes (did_pattern, match_type, trunk_id, destination_type, destination_value, priority, time_condition, overflow_destination, enabled)
-			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+			`INSERT INTO did_routes (did_pattern, match_type, trunk_id, destination_type, destination_value, priority, time_condition, overflow_destination, enabled, tenant_id)
+			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
 			rt.DIDPattern, rt.MatchType, rt.TrunkID, rt.DestinationType, rt.DestinationValue,
-			rt.Priority, timeCond, rt.OverflowDestination, true).Scan(&id)
+			rt.Priority, timeCond, rt.OverflowDestination, true, tenantID).Scan(&id)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
@@ -259,13 +317,73 @@ func (r *DIDRouter) handleDIDs(w http.ResponseWriter, req *http.Request) {
 			http.Error(w, `{"error":"id required"}`, http.StatusBadRequest)
 			return
 		}
-		if r.db != nil {
-			r.db.ExecContext(req.Context(), `DELETE FROM did_routes WHERE id=$1`, body.ID)
-			r.loadRoutes()
-		}
-		writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+		r.deleteDIDByID(w, req, body.ID)
 
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
+}
+
+func (r *DIDRouter) deleteDIDByID(w http.ResponseWriter, req *http.Request, id string) {
+	if r.db == nil {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+		return
+	}
+	tenantID := getTenantIDFromContext(req.Context())
+	if tenantID != "" {
+		r.db.ExecContext(req.Context(), `DELETE FROM did_routes WHERE id=$1 AND tenant_id=$2`, id, tenantID)
+	} else {
+		r.db.ExecContext(req.Context(), `DELETE FROM did_routes WHERE id=$1`, id)
+	}
+	r.loadRoutes()
+	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+}
+
+func (r *DIDRouter) updateDID(w http.ResponseWriter, req *http.Request, id string) {
+	if r.db == nil {
+		http.Error(w, `{"error":"database required"}`, http.StatusServiceUnavailable)
+		return
+	}
+	var rt DIDRoute
+	if err := json.NewDecoder(req.Body).Decode(&rt); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+		return
+	}
+
+	tenantID := getTenantIDFromContext(req.Context())
+	var timeCond *string
+	if len(rt.TimeCondition) > 0 {
+		s := string(rt.TimeCondition)
+		timeCond = &s
+	}
+
+	query := `UPDATE did_routes SET
+		did_pattern=COALESCE(NULLIF($1,''),did_pattern),
+		match_type=COALESCE(NULLIF($2,''),match_type),
+		trunk_id=$3,
+		destination_type=COALESCE(NULLIF($4,''),destination_type),
+		destination_value=COALESCE(NULLIF($5,''),destination_value),
+		priority=$6,
+		time_condition=$7,
+		overflow_destination=COALESCE(NULLIF($8,''),overflow_destination),
+		enabled=$9
+		WHERE id=$10`
+	args := []any{
+		rt.DIDPattern, rt.MatchType, rt.TrunkID, rt.DestinationType, rt.DestinationValue,
+		rt.Priority, timeCond, rt.OverflowDestination, rt.Enabled, id,
+	}
+	if tenantID != "" {
+		query += fmt.Sprintf(" AND tenant_id=$%d", len(args)+1)
+		args = append(args, tenantID)
+	}
+
+	_, err := r.db.ExecContext(req.Context(), query, args...)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+
+	r.loadRoutes()
+	slog.Info("DID route updated", "id", id)
+	writeJSON(w, http.StatusOK, map[string]string{"id": id, "status": "updated"})
 }

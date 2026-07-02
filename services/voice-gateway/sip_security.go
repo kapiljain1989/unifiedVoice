@@ -79,7 +79,7 @@ func (ss *SIPSecurity) loadTrunks() {
 		       COALESCE(trunk_type,'direct'),
 		       COALESCE(auth_realm,''), COALESCE(auth_user,''), COALESCE(auth_password_hash,''),
 		       COALESCE(tls_enabled,false), COALESCE(srtp_enabled,false),
-		       COALESCE(security_policy,'strict'), COALESCE(tenant_id,'')
+		       COALESCE(security_policy,'strict'), COALESCE(tenant_id::text,'')
 		FROM sip_trunks WHERE status='active'`)
 	if err != nil {
 		slog.Error("load SIP trunks", "err", err)
@@ -315,10 +315,12 @@ func (ss *SIPSecurity) logEvent(eventType, trunkID, sourceIP, callID, details st
 	}
 
 	trunkName := ""
+	tenantID := ""
 	ss.mu.RLock()
 	for _, t := range ss.trunks {
 		if t.ID == trunkID {
 			trunkName = t.Name
+			tenantID = t.TenantID
 			break
 		}
 	}
@@ -331,9 +333,13 @@ func (ss *SIPSecurity) logEvent(eventType, trunkID, sourceIP, callID, details st
 	if trunkID != "" {
 		trunkIDPtr = &trunkID
 	}
+	var tenantIDPtr *string
+	if tenantID != "" {
+		tenantIDPtr = &tenantID
+	}
 
-	ss.db.ExecContext(ctx, `INSERT INTO sip_security_log (event_type, trunk_id, trunk_name, source_ip, call_id, details)
-		VALUES ($1, $2, $3, $4, $5, $6)`, eventType, trunkIDPtr, trunkName, sourceIP, callID, details)
+	ss.db.ExecContext(ctx, `INSERT INTO sip_security_log (event_type, trunk_id, trunk_name, source_ip, call_id, details, tenant_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)`, eventType, trunkIDPtr, trunkName, sourceIP, callID, details, tenantIDPtr)
 }
 
 // LoadTLSConfig loads TLS certificate for SIP-TLS listener

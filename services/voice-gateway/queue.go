@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -294,11 +295,13 @@ type agentInfo struct {
 type AgentManager struct {
 	mu     sync.Mutex
 	agents map[string]*agentInfo
+	db     *sql.DB
 }
 
-func NewAgentManager() *AgentManager {
+func NewAgentManager(db *sql.DB) *AgentManager {
 	return &AgentManager{
 		agents: make(map[string]*agentInfo),
+		db:     db,
 	}
 }
 
@@ -339,12 +342,34 @@ func (am *AgentManager) handleAgentStatus(w http.ResponseWriter, r *http.Request
 }
 
 func (am *AgentManager) handleAgentDirectory(w http.ResponseWriter, r *http.Request) {
-	am.mu.Lock()
-	result := make([]agentInfo, 0, len(am.agents))
-	for _, a := range am.agents {
-		result = append(result, *a)
+	tenantID := getTenantIDFromContext(r.Context())
+
+	var result []agentInfo
+
+	if am.db != nil {
+		query := `SELECT id, name, COALESCE(extension,''), COALESCE(status,'Offline'), COALESCE(department,'Support'), COALESCE(active_calls,0)
+			FROM agents WHERE user_id IS NOT NULL AND status != 'Disabled'`
+		var args []any
+		if tenantID != "" {
+			query += ` AND tenant_id=$1`
+			args = append(args, tenantID)
+		}
+		query += ` ORDER BY name`
+
+		rows, err := am.db.QueryContext(r.Context(), query, args...)
+		if err == nil {
+			defer rows.Close()
+			for rows.Next() {
+				var a agentInfo
+				rows.Scan(&a.ID, &a.Name, &a.Ext, &a.Status, &a.Department, &a.ActiveCalls)
+				result = append(result, a)
+			}
+		}
 	}
-	am.mu.Unlock()
+
+	if result == nil {
+		result = []agentInfo{}
+	}
 
 	// Enrich with active SIPREC session data
 	siprecSessionsMu.Lock()

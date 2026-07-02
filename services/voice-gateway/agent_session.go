@@ -59,6 +59,8 @@ func (m *AgentSessionManager) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/agents/online", m.handleOnlineAgents)
 	mux.HandleFunc("/api/agents/assign-queue", m.handleAssignQueue)
 	mux.HandleFunc("/api/agents/link-user", m.handleLinkUser)
+	mux.HandleFunc("/api/agents/sync-member", m.handleSyncMember)
+	mux.HandleFunc("/api/agents/by-users", m.handleAgentsByUsers)
 }
 
 // Get agent profile for the logged-in user
@@ -78,15 +80,26 @@ func (m *AgentSessionManager) handleAgentMe(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	if profile.Status == "Disabled" {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"linked":  false,
+			"message": "Your calling agent profile has been disabled. Contact an admin to re-enable it.",
+		})
+		return
+	}
+
 	// Mark agent as online
 	m.mu.Lock()
-	if _, ok := m.sessions[profile.ID]; !ok {
+	if sess, ok := m.sessions[profile.ID]; ok {
+		profile.Status = sess.Status
+	} else {
 		m.sessions[profile.ID] = &AgentOnlineSession{
 			AgentID:   profile.ID,
 			UserID:    userID,
 			Status:    "Available",
 			LoginTime: time.Now(),
 		}
+		profile.Status = "Available"
 		if m.db != nil {
 			m.db.ExecContext(r.Context(), `UPDATE agents SET status='Available' WHERE id=$1`, profile.ID)
 		}
@@ -115,7 +128,7 @@ func (m *AgentSessionManager) handleUpdateStatus(w http.ResponseWriter, r *http.
 	var body struct{ Status string `json:"status"` }
 	json.NewDecoder(r.Body).Decode(&body)
 
-	validStatuses := map[string]bool{"Available": true, "Busy": true, "On Break": true, "Wrap-up": true, "Offline": true}
+	validStatuses := map[string]bool{"Available": true, "Busy": true, "On Break": true, "Wrap-up": true, "Offline": true, "Disabled": true}
 	if !validStatuses[body.Status] {
 		http.Error(w, "invalid status", http.StatusBadRequest)
 		return
@@ -286,6 +299,111 @@ func (m *AgentSessionManager) handleLinkUser(w http.ResponseWriter, r *http.Requ
 	}
 
 	writeJSON(w, http.StatusOK, map[string]string{"status": "linked"})
+}
+
+func (m *AgentSessionManager) handleSyncMember(w http.ResponseWriter, r *http.Request) {
+	if r.Method != "POST" {
+		http.Error(w, "POST required", http.StatusMethodNotAllowed)
+		return
+	}
+	if m.db == nil {
+		http.Error(w, "database required", http.StatusServiceUnavailable)
+		return
+	}
+
+	var body struct {
+		UserID   string `json:"user_id"`
+		Email    string `json:"email"`
+		FullName string `json:"full_name"`
+		Enabled  bool   `json:"enabled"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.UserID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "user_id required"})
+		return
+	}
+
+	tenantID := getTenantIDFromContext(r.Context())
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+
+	if body.Enabled {
+		var agentID string
+		err := m.db.QueryRowContext(ctx,
+			`SELECT id FROM agents WHERE user_id=$1 AND tenant_id=$2`, body.UserID, tenantID).Scan(&agentID)
+
+		if err == sql.ErrNoRows {
+			err = m.db.QueryRowContext(ctx,
+				`INSERT INTO agents (name, email, user_id, tenant_id, status, department)
+				 VALUES ($1, $2, $3, $4, 'Offline', 'Support')
+				 ON CONFLICT (email) DO UPDATE SET user_id=$3, status='Offline', name=$1
+				 RETURNING id`,
+				body.FullName, body.Email, body.UserID, tenantID).Scan(&agentID)
+			if err != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+				return
+			}
+			slog.Info("agent created from member", "agent_id", agentID, "user_id", body.UserID, "name", body.FullName)
+		} else if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		} else {
+			m.db.ExecContext(ctx, `UPDATE agents SET status='Offline' WHERE id=$1 AND status='Disabled'`, agentID)
+		}
+
+		writeJSON(w, http.StatusOK, map[string]any{"agent_id": agentID, "enabled": true})
+	} else {
+		result, err := m.db.ExecContext(ctx,
+			`UPDATE agents SET status='Disabled', updated_at=NOW() WHERE user_id=$1 AND tenant_id=$2`,
+			body.UserID, tenantID)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		rows, _ := result.RowsAffected()
+		slog.Info("agent disabled from member", "user_id", body.UserID, "rows", rows)
+		writeJSON(w, http.StatusOK, map[string]any{"enabled": false})
+	}
+}
+
+func (m *AgentSessionManager) handleAgentsByUsers(w http.ResponseWriter, r *http.Request) {
+	if m.db == nil {
+		writeJSON(w, http.StatusOK, []map[string]any{})
+		return
+	}
+
+	tenantID := getTenantIDFromContext(r.Context())
+	query := `SELECT id, COALESCE(user_id::text,''), name, COALESCE(status,'Offline'), COALESCE(department,'Support')
+		FROM agents WHERE user_id IS NOT NULL`
+	var args []any
+	if tenantID != "" {
+		query += ` AND tenant_id=$1`
+		args = append(args, tenantID)
+	}
+	query += ` ORDER BY name`
+
+	rows, err := m.db.QueryContext(r.Context(), query, args...)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	defer rows.Close()
+
+	var result []map[string]any
+	for rows.Next() {
+		var id, userID, name, status, department string
+		rows.Scan(&id, &userID, &name, &status, &department)
+		result = append(result, map[string]any{
+			"agent_id":   id,
+			"user_id":    userID,
+			"name":       name,
+			"status":     status,
+			"department": department,
+		})
+	}
+	if result == nil {
+		result = []map[string]any{}
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 // --- Helpers ---

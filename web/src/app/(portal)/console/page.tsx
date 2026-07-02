@@ -533,7 +533,10 @@ export default function ConsolePage() {
                 </div>
                 <div className="flex-1 overflow-y-auto px-2 pb-2">
                   <AgentDirectory
-                    agents={teamMembers}
+                    agents={[...teamMembers].sort((a, b) => {
+                      const order: Record<string, number> = { "Available": 0, "On Call": 1, "Busy": 2, "On Break": 3, "Wrap-up": 4, "Offline": 5 };
+                      return (order[a.status] ?? 4) - (order[b.status] ?? 4);
+                    })}
                     callActive={isCallActive}
                     onTransfer={(a) => handleBlindTransfer(a.name)}
                     onConference={handleConference}

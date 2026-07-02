@@ -6,6 +6,8 @@ import {
   useInviteMember,
   useUpdateMemberRole,
   useRemoveMember,
+  useAgentsByUsers,
+  useSyncMemberAgent,
 } from "@/hooks/use-members";
 import { useAuthStore } from "@/stores/auth-store";
 import {
@@ -42,6 +44,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Switch } from "@/components/ui/switch";
 import { Trash2, Loader2, UserPlus } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -49,9 +52,11 @@ const ROLES = ["admin", "member", "viewer"] as const;
 
 export default function MembersPage() {
   const { data: members, isLoading } = useMembers();
+  const { data: agentsByUsers } = useAgentsByUsers();
   const inviteMember = useInviteMember();
   const updateRole = useUpdateMemberRole();
   const removeMember = useRemoveMember();
+  const syncAgent = useSyncMemberAgent();
   const currentUser = useAuthStore((s) => s.user);
 
   const [email, setEmail] = useState("");
@@ -163,6 +168,7 @@ export default function MembersPage() {
                   <TableHead>Name</TableHead>
                   <TableHead>Email</TableHead>
                   <TableHead>Role</TableHead>
+                  <TableHead>Calling Agent</TableHead>
                   <TableHead>Joined</TableHead>
                   <TableHead className="text-right">Actions</TableHead>
                 </TableRow>
@@ -215,6 +221,44 @@ export default function MembersPage() {
                             </SelectContent>
                           </Select>
                         )}
+                      </TableCell>
+                      <TableCell>
+                        {member.role === "viewer" ? (
+                          <span className="text-xs text-muted-foreground">—</span>
+                        ) : (() => {
+                          const agent = agentsByUsers?.find(
+                            (a) => a.user_id === member.user_id
+                          );
+                          const enabled = !!agent && agent.status !== "Disabled";
+                          return (
+                            <div className="flex items-center gap-2">
+                              <Switch
+                                checked={enabled}
+                                onCheckedChange={(checked) =>
+                                  syncAgent.mutate({
+                                    userId: member.user_id,
+                                    email: member.email,
+                                    fullName: member.full_name,
+                                    enabled: checked,
+                                  })
+                                }
+                                disabled={syncAgent.isPending}
+                              />
+                              {agent && agent.status !== "Disabled" && (
+                                <Badge
+                                  variant={
+                                    agent.status === "Available"
+                                      ? "default"
+                                      : "secondary"
+                                  }
+                                  className="text-xs"
+                                >
+                                  {agent.status}
+                                </Badge>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </TableCell>
                       <TableCell className="text-xs text-muted-foreground">
                         {new Date(member.joined_at).toLocaleDateString()}

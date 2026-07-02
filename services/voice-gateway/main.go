@@ -310,7 +310,7 @@ func main() {
 	queueMgr := NewQueueManager(gw)
 	gw.queueMgr = queueMgr
 	queueMgr.RegisterRoutes(mux)
-	agentMgr := NewAgentManager()
+	agentMgr := NewAgentManager(api.db)
 	agentMgr.RegisterRoutes(mux)
 
 	mux.HandleFunc("/ws", gw.handleFS)
@@ -362,7 +362,7 @@ func main() {
 		handler = http.StripPrefix(prefix, handler)
 		slog.Info("route prefix configured", "prefix", prefix)
 	}
-	if envOr("AUTH_ENABLED", "") == "true" {
+	if envOr("AUTH_ENABLED", "") == "true" || os.Getenv("UNIFIED_VOICE_AUTH") == "true" {
 		handler = auth.Middleware(handler)
 		slog.Info("authentication enabled")
 	}

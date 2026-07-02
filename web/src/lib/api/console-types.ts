@@ -86,12 +86,20 @@ export interface HealthStatus {
 export interface SIPTrunk {
   id: string;
   name: string;
+  provider: string;
   address: string;
   port: number;
+  transport: string;
+  register: boolean;
+  username: string;
+  caller_id: string;
+  codecs: string;
   trunk_type: string;
   tls_enabled: boolean;
   srtp_enabled: boolean;
   security_policy: string;
+  auth_realm: string;
+  auth_user: string;
   status: string;
   created_at: string;
   updated_at: string;
@@ -100,10 +108,13 @@ export interface SIPTrunk {
 export interface DIDRoute {
   id: string;
   did_number: string;
+  did_pattern: string;
+  match_type: string;
   trunk_id: string;
   destination_type: "queue" | "agent" | "ai_agent";
   destination_value: string;
   priority: number;
+  enabled: boolean;
   status: string;
 }
 

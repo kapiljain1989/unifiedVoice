@@ -8,6 +8,7 @@ const tabs = [
   { label: "Profile", href: "/settings/profile" },
   { label: "Members", href: "/settings/members" },
   { label: "Webhooks", href: "/settings/webhooks" },
+  { label: "Telephony", href: "/settings/telephony" },
   { label: "Billing", href: "/settings/billing" },
   { label: "API Keys", href: "/settings/api-keys" },
   { label: "Advanced", href: "/settings/advanced" },
