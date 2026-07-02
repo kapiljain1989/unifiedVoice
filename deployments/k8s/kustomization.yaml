@@ -16,6 +16,7 @@ resources:
   - infra/elasticsearch.yaml
   - infra/mysql.yaml
   - infra/ragflow.yaml
+  - infra/tei-embedding.yaml
   # Application
   - base/configmaps.yaml
   - base/services.yaml

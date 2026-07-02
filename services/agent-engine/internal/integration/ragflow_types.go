@@ -32,14 +32,15 @@ type UpdateDatasetRequest struct {
 }
 
 type Document struct {
-	ID         string  `json:"id"`
-	Name       string  `json:"name"`
-	Size       int64   `json:"size"`
-	ChunkCount int     `json:"chunk_count"`
-	Run        string  `json:"run"`
-	Progress   float64 `json:"progress"`
-	Status     string  `json:"status"`
-	CreatedAt  int64   `json:"create_time"`
+	ID          string  `json:"id"`
+	Name        string  `json:"name"`
+	Size        int64   `json:"size"`
+	ChunkCount  int     `json:"chunk_count"`
+	Run         string  `json:"run"`
+	Progress    float64 `json:"progress"`
+	ProgressMsg string  `json:"progress_msg,omitempty"`
+	Status      string  `json:"status"`
+	CreatedAt   int64   `json:"create_time"`
 }
 
 type ChatAssistant struct {

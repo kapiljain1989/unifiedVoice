@@ -212,7 +212,11 @@ docker-build-piper:
 	@echo "Building Docker image for piper..."
 	docker build -t unifiedvoice/piper:latest services/piper
 
-docker-build-all: docker-build-web docker-build-piper
+docker-build-tei:
+	@echo "Building Docker image for tei-embedding..."
+	docker build -t unifiedvoice/tei-embedding:latest services/tei-embedding
+
+docker-build-all: docker-build-web docker-build-piper docker-build-tei
 	@for svc in $(ALL_SERVICES); do \
 		echo "Building Docker image for $$svc..."; \
 		docker build -t unifiedvoice/$$svc:latest -f services/$$svc/Dockerfile .; \

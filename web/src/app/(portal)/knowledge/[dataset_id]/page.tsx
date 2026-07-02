@@ -3,7 +3,7 @@
 import { useRef, useState, useMemo } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useParams } from "next/navigation";
-import { ChevronRight, Trash2, Play, Loader2, Upload, AlertCircle } from "lucide-react";
+import { ChevronRight, Trash2, Play, Loader2, Upload, AlertCircle, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -77,6 +77,20 @@ export default function DocumentsPage() {
   const startParsing = useStartParsing();
 
   const dataset = datasets?.find((d) => d.id === datasetId);
+
+  const failedDocs = useMemo(
+    () => documents?.filter((d) => d.run === "FAIL") || [],
+    [documents]
+  );
+
+  const handleRetryAllFailed = () => {
+    if (failedDocs.length === 0) return;
+    startParsing.mutate({
+      credentialId,
+      datasetId,
+      docIds: failedDocs.map((d) => d.id),
+    });
+  };
 
   const handleFileSelect = (files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -159,11 +173,29 @@ export default function DocumentsPage() {
         <span className="text-foreground font-medium">{dataset?.name}</span>
       </div>
 
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Documents</h1>
-        <p className="text-sm text-muted-foreground mt-1">
-          Upload and manage documents for this knowledge base
-        </p>
+      <div className="flex items-start justify-between">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">Documents</h1>
+          <p className="text-sm text-muted-foreground mt-1">
+            Upload and manage documents for this knowledge base
+          </p>
+        </div>
+        {failedDocs.length > 0 && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleRetryAllFailed}
+            disabled={startParsing.isPending}
+            className="text-red-600 border-red-200 hover:bg-red-50"
+          >
+            {startParsing.isPending ? (
+              <Loader2 className="h-4 w-4 animate-spin mr-2" />
+            ) : (
+              <RotateCcw className="h-4 w-4 mr-2" />
+            )}
+            Retry {failedDocs.length} Failed
+          </Button>
+        )}
       </div>
 
       <div
@@ -188,7 +220,7 @@ export default function DocumentsPage() {
           <Upload className="h-6 w-6 text-muted-foreground" />
           <p className="text-sm font-medium">Drop files here or click to upload</p>
           <p className="text-xs text-muted-foreground">
-            Support for PDF, DOCX, TXT, and other document formats
+            Support for PDF, DOCX, TXT, Excel, CSV, and other document formats
           </p>
         </div>
         {uploadDocs.isPending && (
@@ -252,6 +284,11 @@ export default function DocumentsPage() {
                           />
                         </div>
                       )}
+                      {doc.run === "FAIL" && doc.progress_msg && (
+                        <p className="text-xs text-red-600 truncate max-w-[200px]" title={doc.progress_msg}>
+                          {doc.progress_msg.split("\n").filter(Boolean).pop()}
+                        </p>
+                      )}
                     </div>
                   </TableCell>
                   <TableCell className="text-sm text-muted-foreground">
@@ -259,7 +296,7 @@ export default function DocumentsPage() {
                   </TableCell>
                   <TableCell className="text-right">
                     <div className="flex items-center justify-end gap-2">
-                      {doc.run === "UNSTART" && (
+                      {(doc.run === "UNSTART" || doc.run === "FAIL") && (
                         <Button
                           size="sm"
                           variant="ghost"
@@ -268,9 +305,12 @@ export default function DocumentsPage() {
                             handleParse(doc.id);
                           }}
                           disabled={startParsing.isPending}
+                          title={doc.run === "FAIL" ? "Retry parsing" : "Start parsing"}
                         >
                           {startParsing.isPending ? (
                             <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : doc.run === "FAIL" ? (
+                            <RotateCcw className="h-4 w-4" />
                           ) : (
                             <Play className="h-4 w-4" />
                           )}

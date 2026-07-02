@@ -61,6 +61,8 @@ load_images() {
   done
   echo "    Loading unifiedvoice/piper:latest..."
   kind load docker-image "unifiedvoice/piper:latest" --name "$KIND_CLUSTER_NAME"
+  echo "    Loading unifiedvoice/tei-embedding:latest..."
+  kind load docker-image "unifiedvoice/tei-embedding:latest" --name "$KIND_CLUSTER_NAME"
   echo "    Loading unifiedvoice/web:latest..."
   kind load docker-image "unifiedvoice/web:latest" --name "$KIND_CLUSTER_NAME"
 }
@@ -131,6 +133,7 @@ deploy() {
   kubectl -n "$NAMESPACE" rollout status statefulset/kafka --timeout=120s
   kubectl -n "$NAMESPACE" rollout status deployment/whisper --timeout=180s
   kubectl -n "$NAMESPACE" rollout status deployment/piper-tts --timeout=180s
+  kubectl -n "$NAMESPACE" rollout status deployment/tei-embedding --timeout=180s
   echo "==> Waiting for services..."
   for svc in "${SERVICES[@]}"; do
     echo "    Waiting for ${svc}..."

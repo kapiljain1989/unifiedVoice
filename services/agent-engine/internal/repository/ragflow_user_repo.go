@@ -29,6 +29,54 @@ func NewMySQLRAGFlowUserRepo(db *sql.DB) RAGFlowUserRepo {
 	return &mysqlRAGFlowUserRepo{db: db}
 }
 
+const (
+	builtinEmbdID    = "BAAI/bge-small-en-v1.5@default@Builtin"
+	builtinModelName = "BAAI/bge-small-en-v1.5"
+)
+
+func provisionBuiltinEmbedding(ctx context.Context, tx *sql.Tx, tenantID string, nowMs int64, now time.Time) error {
+	providerID := newRAGFlowID()
+	instanceID := newRAGFlowID()
+	modelID := newRAGFlowID()
+
+	_, err := tx.ExecContext(ctx,
+		`UPDATE tenant SET embd_id = ? WHERE id = ?`,
+		builtinEmbdID, tenantID,
+	)
+	if err != nil {
+		return fmt.Errorf("set embd_id: %w", err)
+	}
+
+	_, err = tx.ExecContext(ctx,
+		`INSERT INTO tenant_model_provider (id, create_time, create_date, update_time, update_date, provider_name, tenant_id)
+		VALUES (?, ?, ?, ?, ?, 'Builtin', ?)`,
+		providerID, nowMs, now, nowMs, now, tenantID,
+	)
+	if err != nil {
+		return fmt.Errorf("insert tenant_model_provider: %w", err)
+	}
+
+	_, err = tx.ExecContext(ctx,
+		`INSERT INTO tenant_model_instance (id, create_time, create_date, update_time, update_date, instance_name, provider_id, api_key, status, extra)
+		VALUES (?, ?, ?, ?, ?, 'default', ?, '', 'active', '{}')`,
+		instanceID, nowMs, now, nowMs, now, providerID,
+	)
+	if err != nil {
+		return fmt.Errorf("insert tenant_model_instance: %w", err)
+	}
+
+	_, err = tx.ExecContext(ctx,
+		`INSERT INTO tenant_model (id, create_time, create_date, update_time, update_date, model_name, provider_id, instance_id, model_type, status, extra)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'embedding', 'active', '{"max_tokens": 512}')`,
+		modelID, nowMs, now, nowMs, now, builtinModelName, providerID, instanceID,
+	)
+	if err != nil {
+		return fmt.Errorf("insert tenant_model: %w", err)
+	}
+
+	return nil
+}
+
 func (r *mysqlRAGFlowUserRepo) UserExistsByEmail(ctx context.Context, email string) (bool, error) {
 	var count int
 	err := r.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM user WHERE email = ?", email).Scan(&count)
@@ -96,6 +144,10 @@ func (r *mysqlRAGFlowUserRepo) ProvisionUser(ctx context.Context, email, nicknam
 	)
 	if err != nil {
 		return "", "", fmt.Errorf("insert ragflow api_token: %w", err)
+	}
+
+	if err := provisionBuiltinEmbedding(ctx, tx, userID, nowMs, now); err != nil {
+		return "", "", fmt.Errorf("provision builtin embedding: %w", err)
 	}
 
 	if err := tx.Commit(); err != nil {

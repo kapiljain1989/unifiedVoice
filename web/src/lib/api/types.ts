@@ -808,6 +808,7 @@ export interface RAGFlowDocument {
   chunk_count: number;
   run: string;
   progress: number;
+  progress_msg?: string;
   create_time: string;
 }
 

@@ -32,6 +32,12 @@ data:
       username: ''
       password: ''
       host: 'redis:6379'
+    user_default_llm:
+      default_models:
+        embedding_model:
+          name: "BAAI/bge-small-en-v1.5"
+          base_url: "http://tei-embedding:8080"
+          api_key: "empty"
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -54,6 +60,11 @@ spec:
           ports:
             - containerPort: 9380
             - containerPort: 80
+          env:
+            - name: COMPOSE_PROFILES
+              value: "tei-cpu"
+            - name: TEI_MODEL
+              value: "BAAI/bge-small-en-v1.5"
           volumeMounts:
             - name: ragflow-conf
               mountPath: /ragflow/conf/service_conf.yaml.template
