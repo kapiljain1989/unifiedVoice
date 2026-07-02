@@ -260,16 +260,18 @@ kind-test:
 	@kubectl port-forward svc/voice-gateway 8080:8080 -n unifiedvoice &>/dev/null &
 	@sleep 3
 	@echo "Seeding RAGFlow test data..."
-	@kubectl exec deploy/mysql -n unifiedvoice -- mysql -uroot -pragflow_root rag_flow -e " \
-		INSERT IGNORE INTO user (id, create_time, create_date, update_time, update_date, access_token, nickname, password, email, language, is_authenticated, is_active, is_anonymous, login_channel, status, is_superuser) \
-		VALUES ('e2e_test_user_001', UNIX_TIMESTAMP()*1000, NOW(), UNIX_TIMESTAMP()*1000, NOW(), 'e2e-test-access-token-001', 'E2ETest', '', 'e2etest@unifiedvoice.com', 'English', '1', '1', '0', 'password', '1', 1); \
-		INSERT IGNORE INTO tenant (id, create_time, create_date, update_time, update_date, name, llm_id, embd_id, asr_id, img2txt_id, rerank_id, parser_ids, credit, status) \
-		VALUES ('e2e_test_user_001', UNIX_TIMESTAMP()*1000, NOW(), UNIX_TIMESTAMP()*1000, NOW(), 'E2ETest', '', '', '', '', '', '', 1000000, '1'); \
-		INSERT IGNORE INTO user_tenant (id, create_time, create_date, update_time, update_date, user_id, tenant_id, role) \
-		VALUES ('e2e_ut_001', UNIX_TIMESTAMP()*1000, NOW(), UNIX_TIMESTAMP()*1000, NOW(), 'e2e_test_user_001', 'e2e_test_user_001', 'owner'); \
-		INSERT IGNORE INTO api_token (id, create_time, create_date, update_time, update_date, token, tenant_id, dialog_id, source) \
-		VALUES ('e2e_token_001', UNIX_TIMESTAMP()*1000, NOW(), UNIX_TIMESTAMP()*1000, NOW(), 'ragflow-e2e-test-api-key-001', 'e2e_test_user_001', '', 'agent'); \
-	" 2>/dev/null || echo "RAGFlow seed skipped (mysql not ready or data exists)"
+	@kubectl exec deploy/mysql -n unifiedvoice -- mysql -uroot -pragflow_root rag_flow \
+		-e "INSERT IGNORE INTO user (id, create_time, create_date, update_time, update_date, access_token, nickname, password, email, language, is_authenticated, is_active, is_anonymous, login_channel, status, is_superuser) VALUES ('e2e_test_user_001', UNIX_TIMESTAMP()*1000, NOW(), UNIX_TIMESTAMP()*1000, NOW(), 'e2e-test-access-token-001', 'E2ETest', '', 'e2etest@unifiedvoice.com', 'English', '1', '1', '0', 'password', '1', 1);" \
+		2>/dev/null || true
+	@kubectl exec deploy/mysql -n unifiedvoice -- mysql -uroot -pragflow_root rag_flow \
+		-e "INSERT IGNORE INTO tenant (id, create_time, create_date, update_time, update_date, name, llm_id, embd_id, asr_id, img2txt_id, rerank_id, parser_ids, credit, status) VALUES ('e2e_test_user_001', UNIX_TIMESTAMP()*1000, NOW(), UNIX_TIMESTAMP()*1000, NOW(), 'E2ETest', '', '', '', '', '', '', 1000000, '1');" \
+		2>/dev/null || true
+	@kubectl exec deploy/mysql -n unifiedvoice -- mysql -uroot -pragflow_root rag_flow \
+		-e "INSERT IGNORE INTO user_tenant (id, create_time, create_date, update_time, update_date, user_id, tenant_id, role) VALUES ('e2e_ut_001', UNIX_TIMESTAMP()*1000, NOW(), UNIX_TIMESTAMP()*1000, NOW(), 'e2e_test_user_001', 'e2e_test_user_001', 'owner');" \
+		2>/dev/null || true
+	@kubectl exec deploy/mysql -n unifiedvoice -- mysql -uroot -pragflow_root rag_flow \
+		-e "INSERT IGNORE INTO api_token (create_time, create_date, update_time, update_date, token, tenant_id, dialog_id, source) VALUES (UNIX_TIMESTAMP()*1000, NOW(), UNIX_TIMESTAMP()*1000, NOW(), 'ragflow-e2e-test-api-key-001', 'e2e_test_user_001', '', 'agent');" \
+		2>/dev/null || echo "RAGFlow seed skipped (mysql not ready or data exists)"
 	@echo "Running e2e tests on Kind cluster..."
 	AGENT_ENGINE_URL=http://localhost:8097 \
 	RAGFLOW_URL=http://localhost:9380 \

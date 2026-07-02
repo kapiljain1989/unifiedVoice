@@ -216,14 +216,14 @@ func TestRAGFlow_Documents(t *testing.T) {
 	}
 
 	// Start parsing (may fail if no embedding model configured — non-fatal)
-	resp = doJSON(t, "POST", base+"/documents/parse?credential_id="+credID, map[string]interface{}{
+	resp = doJSON(t, "POST", base+"/datasets/"+dsID+"/documents/parse?credential_id="+credID, map[string]interface{}{
 		"document_ids": []string{docID},
 	}, token)
 	if resp.Error != nil {
 		t.Logf("start parsing skipped (no embedding model): %s: %s", resp.Error.Code, resp.Error.Message)
 	} else {
 		// Stop parsing (may be a no-op if already finished)
-		resp = doJSON(t, "DELETE", base+"/documents/parse?credential_id="+credID, map[string]interface{}{
+		resp = doJSON(t, "DELETE", base+"/datasets/"+dsID+"/documents/parse?credential_id="+credID, map[string]interface{}{
 			"document_ids": []string{docID},
 		}, token)
 		if resp.Error != nil {
