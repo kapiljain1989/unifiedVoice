@@ -1389,7 +1389,7 @@ metadata:
   name: agent-engine
   namespace: unifiedvoice
 spec:
-  replicas: 2
+  replicas: 1
   selector:
     matchLabels:
       app: agent-engine
@@ -1526,6 +1526,15 @@ spec:
               value: "/keys/jwt-public.pem"
             - name: ROUTE_PREFIX
               value: "/v1/gateway"
+            - name: ESL_HOST
+              value: "freeswitch.unifiedvoice.svc.cluster.local"
+            - name: ESL_PORT
+              value: "8022"
+            - name: ESL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: sbc-credentials
+                  key: esl-password
             - name: AGENT_ENGINE_SERVICE_TOKEN
               valueFrom:
                 secretKeyRef:

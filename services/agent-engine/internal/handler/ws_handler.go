@@ -71,11 +71,18 @@ func (h *WSHandler) handleConnect(validator auth.TokenValidator) gin.HandlerFunc
 
 		agentID := c.Param("agent_id")
 
-		agent, err := h.agentSvc.Get(c.Request.Context(), userCtx.TenantID, agentID)
+		var agent *domain.Agent
+		if userCtx.HasRole("service") {
+			agent, err = h.agentSvc.GetGlobal(c.Request.Context(), agentID)
+		} else {
+			agent, err = h.agentSvc.Get(c.Request.Context(), userCtx.TenantID, agentID)
+		}
 		if err != nil || agent == nil {
 			c.JSON(http.StatusNotFound, gin.H{"error": "agent not found"})
 			return
 		}
+
+		tenantID := agent.TenantID
 
 		if agent.Status != domain.AgentDeployed && agent.Status != domain.AgentDraft {
 			c.JSON(http.StatusConflict, gin.H{"error": "agent not deployed"})
@@ -105,7 +112,7 @@ func (h *WSHandler) handleConnect(validator auth.TokenValidator) gin.HandlerFunc
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "credential service does not support resolution"})
 			return
 		}
-		compiledGraph, err := h.graphEngine.LoadGraph(c.Request.Context(), version.GraphData, credResolver, userCtx.TenantID)
+		compiledGraph, err := h.graphEngine.LoadGraph(c.Request.Context(), version.GraphData, credResolver, tenantID)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to compile graph"})
 			return
@@ -116,7 +123,7 @@ func (h *WSHandler) handleConnect(validator auth.TokenValidator) gin.HandlerFunc
 			UserAgent: c.Request.UserAgent(),
 		}
 
-		session, err := h.sessionMgr.CreateSession(c.Request.Context(), agentID, versionNum, userCtx.TenantID, userCtx.UserID, clientInfo)
+		session, err := h.sessionMgr.CreateSession(c.Request.Context(), agentID, versionNum, tenantID, userCtx.UserID, clientInfo)
 		if err != nil {
 			h.logger.Error("failed to create session", zap.Error(err))
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "session limit reached"})
@@ -131,12 +138,13 @@ func (h *WSHandler) handleConnect(validator auth.TokenValidator) gin.HandlerFunc
 		}
 		defer conn.Close()
 
+		sessionStart := time.Now()
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 
 		execSession := &service.ExecutionSession{
 			SessionID:       session.SessionID,
-			TenantID:        userCtx.TenantID,
+			TenantID:        tenantID,
 			UserID:          userCtx.UserID,
 			Graph:           compiledGraph,
 			DatabaseService: h.dbSvc,
@@ -155,9 +163,10 @@ func (h *WSHandler) handleConnect(validator auth.TokenValidator) gin.HandlerFunc
 		audioOut := make(chan []byte, 100)
 		traceOut := make(chan domain.OutTraceEvent, 50)
 		textOut := make(chan domain.OutLLMToken, 100)
+		jsonOut := make(chan interface{}, 100)
 		execSession.TextOut = textOut
 
-		go h.writeLoop(ctx, conn, audioOut, traceOut, textOut, session.SessionID)
+		go h.writeLoop(ctx, conn, audioOut, traceOut, textOut, jsonOut, session.SessionID)
 
 		idleTimeout := time.Duration(agent.Settings.IdleTimeoutS) * time.Second
 		if idleTimeout == 0 {
@@ -190,28 +199,28 @@ func (h *WSHandler) handleConnect(validator auth.TokenValidator) gin.HandlerFunc
 				partial, final, err := h.graphEngine.RouteAudioChunk(ctx, execSession, message)
 				if err != nil {
 					h.logger.Error("audio processing error", zap.String("session_id", session.SessionID), zap.Error(err))
-					_ = conn.WriteJSON(domain.OutError{Type: "error", Code: "PROCESSING_ERROR", Message: err.Error()})
+					jsonOut <- domain.OutError{Type: "error", Code: "PROCESSING_ERROR", Message: err.Error()}
 					continue
 				}
 
 				if execSession.AudioBuffer != nil && !execSession.AudioBuffer.IsEmpty() && partial != nil {
 					h.graphEngine.HandleBargeIn(ctx, execSession)
-					_ = conn.WriteJSON(domain.OutTTSStop{Type: "tts_stop"})
+					jsonOut <- domain.OutTTSStop{Type: "tts_stop"}
 				}
 
 				if partial != nil {
-					_ = conn.WriteJSON(partial)
+					jsonOut <- partial
 				}
 
 				if final != nil {
-					_ = conn.WriteJSON(final)
+					jsonOut <- final
 					go func(text string) {
-						_ = conn.WriteJSON(domain.OutTTSStart{Type: "tts_start"})
+						jsonOut <- domain.OutTTSStart{Type: "tts_start"}
 						if err := h.graphEngine.ExecuteTurn(ctx, execSession, text, audioOut, traceOut); err != nil {
 							h.logger.Error("turn execution error", zap.String("session_id", session.SessionID), zap.Error(err))
-							_ = conn.WriteJSON(domain.OutError{Type: "error", Code: "TURN_ERROR", Message: err.Error()})
+							jsonOut <- domain.OutError{Type: "error", Code: "TURN_ERROR", Message: err.Error()}
 						}
-						_ = conn.WriteJSON(domain.OutTTSEnd{Type: "tts_end"})
+						jsonOut <- domain.OutTTSEnd{Type: "tts_end"}
 					}(final.Text)
 				}
 
@@ -242,14 +251,14 @@ func (h *WSHandler) handleConnect(validator auth.TokenValidator) gin.HandlerFunc
 					json.Unmarshal(message, &msg)
 					if msg.Text != "" {
 						idleTimer.Reset(idleTimeout)
-						_ = conn.WriteJSON(domain.OutFinalSTT{Type: "transcript_final", Text: msg.Text})
+						jsonOut <- domain.OutFinalSTT{Type: "transcript_final", Text: msg.Text}
 						go func(text string) {
-							_ = conn.WriteJSON(domain.OutTTSStart{Type: "tts_start"})
+							jsonOut <- domain.OutTTSStart{Type: "tts_start"}
 							if err := h.graphEngine.ExecuteTurn(ctx, execSession, text, audioOut, traceOut); err != nil {
 								h.logger.Error("turn execution error", zap.String("session_id", session.SessionID), zap.Error(err))
-								_ = conn.WriteJSON(domain.OutError{Type: "error", Code: "TURN_ERROR", Message: err.Error()})
+								jsonOut <- domain.OutError{Type: "error", Code: "TURN_ERROR", Message: err.Error()}
 							}
-							_ = conn.WriteJSON(domain.OutTTSEnd{Type: "tts_end"})
+							jsonOut <- domain.OutTTSEnd{Type: "tts_end"}
 						}(msg.Text)
 					}
 				}
@@ -258,12 +267,24 @@ func (h *WSHandler) handleConnect(validator auth.TokenValidator) gin.HandlerFunc
 
 	cleanup:
 		cancel()
+		time.Sleep(100 * time.Millisecond)
 		h.graphEngine.Shutdown(context.Background(), execSession)
+		durationMs := time.Since(sessionStart).Milliseconds()
+		jsonOut <- domain.OutSessionEnd{
+			Type:       "session_end",
+			TurnCount:  execSession.TurnNumber,
+			DurationMs: durationMs,
+			EndReason:  "session_end",
+		}
+		close(jsonOut)
+		time.Sleep(50 * time.Millisecond)
+		conn.WriteMessage(websocket.CloseMessage,
+			websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
 		h.sessionMgr.EndSession(context.Background(), session.SessionID, domain.EndReasonUserHangup)
 	}
 }
 
-func (h *WSHandler) writeLoop(ctx context.Context, conn *websocket.Conn, audioOut <-chan []byte, traceOut <-chan domain.OutTraceEvent, textOut <-chan domain.OutLLMToken, sessionID string) {
+func (h *WSHandler) writeLoop(ctx context.Context, conn *websocket.Conn, audioOut <-chan []byte, traceOut <-chan domain.OutTraceEvent, textOut <-chan domain.OutLLMToken, jsonOut <-chan interface{}, sessionID string) {
 	for {
 		select {
 		case <-ctx.Done():
@@ -290,6 +311,14 @@ func (h *WSHandler) writeLoop(ctx context.Context, conn *websocket.Conn, audioOu
 			}
 			if err := conn.WriteJSON(token); err != nil {
 				h.logger.Error("failed to write token", zap.String("session_id", sessionID), zap.Error(err))
+				return
+			}
+		case msg, ok := <-jsonOut:
+			if !ok {
+				return
+			}
+			if err := conn.WriteJSON(msg); err != nil {
+				h.logger.Error("failed to write json", zap.String("session_id", sessionID), zap.Error(err))
 				return
 			}
 		}

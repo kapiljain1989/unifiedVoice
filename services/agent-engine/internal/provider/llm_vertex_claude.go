@@ -39,7 +39,7 @@ func NewVertexClaudeLLMProvider(cfg VertexClaudeConfig) (LLMStreamingProvider, e
 		cfg.Location = "us-east5"
 	}
 	if cfg.Model == "" {
-		cfg.Model = "claude-sonnet-4@20250514"
+		cfg.Model = "claude-sonnet-4-5"
 	}
 	return &VertexClaudeLLMProvider{
 		projectID: cfg.ProjectID,

@@ -27,7 +27,7 @@ func NewRAGFlowClient(baseURL, apiKey string) *RAGFlowClient {
 	return &RAGFlowClient{
 		baseURL:    baseURL,
 		apiKey:     apiKey,
-		httpClient: &http.Client{Timeout: 10 * time.Second},
+		httpClient: &http.Client{Timeout: 60 * time.Second},
 		breaker:    NewCircuitBreaker(3, 60*time.Second),
 		logger:     observability.Logger().Named("ragflow-client"),
 	}
@@ -452,21 +452,32 @@ func (c *RAGFlowClient) UploadDocuments(ctx context.Context, datasetID string, f
 }
 
 func (c *RAGFlowClient) ListDocuments(ctx context.Context, datasetID string) ([]Document, error) {
-	apiResp, err := c.doRequest(ctx, http.MethodGet, fmt.Sprintf("/api/v1/datasets/%s/documents", datasetID), nil)
-	if err != nil {
-		return nil, err
+	var allDocs []Document
+	page := 1
+	pageSize := 100
+	for {
+		path := fmt.Sprintf("/api/v1/datasets/%s/documents?page=%d&page_size=%d", datasetID, page, pageSize)
+		apiResp, err := c.doRequest(ctx, http.MethodGet, path, nil)
+		if err != nil {
+			return nil, err
+		}
+		var wrapper struct {
+			Docs  []Document `json:"docs"`
+			Total int        `json:"total"`
+		}
+		if err := json.Unmarshal(apiResp.Data, &wrapper); err != nil {
+			return nil, fmt.Errorf("parsing documents: %w", err)
+		}
+		allDocs = append(allDocs, wrapper.Docs...)
+		if len(allDocs) >= wrapper.Total || len(wrapper.Docs) == 0 {
+			break
+		}
+		page++
 	}
-	var wrapper struct {
-		Docs  []Document `json:"docs"`
-		Total int        `json:"total"`
+	if allDocs == nil {
+		allDocs = []Document{}
 	}
-	if err := json.Unmarshal(apiResp.Data, &wrapper); err != nil {
-		return nil, fmt.Errorf("parsing documents: %w", err)
-	}
-	if wrapper.Docs == nil {
-		wrapper.Docs = []Document{}
-	}
-	return wrapper.Docs, nil
+	return allDocs, nil
 }
 
 func (c *RAGFlowClient) DeleteDocuments(ctx context.Context, datasetID string, docIDs []string) error {
@@ -536,22 +547,56 @@ func (c *RAGFlowClient) DeleteChats(ctx context.Context, ids []string) error {
 }
 
 func (c *RAGFlowClient) ListChunks(ctx context.Context, datasetID, docID string) ([]Chunk, error) {
-	path := fmt.Sprintf("/api/v1/datasets/%s/documents/%s/chunks", datasetID, docID)
-	apiResp, err := c.doRequest(ctx, http.MethodGet, path, nil)
+	var allChunks []Chunk
+	page := 1
+	pageSize := 100
+	for {
+		path := fmt.Sprintf("/api/v1/datasets/%s/documents/%s/chunks?page=%d&page_size=%d", datasetID, docID, page, pageSize)
+		apiResp, err := c.doRequest(ctx, http.MethodGet, path, nil)
+		if err != nil {
+			return nil, err
+		}
+		var wrapper struct {
+			Chunks []Chunk `json:"chunks"`
+			Total  int     `json:"total"`
+		}
+		if err := json.Unmarshal(apiResp.Data, &wrapper); err != nil {
+			return nil, fmt.Errorf("parsing chunks: %w", err)
+		}
+		allChunks = append(allChunks, wrapper.Chunks...)
+		if len(allChunks) >= wrapper.Total || len(wrapper.Chunks) == 0 {
+			break
+		}
+		page++
+	}
+	if allChunks == nil {
+		allChunks = []Chunk{}
+	}
+	return allChunks, nil
+}
+
+func (c *RAGFlowClient) FetchAllChunks(ctx context.Context, datasetID string) ([]RetrievedChunk, error) {
+	docs, err := c.ListDocuments(ctx, datasetID)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("listing documents: %w", err)
 	}
-	var wrapper struct {
-		Chunks []Chunk `json:"chunks"`
-		Total  int     `json:"total"`
+
+	var allChunks []RetrievedChunk
+	for _, doc := range docs {
+		chunks, err := c.ListChunks(ctx, datasetID, doc.ID)
+		if err != nil {
+			c.logger.Warn("failed to list chunks for document", zap.String("doc_id", doc.ID), zap.Error(err))
+			continue
+		}
+		for _, chunk := range chunks {
+			allChunks = append(allChunks, RetrievedChunk{
+				Content: chunk.Content,
+				DocName: doc.Name,
+			})
+		}
 	}
-	if err := json.Unmarshal(apiResp.Data, &wrapper); err != nil {
-		return nil, fmt.Errorf("parsing chunks: %w", err)
-	}
-	if wrapper.Chunks == nil {
-		wrapper.Chunks = []Chunk{}
-	}
-	return wrapper.Chunks, nil
+
+	return allChunks, nil
 }
 
 func (c *RAGFlowClient) AddChunk(ctx context.Context, datasetID, docID, content string) (*Chunk, error) {

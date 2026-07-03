@@ -38,6 +38,7 @@ func (h *RAGFlowHandler) RegisterRoutes(r *gin.Engine, validator auth.TokenValid
 		v1.PUT("/chats/:chat_id", h.UpdateChat)
 		v1.DELETE("/chats", h.DeleteChats)
 
+		v1.GET("/datasets/:dataset_id/fields", h.GetDatasetFields)
 		v1.GET("/datasets/:dataset_id/documents/:document_id/chunks", h.ListChunks)
 		v1.POST("/datasets/:dataset_id/documents/:document_id/chunks", h.AddChunk)
 		v1.PATCH("/datasets/:dataset_id/documents/:document_id/chunks/:chunk_id", h.UpdateChunk)
@@ -327,6 +328,24 @@ func (h *RAGFlowHandler) DeleteChats(c *gin.Context) {
 }
 
 // --- Chunks ---
+
+func (h *RAGFlowHandler) GetDatasetFields(c *gin.Context) {
+	tenantID, credID, err := h.extractContext(c)
+	if err != nil {
+		httputil.Error(c, err)
+		return
+	}
+	datasetID := c.Param("dataset_id")
+	fields, err := h.ragflowSvc.GetDatasetFields(c.Request.Context(), tenantID, credID, datasetID)
+	if err != nil {
+		httputil.Error(c, apperrors.Wrap(err, "getting dataset fields"))
+		return
+	}
+	if fields == nil {
+		fields = []string{}
+	}
+	httputil.OK(c, gin.H{"fields": fields})
+}
 
 func (h *RAGFlowHandler) ListChunks(c *gin.Context) {
 	tenantID, credID, err := h.extractContext(c)

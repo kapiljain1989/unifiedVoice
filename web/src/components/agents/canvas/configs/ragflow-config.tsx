@@ -21,6 +21,7 @@ export function RAGFlowConfig({ config, onChange }: Props) {
   const credentialId = (config.credential_id as string) ?? "";
   const datasetId = (config.dataset_id as string) ?? "";
   const chatId = (config.chat_id as string) ?? "";
+  const fetchMode = (config.fetch_mode as string) ?? "search";
 
   const { data: datasets, isLoading: datasetsLoading } =
     useRAGFlowDatasets(credentialId);
@@ -103,6 +104,27 @@ export function RAGFlowConfig({ config, onChange }: Props) {
             )}
           </SelectContent>
         </Select>
+      </div>
+
+      <div className="space-y-1">
+        <Label className="text-xs">Retrieval Mode</Label>
+        <Select
+          value={fetchMode}
+          onValueChange={(v) => onChange({ fetch_mode: v })}
+        >
+          <SelectTrigger className="h-7 text-xs">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="search">Search (similarity)</SelectItem>
+            <SelectItem value="fetch_all">Fetch All Records</SelectItem>
+          </SelectContent>
+        </Select>
+        <p className="text-[10px] text-muted-foreground">
+          {fetchMode === "fetch_all"
+            ? "Returns all records from the knowledge base."
+            : "Searches using user input as query."}
+        </p>
       </div>
 
       <ConfigInput

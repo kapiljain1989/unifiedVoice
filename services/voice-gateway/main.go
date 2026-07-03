@@ -356,6 +356,9 @@ func main() {
 	trunks := NewTrunkHandler(api.db, gw)
 	trunks.RegisterRoutes(mux)
 
+	campaignRunner := NewCampaignRunner(gw)
+	campaignRunner.RegisterRoutes(mux)
+
 	// Wrap all routes with CORS + auth middleware
 	var handler http.Handler = mux
 	if prefix := os.Getenv("ROUTE_PREFIX"); prefix != "" {

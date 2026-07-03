@@ -27,6 +27,12 @@ const updateAgentSQL = `
 	    endpoint_slug = $5, tags = $6, settings = $7
 	WHERE agent_id = $8 AND tenant_id = $9`
 
+const getAgentGlobalSQL = `
+	SELECT agent_id, tenant_id, created_by, name, description, status,
+	       deployed_version, endpoint_slug, tags, settings, created_at, updated_at
+	FROM agents
+	WHERE agent_id = $1`
+
 const deleteAgentSQL = `DELETE FROM agents WHERE agent_id = $1 AND tenant_id = $2`
 
 type PostgresAgentRepo struct {
@@ -59,6 +65,28 @@ func (r *PostgresAgentRepo) GetByID(ctx context.Context, tenantID, agentID strin
 	var settingsJSON []byte
 
 	err := r.pool.QueryRow(ctx, getAgentSQL, agentID, tenantID).Scan(
+		&a.AgentID, &a.TenantID, &a.CreatedBy, &a.Name, &a.Description, &a.Status,
+		&a.DeployedVersion, &a.EndpointSlug, &a.Tags, &settingsJSON, &a.CreatedAt, &a.UpdatedAt,
+	)
+	if err != nil {
+		if err == pgx.ErrNoRows {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("querying agent: %w", err)
+	}
+
+	if err := json.Unmarshal(settingsJSON, &a.Settings); err != nil {
+		return nil, fmt.Errorf("unmarshaling settings: %w", err)
+	}
+
+	return &a, nil
+}
+
+func (r *PostgresAgentRepo) GetByIDGlobal(ctx context.Context, agentID string) (*domain.Agent, error) {
+	var a domain.Agent
+	var settingsJSON []byte
+
+	err := r.pool.QueryRow(ctx, getAgentGlobalSQL, agentID).Scan(
 		&a.AgentID, &a.TenantID, &a.CreatedBy, &a.Name, &a.Description, &a.Status,
 		&a.DeployedVersion, &a.EndpointSlug, &a.Tags, &settingsJSON, &a.CreatedAt, &a.UpdatedAt,
 	)

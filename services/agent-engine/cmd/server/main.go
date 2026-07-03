@@ -229,7 +229,7 @@ func main() {
 			llmModel = envModel
 		}
 		if llmModel == "" {
-			llmModel = "claude-sonnet-4@20250514"
+			llmModel = "claude-sonnet-4-5"
 		}
 		if projectID != "" {
 			var err error
@@ -290,6 +290,8 @@ func main() {
 	internalHandler := handler.NewInternalHandler(provisioningSvc, dbSvc)
 	sipRouteHandler := handler.NewSIPRouteHandler(sipSvc)
 	sipCallHandler := handler.NewSIPCallHandler(sipSvc, graphEngine, sessionMgr, agentSvc, credSvc, providerFactory)
+	campaignSvc := service.NewCampaignService(agentSvc, graphEngine, credSvc)
+	campaignHandler := handler.NewCampaignHandler(campaignSvc)
 
 	go sessionMgr.RunCleanup(ctx, 60*time.Second)
 
@@ -312,6 +314,7 @@ func main() {
 	wsHandler.RegisterRoutes(router, jwtValidator)
 	ragflowHandler.RegisterRoutes(router, jwtValidator)
 	dbHandler.RegisterRoutes(router, jwtValidator)
+	campaignHandler.RegisterRoutes(router, jwtValidator)
 	internalHandler.RegisterRoutes(router)
 
 	v1Auth := router.Group("/v1")

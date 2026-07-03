@@ -21,6 +21,7 @@ import type {
 export interface AgentNodeData extends Record<string, unknown> {
   label: string;
   config: Record<string, unknown>;
+  output_mapping?: Record<string, string>;
 }
 
 export type AgentNode = Node<AgentNodeData>;
@@ -61,6 +62,7 @@ interface AgentCanvasState {
   selectNode: (nodeId: string | null) => void;
   updateNodeConfig: (nodeId: string, config: Record<string, unknown>) => void;
   updateNodeLabel: (nodeId: string, label: string) => void;
+  updateNodeOutputMapping: (nodeId: string, mapping: Record<string, string>) => void;
 
   pushUndo: () => void;
   undo: () => void;
@@ -175,6 +177,17 @@ export const useAgentCanvasStore = create<AgentCanvasState>()((set, get) => ({
     });
   },
 
+  updateNodeOutputMapping: (nodeId, mapping) => {
+    set({
+      nodes: get().nodes.map((n) =>
+        n.id === nodeId
+          ? { ...n, data: { ...n.data, output_mapping: Object.keys(mapping).length > 0 ? mapping : undefined } }
+          : n
+      ),
+      isDirty: true,
+    });
+  },
+
   pushUndo: () => {
     const { nodes, edges, undoStack } = get();
     const stack = [...undoStack, { nodes: [...nodes], edges: [...edges] }];
@@ -223,6 +236,7 @@ export const useAgentCanvasStore = create<AgentCanvasState>()((set, get) => ({
         data: {
           label: n.data.label,
           config: (n.data.config ?? {}) as Record<string, unknown>,
+          output_mapping: n.data.output_mapping,
         },
       };
     });
@@ -256,6 +270,7 @@ export const useAgentCanvasStore = create<AgentCanvasState>()((set, get) => ({
         data: {
           label: n.data.label,
           config: n.data.config,
+          ...(n.data.output_mapping && { output_mapping: n.data.output_mapping }),
         },
       })),
       edges: edges.map((e) => ({

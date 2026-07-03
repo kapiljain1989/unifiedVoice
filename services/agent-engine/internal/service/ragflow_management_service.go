@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"go.uber.org/zap"
 
@@ -28,6 +29,7 @@ type RAGFlowManagementService interface {
 	UpdateChat(ctx context.Context, tenantID, credentialID, chatID string, req integration.UpdateChatRequest) (*integration.ChatAssistant, error)
 	DeleteChats(ctx context.Context, tenantID, credentialID string, ids []string) error
 
+	GetDatasetFields(ctx context.Context, tenantID, credentialID, datasetID string) ([]string, error)
 	ListChunks(ctx context.Context, tenantID, credentialID, datasetID, docID string) ([]integration.Chunk, error)
 	AddChunk(ctx context.Context, tenantID, credentialID, datasetID, docID, content string) (*integration.Chunk, error)
 	UpdateChunk(ctx context.Context, tenantID, credentialID, datasetID, docID, chunkID string, req integration.UpdateChunkRequest) error
@@ -172,6 +174,77 @@ func (s *ragflowManagementService) DeleteChats(ctx context.Context, tenantID, cr
 	}
 	defer client.Close()
 	return client.DeleteChats(ctx, ids)
+}
+
+func (s *ragflowManagementService) GetDatasetFields(ctx context.Context, tenantID, credentialID, datasetID string) ([]string, error) {
+	client, err := s.resolveClient(ctx, tenantID, credentialID)
+	if err != nil {
+		return nil, err
+	}
+	defer client.Close()
+
+	docs, err := client.ListDocuments(ctx, datasetID)
+	if err != nil {
+		return nil, fmt.Errorf("listing documents: %w", err)
+	}
+	if len(docs) == 0 {
+		return nil, nil
+	}
+
+	chunks, err := client.ListChunks(ctx, datasetID, docs[0].ID)
+	if err != nil {
+		return nil, fmt.Errorf("listing chunks: %w", err)
+	}
+	if len(chunks) == 0 {
+		return nil, nil
+	}
+
+	return extractFieldNames(chunks[0].Content), nil
+}
+
+func extractFieldNames(content string) []string {
+	var fields []string
+	lines := strings.Split(strings.TrimSpace(content), "\n")
+
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if idx := strings.Index(line, ": "); idx > 0 {
+			fields = append(fields, strings.TrimSpace(line[:idx]))
+		}
+	}
+	if len(fields) > 0 {
+		return fields
+	}
+
+	// Pipe-delimited markdown table
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "|") && !strings.Contains(line, "---") {
+			line = strings.TrimPrefix(strings.TrimSuffix(line, "|"), "|")
+			for _, col := range strings.Split(line, "|") {
+				col = strings.TrimSpace(col)
+				if col != "" {
+					fields = append(fields, col)
+				}
+			}
+			return fields
+		}
+	}
+
+	// CSV header row
+	if len(lines) > 0 && strings.Contains(lines[0], ",") {
+		for _, col := range strings.Split(lines[0], ",") {
+			col = strings.TrimSpace(col)
+			if col != "" {
+				fields = append(fields, col)
+			}
+		}
+	}
+
+	return fields
 }
 
 func (s *ragflowManagementService) ListChunks(ctx context.Context, tenantID, credentialID, datasetID, docID string) ([]integration.Chunk, error) {

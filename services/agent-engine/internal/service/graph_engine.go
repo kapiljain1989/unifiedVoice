@@ -19,6 +19,7 @@ import (
 type GraphExecutionEngine interface {
 	LoadGraph(ctx context.Context, graphData domain.GraphDefinition, credResolver CredentialResolver, tenantID string) (*CompiledGraph, error)
 	ExecuteTurn(ctx context.Context, session *ExecutionSession, userText string, audioOut chan<- []byte, traceOut chan<- domain.OutTraceEvent) error
+	ExecuteCampaignTask(ctx context.Context, graph *CompiledGraph, tenantID string, variables domain.SessionVariables, audioOut chan<- []byte) (string, error)
 	RouteAudioChunk(ctx context.Context, session *ExecutionSession, audioData []byte) (*domain.OutPartialSTT, *domain.OutFinalSTT, error)
 	HandleBargeIn(ctx context.Context, session *ExecutionSession) error
 	Shutdown(ctx context.Context, session *ExecutionSession) error
@@ -45,6 +46,15 @@ type CompiledGraph struct {
 	ToolDefs         []LLMToolDefinition
 	PreQueryNodes    []PreQueryNode
 	PreRAGNodes      []PreRAGNode
+	PreTemplateNodes []PreTemplateNode
+	OutputNodes      []OutputNode
+}
+
+type OutputNode struct {
+	NodeID         string
+	OutputType     string
+	SourceVariable string
+	Message        string
 }
 
 type LLMToolDefinition struct {
@@ -60,11 +70,12 @@ type LLMFunctionDef struct {
 }
 
 type PreQueryNode struct {
-	NodeID       string
-	CredentialID string
-	SavedQueryID string
-	QueryName    string
-	Params       map[string]string
+	NodeID        string
+	CredentialID  string
+	SavedQueryID  string
+	QueryName     string
+	Params        map[string]string
+	OutputMapping map[string]string
 }
 
 type PreRAGNode struct {
@@ -75,6 +86,14 @@ type PreRAGNode struct {
 	TopK                int
 	SimilarityThreshold float64
 	Reranking           bool
+	OutputMapping       map[string]string
+	FetchMode           string
+}
+
+type PreTemplateNode struct {
+	NodeID         string
+	Template       string
+	OutputVariable string
 }
 
 type ExecutionSession struct {
@@ -141,7 +160,7 @@ func (e *graphExecutionEngine) LoadGraph(ctx context.Context, graphData domain.G
 
 	for _, node := range graphData.Nodes {
 		switch node.Type {
-		case domain.NodeVoiceTrigger:
+		case domain.NodeVoiceTrigger, domain.NodeStartTrigger:
 			compiled.VoiceTrigger = node
 		case domain.NodeSTT:
 			compiled.STTNode = node
@@ -168,6 +187,8 @@ func (e *graphExecutionEngine) LoadGraph(ctx context.Context, graphData domain.G
 				TopK:                ragCfg.TopK,
 				SimilarityThreshold: ragCfg.SimilarityThreshold,
 				Reranking:           ragCfg.Reranking,
+				OutputMapping:       node.Data.OutputMapping,
+				FetchMode:           ragCfg.FetchMode,
 			})
 		case domain.NodeMCPTool:
 			compiled.ToolNodes = append(compiled.ToolNodes, node)
@@ -181,11 +202,12 @@ func (e *graphExecutionEngine) LoadGraph(ctx context.Context, graphData domain.G
 					}
 				}
 				compiled.PreQueryNodes = append(compiled.PreQueryNodes, PreQueryNode{
-					NodeID:       node.ID,
-					CredentialID: dbCfg.CredentialID,
-					SavedQueryID: dbCfg.SavedQueryID,
-					QueryName:    queryName,
-					Params:       dbCfg.Params,
+					NodeID:        node.ID,
+					CredentialID:  dbCfg.CredentialID,
+					SavedQueryID:  dbCfg.SavedQueryID,
+					QueryName:     queryName,
+					Params:        dbCfg.Params,
+					OutputMapping: node.Data.OutputMapping,
 				})
 			} else {
 				compiled.ToolNodes = append(compiled.ToolNodes, node)
@@ -208,6 +230,34 @@ func (e *graphExecutionEngine) LoadGraph(ctx context.Context, graphData domain.G
 			if cfg, err := parseNodeConfig[domain.SIPGatewayConfig](node); err == nil {
 				compiled.SIPGatewayConfig = &cfg
 			}
+		case domain.NodeTextTemplate:
+			cfg, _ := parseNodeConfig[domain.TextTemplateConfig](node)
+			compiled.PreTemplateNodes = append(compiled.PreTemplateNodes, PreTemplateNode{
+				NodeID:         node.ID,
+				Template:       cfg.Template,
+				OutputVariable: cfg.OutputVariable,
+			})
+		case domain.NodeOutputText:
+			cfg, _ := parseNodeConfig[domain.OutputTextConfig](node)
+			compiled.OutputNodes = append(compiled.OutputNodes, OutputNode{
+				NodeID:         node.ID,
+				OutputType:     "text",
+				SourceVariable: cfg.SourceVariable,
+			})
+		case domain.NodeOutputVoice:
+			cfg, _ := parseNodeConfig[domain.OutputVoiceConfig](node)
+			compiled.OutputNodes = append(compiled.OutputNodes, OutputNode{
+				NodeID:         node.ID,
+				OutputType:     "voice",
+				SourceVariable: cfg.SourceVariable,
+			})
+		case domain.NodeOutputEnd:
+			cfg, _ := parseNodeConfig[domain.OutputEndConfig](node)
+			compiled.OutputNodes = append(compiled.OutputNodes, OutputNode{
+				NodeID:         node.ID,
+				OutputType:     "end",
+				Message:        cfg.Message,
+			})
 		case domain.NodeDTMF, domain.NodeCallTransfer, domain.NodeCallControl,
 			domain.NodeOutboundDial, domain.NodeConference:
 			compiled.ToolNodes = append(compiled.ToolNodes, node)
@@ -385,9 +435,17 @@ func (e *graphExecutionEngine) LoadGraph(ctx context.Context, graphData domain.G
 			zap.String("query_name", pq.QueryName),
 		)
 	}
+	seen := make(map[string]bool)
+	deduped := compiled.ToolDefs[:0]
 	for _, td := range compiled.ToolDefs {
+		if seen[td.Function.Name] {
+			continue
+		}
+		seen[td.Function.Name] = true
+		deduped = append(deduped, td)
 		e.logger.Info("tool def registered", zap.String("name", td.Function.Name))
 	}
+	compiled.ToolDefs = deduped
 
 	return compiled, nil
 }
@@ -425,7 +483,10 @@ func (e *graphExecutionEngine) autoResolveCredentials(ctx context.Context, compi
 }
 
 func (e *graphExecutionEngine) ExecuteTurn(ctx context.Context, session *ExecutionSession, userText string, audioOut chan<- []byte, traceOut chan<- domain.OutTraceEvent) error {
-	if session.LLMProvider == nil {
+	hasLLMNode := session.Graph.LLMNode.ID != ""
+	hasOutputNodes := len(session.Graph.OutputNodes) > 0
+
+	if hasLLMNode && session.LLMProvider == nil {
 		if session.Graph.LLMConfig.CredentialID != "" {
 			_, cred, err := e.credSvc.GetDecrypted(ctx, session.TenantID, session.Graph.LLMConfig.CredentialID)
 			if err != nil {
@@ -438,12 +499,22 @@ func (e *graphExecutionEngine) ExecuteTurn(ctx context.Context, session *Executi
 			session.LLMProvider = llmProv
 		} else if e.defaultLLMProvider != nil {
 			session.LLMProvider = e.defaultLLMProvider
-		} else {
+		} else if !hasOutputNodes {
 			return fmt.Errorf("no LLM provider available")
 		}
 	}
 
-	if session.TTSProvider == nil {
+	needsTTS := hasLLMNode
+	if !needsTTS {
+		for _, out := range session.Graph.OutputNodes {
+			if out.OutputType == "voice" {
+				needsTTS = true
+				break
+			}
+		}
+	}
+
+	if needsTTS && session.TTSProvider == nil {
 		if session.Graph.TTSConfig.CredentialID != "" {
 			_, cred, err := e.credSvc.GetDecrypted(ctx, session.TenantID, session.Graph.TTSConfig.CredentialID)
 			if err != nil {
@@ -470,15 +541,20 @@ func (e *graphExecutionEngine) ExecuteTurn(ctx context.Context, session *Executi
 		STTStartedAt: now,
 	}
 
-	traceOut <- domain.OutTraceEvent{
-		Type:      "trace",
-		NodeID:    session.Graph.LLMNode.ID,
-		NodeType:  string(domain.NodeLLMBrain),
-		Event:     "enter",
-		Timestamp: now.UnixMilli(),
+	if hasLLMNode {
+		traceOut <- domain.OutTraceEvent{
+			Type:      "trace",
+			NodeID:    session.Graph.LLMNode.ID,
+			NodeType:  string(domain.NodeLLMBrain),
+			Event:     "enter",
+			Timestamp: now.UnixMilli(),
+		}
 	}
 
-	messages := e.buildContext(session, userText)
+	var messages []provider.LLMMessage
+	if hasLLMNode {
+		messages = e.buildContext(session, userText)
+	}
 
 	e.logger.Info("ExecuteTurn pre-enrichment check",
 		zap.Int("pre_query_count", len(session.Graph.PreQueryNodes)),
@@ -517,6 +593,17 @@ func (e *graphExecutionEngine) ExecuteTurn(ctx context.Context, session *Executi
 				Role:    "user",
 				Content: contextMsg,
 			})
+			if len(pq.OutputMapping) > 0 && len(result.Rows) > 0 {
+				if session.Variables == nil {
+					session.Variables = make(domain.SessionVariables)
+				}
+				row := result.Rows[0]
+				for srcCol, varName := range pq.OutputMapping {
+					if val, ok := row[srcCol]; ok {
+						session.Variables[varName] = fmt.Sprintf("%v", val)
+					}
+				}
+			}
 			traceOut <- domain.OutTraceEvent{
 				Type:       "trace",
 				NodeID:     pq.NodeID,
@@ -544,6 +631,14 @@ func (e *graphExecutionEngine) ExecuteTurn(ctx context.Context, session *Executi
 			}
 			start := time.Now()
 
+			e.logger.Info("RAGFlow pre-enrichment starting",
+				zap.String("node_id", pr.NodeID),
+				zap.String("credential_id", pr.CredentialID),
+				zap.String("dataset_id", pr.DatasetID),
+				zap.String("chat_id", pr.ChatID),
+				zap.String("user_text", userText),
+				zap.Int("output_mapping_count", len(pr.OutputMapping)),
+			)
 			ragClient, err := e.resolveRAGFlowClient(ctx, session.TenantID, pr.CredentialID)
 			if err != nil {
 				elapsed := int(time.Since(start).Milliseconds())
@@ -560,7 +655,31 @@ func (e *graphExecutionEngine) ExecuteTurn(ctx context.Context, session *Executi
 			}
 
 			var contextText string
-			if pr.ChatID != "" {
+			var retrievedChunks []integration.RetrievedChunk
+			if pr.FetchMode == "fetch_all" && pr.DatasetID != "" {
+				chunks, err := ragClient.FetchAllChunks(ctx, pr.DatasetID)
+				if err != nil {
+					elapsed := int(time.Since(start).Milliseconds())
+					e.logger.Warn("RAGFlow fetch all failed", zap.Error(err))
+					traceOut <- domain.OutTraceEvent{
+						Type:       "trace",
+						NodeID:     pr.NodeID,
+						NodeType:   string(domain.NodeRAGFlow),
+						Event:      "error",
+						DurationMs: &elapsed,
+						Timestamp:  time.Now().UnixMilli(),
+					}
+					ragClient.Close()
+					continue
+				}
+				retrievedChunks = chunks
+				var sb strings.Builder
+				for _, chunk := range retrievedChunks {
+					sb.WriteString(chunk.Content)
+					sb.WriteString("\n---\n")
+				}
+				contextText = sb.String()
+			} else if pr.ChatID != "" {
 				convResp, err := ragClient.Converse(ctx, integration.ConversationRequest{
 					ChatID:   pr.ChatID,
 					Question: userText,
@@ -606,8 +725,14 @@ func (e *graphExecutionEngine) ExecuteTurn(ctx context.Context, session *Executi
 					ragClient.Close()
 					continue
 				}
+				retrievedChunks = result.Chunks
+				e.logger.Info("RAGFlow retrieve result",
+					zap.Int("chunks_returned", len(retrievedChunks)),
+					zap.Float64("threshold", pr.SimilarityThreshold),
+					zap.Int("top_k", topK),
+				)
 				var sb strings.Builder
-				for _, chunk := range result.Chunks {
+				for _, chunk := range retrievedChunks {
 					sb.WriteString(chunk.Content)
 					sb.WriteString("\n---\n")
 				}
@@ -622,6 +747,33 @@ func (e *graphExecutionEngine) ExecuteTurn(ctx context.Context, session *Executi
 					Content: fmt.Sprintf("[Knowledge Base Context]\n%s", contextText),
 				})
 			}
+			if len(pr.OutputMapping) > 0 && len(retrievedChunks) > 0 {
+				if session.Variables == nil {
+					session.Variables = make(domain.SessionVariables)
+				}
+				row := ParseChunkFields(retrievedChunks[0].Content)
+				e.logger.Info("RAGFlow chunk content parsed",
+					zap.String("raw_content", retrievedChunks[0].Content),
+					zap.Any("parsed_fields", row),
+				)
+				for srcCol, varName := range pr.OutputMapping {
+					col := strings.TrimPrefix(srcCol, "- ")
+					if val, ok := row[col]; ok {
+						session.Variables[varName] = val
+						e.logger.Info("RAGFlow mapping hit", zap.String("src", srcCol), zap.String("normalized", col), zap.String("var", varName), zap.String("val", val))
+					} else if val, ok := row[srcCol]; ok {
+						session.Variables[varName] = val
+						e.logger.Info("RAGFlow mapping hit (original key)", zap.String("src", srcCol), zap.String("var", varName), zap.String("val", val))
+					} else {
+						e.logger.Warn("RAGFlow mapping miss", zap.String("src", srcCol), zap.String("normalized", col), zap.String("var", varName))
+					}
+				}
+				e.logger.Info("RAGFlow output mapping applied",
+					zap.Int("fields_parsed", len(row)),
+					zap.Int("mappings", len(pr.OutputMapping)),
+					zap.Any("session_vars", session.Variables),
+				)
+			}
 			traceOut <- domain.OutTraceEvent{
 				Type:       "trace",
 				NodeID:     pr.NodeID,
@@ -632,6 +784,50 @@ func (e *graphExecutionEngine) ExecuteTurn(ctx context.Context, session *Executi
 			}
 			e.logger.Info("RAGFlow pre-enrichment done", zap.Int("ms", elapsed), zap.Int("context_len", len(contextText)))
 		}
+	}
+
+	for _, pt := range session.Graph.PreTemplateNodes {
+		traceOut <- domain.OutTraceEvent{
+			Type:      "trace",
+			NodeID:    pt.NodeID,
+			NodeType:  string(domain.NodeTextTemplate),
+			Event:     "enter",
+			Timestamp: time.Now().UnixMilli(),
+		}
+		start := time.Now()
+		rendered := pt.Template
+		for k, v := range session.Variables {
+			if s, ok := v.(string); ok {
+				rendered = strings.ReplaceAll(rendered, "{{"+k+"}}", s)
+			}
+		}
+		if session.Variables == nil {
+			session.Variables = make(domain.SessionVariables)
+		}
+		if pt.OutputVariable != "" {
+			session.Variables[pt.OutputVariable] = rendered
+		}
+		messages = append(messages, provider.LLMMessage{
+			Role:    "user",
+			Content: fmt.Sprintf("[Template: %s]\n%s", pt.OutputVariable, rendered),
+		})
+		elapsed := int(time.Since(start).Milliseconds())
+		traceOut <- domain.OutTraceEvent{
+			Type:       "trace",
+			NodeID:     pt.NodeID,
+			NodeType:   string(domain.NodeTextTemplate),
+			Event:      "exit",
+			DurationMs: &elapsed,
+			Timestamp:  time.Now().UnixMilli(),
+		}
+		e.logger.Info("text template rendered",
+			zap.String("output_var", pt.OutputVariable),
+			zap.Int("rendered_len", len(rendered)),
+		)
+	}
+
+	if hasOutputNodes && !hasLLMNode {
+		return e.executeOutputNodes(ctx, session, audioOut, traceOut)
 	}
 
 	var tools []provider.LLMToolDefinition
@@ -804,6 +1000,143 @@ func (e *graphExecutionEngine) streamLLMAndTTS(
 	return nil
 }
 
+func (e *graphExecutionEngine) executeOutputNodes(ctx context.Context, session *ExecutionSession, audioOut chan<- []byte, traceOut chan<- domain.OutTraceEvent) error {
+	for _, out := range session.Graph.OutputNodes {
+		traceOut <- domain.OutTraceEvent{
+			Type:      "trace",
+			NodeID:    out.NodeID,
+			NodeType:  "output_" + out.OutputType,
+			Event:     "enter",
+			Timestamp: time.Now().UnixMilli(),
+		}
+		start := time.Now()
+
+		var text string
+		srcVar := out.SourceVariable
+		srcVar = strings.TrimPrefix(srcVar, "{{")
+		srcVar = strings.TrimSuffix(srcVar, "}}")
+		srcVar = strings.TrimSpace(srcVar)
+		if srcVar != "" {
+			if v, ok := session.Variables[srcVar]; ok {
+				text, _ = v.(string)
+			}
+		}
+		if text == "" && out.Message != "" {
+			text = out.Message
+		}
+
+		switch out.OutputType {
+		case "text":
+			if session.TextOut != nil && text != "" {
+				session.TextOut <- domain.OutLLMToken{Type: "llm_token", Token: text}
+			}
+		case "voice":
+			if text != "" {
+				e.streamTTSToClient(ctx, session, text, audioOut, traceOut)
+			}
+		case "end":
+			if session.TextOut != nil && text != "" {
+				session.TextOut <- domain.OutLLMToken{Type: "llm_token", Token: text}
+			}
+		}
+
+		elapsed := int(time.Since(start).Milliseconds())
+		traceOut <- domain.OutTraceEvent{
+			Type:       "trace",
+			NodeID:     out.NodeID,
+			NodeType:   "output_" + out.OutputType,
+			Event:      "exit",
+			DurationMs: &elapsed,
+			Timestamp:  time.Now().UnixMilli(),
+		}
+	}
+	return nil
+}
+
+func (e *graphExecutionEngine) ExecuteCampaignTask(ctx context.Context, graph *CompiledGraph, tenantID string, variables domain.SessionVariables, audioOut chan<- []byte) (string, error) {
+	vars := make(domain.SessionVariables, len(variables))
+	for k, v := range variables {
+		vars[k] = v
+	}
+
+	for _, pt := range graph.PreTemplateNodes {
+		rendered := pt.Template
+		for k, v := range vars {
+			if s, ok := v.(string); ok {
+				rendered = strings.ReplaceAll(rendered, "{{"+k+"}}", s)
+			}
+		}
+		if pt.OutputVariable != "" {
+			vars[pt.OutputVariable] = rendered
+		}
+	}
+
+	var output string
+	var needsTTS bool
+	for _, out := range graph.OutputNodes {
+		srcVar := out.SourceVariable
+		srcVar = strings.TrimPrefix(srcVar, "{{")
+		srcVar = strings.TrimSuffix(srcVar, "}}")
+		srcVar = strings.TrimSpace(srcVar)
+
+		var text string
+		if srcVar != "" {
+			if v, ok := vars[srcVar]; ok {
+				text, _ = v.(string)
+			}
+		}
+		if text == "" && out.Message != "" {
+			text = out.Message
+		}
+		if text != "" {
+			output += text
+		}
+		if out.OutputType == "voice" {
+			needsTTS = true
+		}
+	}
+
+	if !needsTTS || output == "" || audioOut == nil {
+		return output, nil
+	}
+
+	ttsProv := e.defaultTTSProvider
+	if graph.TTSConfig.CredentialID != "" && tenantID != "" {
+		_, cred, err := e.credSvc.GetDecrypted(ctx, tenantID, graph.TTSConfig.CredentialID)
+		if err == nil && cred != nil {
+			if p, err := e.providerFactory.CreateTTSProvider(graph.TTSConfig.Provider, cred); err == nil {
+				ttsProv = p
+			}
+		}
+	}
+	if ttsProv == nil {
+		return output, nil
+	}
+
+	ttsConfig := provider.TTSConfig{
+		Voice:      graph.TTSConfig.Voice,
+		Speed:      graph.TTSConfig.Speed,
+		Format:     graph.TTSConfig.Format,
+		SampleRate: 16000,
+	}
+
+	audioCh, err := ttsProv.Synthesize(ctx, output, ttsConfig)
+	if err != nil {
+		e.logger.Error("campaign TTS synthesis failed", zap.Error(err))
+		return output, nil
+	}
+
+	for chunk := range audioCh {
+		select {
+		case <-ctx.Done():
+			return output, ctx.Err()
+		case audioOut <- chunk:
+		}
+	}
+
+	return output, nil
+}
+
 func (e *graphExecutionEngine) RouteAudioChunk(ctx context.Context, session *ExecutionSession, audioData []byte) (*domain.OutPartialSTT, *domain.OutFinalSTT, error) {
 	if session.STTProvider == nil {
 		sttCfg := session.Graph.STTConfig
@@ -917,9 +1250,15 @@ func (e *graphExecutionEngine) buildContext(session *ExecutionSession, userText 
 	var messages []provider.LLMMessage
 
 	if session.Graph.LLMConfig.SystemPrompt != "" {
+		prompt := session.Graph.LLMConfig.SystemPrompt
+		for k, v := range session.Variables {
+			if s, ok := v.(string); ok {
+				prompt = strings.ReplaceAll(prompt, "{{"+k+"}}", s)
+			}
+		}
 		messages = append(messages, provider.LLMMessage{
 			Role:    "system",
-			Content: session.Graph.LLMConfig.SystemPrompt,
+			Content: prompt,
 		})
 	}
 
@@ -1509,4 +1848,86 @@ func parseNodeConfig[T any](node domain.GraphNode) (T, error) {
 	}
 
 	return cfg, nil
+}
+
+func ParseChunkFields(content string) map[string]string {
+	result := make(map[string]string)
+	lines := strings.Split(strings.TrimSpace(content), "\n")
+
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if line == "" || line == "---" {
+			continue
+		}
+		if strings.HasPrefix(line, "- ") {
+			line = line[2:]
+		}
+		if idx := strings.Index(line, ": "); idx > 0 {
+			key := strings.TrimSpace(line[:idx])
+			val := strings.TrimSpace(line[idx+2:])
+			if key != "" {
+				result[key] = val
+			}
+		}
+	}
+
+	if len(result) > 0 {
+		return result
+	}
+
+	// Fallback: pipe-delimited markdown table (| col1 | col2 |)
+	var dataLines []string
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if line == "" || line == "---" {
+			continue
+		}
+		if strings.Contains(line, "---") && strings.Contains(line, "|") {
+			continue
+		}
+		if strings.HasPrefix(line, "|") {
+			dataLines = append(dataLines, line)
+		}
+	}
+	if len(dataLines) >= 2 {
+		headers := splitPipeLine(dataLines[0])
+		values := splitPipeLine(dataLines[1])
+		for i, h := range headers {
+			if i < len(values) && h != "" {
+				result[h] = values[i]
+			}
+		}
+		return result
+	}
+
+	// Fallback: CSV (header row, data row)
+	var nonEmpty []string
+	for _, line := range lines {
+		t := strings.TrimSpace(line)
+		if t != "" && t != "---" {
+			nonEmpty = append(nonEmpty, t)
+		}
+	}
+	if len(nonEmpty) >= 2 && strings.Contains(nonEmpty[0], ",") {
+		headers := strings.Split(nonEmpty[0], ",")
+		values := strings.Split(nonEmpty[1], ",")
+		for i, h := range headers {
+			h = strings.TrimSpace(h)
+			if i < len(values) && h != "" {
+				result[h] = strings.TrimSpace(values[i])
+			}
+		}
+	}
+
+	return result
+}
+
+func splitPipeLine(line string) []string {
+	line = strings.TrimPrefix(strings.TrimSuffix(strings.TrimSpace(line), "|"), "|")
+	parts := strings.Split(line, "|")
+	var out []string
+	for _, p := range parts {
+		out = append(out, strings.TrimSpace(p))
+	}
+	return out
 }

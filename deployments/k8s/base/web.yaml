@@ -38,6 +38,20 @@ spec:
               value: "http://transcript:8086"
             - name: API_NOTIFICATION_URL
               value: "http://notification:8090"
+            - name: API_BILLING_URL
+              value: "http://billing:8092"
+            - name: API_ANALYTICS_URL
+              value: "http://analytics:8093"
+            - name: API_ADMIN_URL
+              value: "http://admin:8094"
+            - name: API_TTS_URL
+              value: "http://tts:8095"
+            - name: API_ENRICHMENT_URL
+              value: "http://llm-enrichment:8096"
+            - name: API_AGENT_ENGINE_URL
+              value: "http://agent-engine:8097"
+            - name: API_VOICE_GATEWAY_URL
+              value: "http://voice-gateway:8080"
             - name: NEXT_PUBLIC_STREAMING_STT_WS_URL
               value: "ws://localhost"
           resources:

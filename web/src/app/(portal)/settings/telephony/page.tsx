@@ -30,7 +30,7 @@ const emptyTrunkForm = {
   name: "", address: "", port: "5060", transport: "udp", trunk_type: "direct",
   security_policy: "strict", register: false, username: "", caller_id: "",
   codecs: "PCMU,PCMA,G722", auth_realm: "", auth_user: "",
-  tls_enabled: false, srtp_enabled: false,
+  password: "", tls_enabled: false, srtp_enabled: false,
 };
 
 const emptyRouteForm = {
@@ -77,6 +77,7 @@ export default function TelephonySettingsPage() {
       codecs: trunkForm.codecs,
       auth_realm: trunkForm.auth_realm,
       auth_user: trunkForm.auth_user,
+      password: trunkForm.password,
       tls_enabled: trunkForm.tls_enabled,
       srtp_enabled: trunkForm.srtp_enabled,
     });
@@ -101,6 +102,7 @@ export default function TelephonySettingsPage() {
         codecs: editTrunkForm.codecs,
         auth_realm: editTrunkForm.auth_realm,
         auth_user: editTrunkForm.auth_user,
+        password: editTrunkForm.password,
         tls_enabled: editTrunkForm.tls_enabled,
         srtp_enabled: editTrunkForm.srtp_enabled,
       },
@@ -116,6 +118,7 @@ export default function TelephonySettingsPage() {
       register: t.register || false, username: t.username || "",
       caller_id: t.caller_id || "", codecs: t.codecs || "PCMU,PCMA,G722",
       auth_realm: t.auth_realm || "", auth_user: t.auth_user || "",
+      password: "",
       tls_enabled: t.tls_enabled || false, srtp_enabled: t.srtp_enabled || false,
     });
     setEditTrunk(t);
@@ -124,7 +127,7 @@ export default function TelephonySettingsPage() {
   async function handleTestTrunk(t: SIPTrunk) {
     setTestingId(t.id);
     try {
-      const result = await testTrunk(t.address, t.port);
+      const result = await testTrunk(t.address, t.port, t.transport);
       setTestResult((prev) => ({ ...prev, [t.id]: result }));
     } catch {
       setTestResult((prev) => ({ ...prev, [t.id]: { reachable: false, latency_ms: 0, error: "Test failed" } }));
@@ -544,6 +547,10 @@ function TrunkFormFields({ form, setForm }: {
       <div className="space-y-1">
         <Label className="text-xs">Auth User</Label>
         <Input placeholder="Authentication username" value={form.auth_user} onChange={(e) => setForm({ ...form, auth_user: e.target.value })} />
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs">Password</Label>
+        <Input type="password" placeholder="SIP registration password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
       </div>
       <div className="flex items-center gap-6 col-span-2 pt-2">
         <div className="flex items-center gap-2">

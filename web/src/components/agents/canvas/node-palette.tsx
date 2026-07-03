@@ -19,7 +19,12 @@ import {
   Hash,
   PhoneOff,
   PhoneOutgoing,
+  Play,
   Users,
+  FileText,
+  MessageCircle,
+  AudioLines,
+  CircleStop,
   type LucideIcon,
 } from "lucide-react";
 import type { NodeType } from "@/lib/api/types";
@@ -39,6 +44,7 @@ const palette: PaletteGroup[] = [
   {
     category: "Trigger",
     items: [
+      { type: "startTrigger", label: "Start", icon: Play },
       { type: "voiceTrigger", label: "Voice Trigger", icon: Phone },
       { type: "text", label: "Text Trigger", icon: Type },
     ],
@@ -84,6 +90,15 @@ const palette: PaletteGroup[] = [
       { type: "variable", label: "Variable", icon: Variable },
       { type: "humanHandoff", label: "Handoff", icon: PhoneForwarded },
       { type: "wait", label: "Wait", icon: Timer },
+      { type: "textTemplate", label: "Text Template", icon: FileText },
+    ],
+  },
+  {
+    category: "Output",
+    items: [
+      { type: "outputText", label: "Text Output", icon: MessageCircle },
+      { type: "outputVoice", label: "Voice Output", icon: AudioLines },
+      { type: "outputEnd", label: "End", icon: CircleStop },
     ],
   },
 ];

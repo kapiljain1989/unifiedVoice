@@ -15,6 +15,7 @@ import {
   createChat,
   updateChat,
   deleteChats,
+  fetchDatasetFields,
   fetchChunks,
   addChunk,
   updateChunk,
@@ -249,6 +250,17 @@ export function useDeleteChats() {
         queryKey: ["ragflow", "chats", vars.credentialId],
       });
     },
+  });
+}
+
+// --- Dataset Fields ---
+
+export function useRAGFlowDatasetFields(credentialId: string, datasetId: string) {
+  return useQuery({
+    queryKey: ["ragflow", "fields", credentialId, datasetId],
+    queryFn: () => fetchDatasetFields(credentialId, datasetId),
+    enabled: !!credentialId && !!datasetId,
+    staleTime: 30_000,
   });
 }
 

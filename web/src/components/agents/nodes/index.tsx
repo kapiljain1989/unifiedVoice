@@ -19,6 +19,11 @@ import {
   PhoneOff,
   PhoneOutgoing,
   Users,
+  FileText,
+  MessageCircle,
+  AudioLines,
+  CircleStop,
+  Play,
 } from "lucide-react";
 import { makeAgentNode } from "./base-agent-node";
 
@@ -127,6 +132,35 @@ export const ConferenceNode = makeAgentNode(
   "conference"
 );
 
+export const TextTemplateNode = makeAgentNode(
+  <FileText className="h-3.5 w-3.5 text-teal-600" />,
+  "textTemplate"
+);
+
+export const OutputTextNode = makeAgentNode(
+  <MessageCircle className="h-3.5 w-3.5 text-emerald-600" />,
+  "outputText",
+  { hasOutput: false }
+);
+
+export const OutputVoiceNode = makeAgentNode(
+  <AudioLines className="h-3.5 w-3.5 text-blue-600" />,
+  "outputVoice",
+  { hasOutput: false }
+);
+
+export const StartTriggerNode = makeAgentNode(
+  <Play className="h-3.5 w-3.5 text-green-600" />,
+  "startTrigger",
+  { hasInput: false }
+);
+
+export const OutputEndNode = makeAgentNode(
+  <CircleStop className="h-3.5 w-3.5 text-red-600" />,
+  "outputEnd",
+  { hasOutput: false }
+);
+
 export const nodeTypes = {
   voiceTrigger: VoiceTriggerNode,
   stt: STTNode,
@@ -148,4 +182,9 @@ export const nodeTypes = {
   callControl: CallControlNode,
   outboundDial: OutboundDialNode,
   conference: ConferenceNode,
+  textTemplate: TextTemplateNode,
+  outputText: OutputTextNode,
+  outputVoice: OutputVoiceNode,
+  outputEnd: OutputEndNode,
+  startTrigger: StartTriggerNode,
 };

@@ -1,4 +1,5 @@
 import apiClient from "./client";
+import type { ApiResponse } from "./types";
 import type {
   ActiveSession,
   CallRecord,
@@ -151,8 +152,8 @@ export async function deleteTrunk(id: string) {
   await apiClient.delete(`${GW}/api/trunks/${id}`);
 }
 
-export async function testTrunk(address: string, port: number): Promise<{ address: string; reachable: boolean; latency_ms: number; error?: string }> {
-  const res = await apiClient.post(`${GW}/api/trunks/test`, { address, port });
+export async function testTrunk(address: string, port: number, transport?: string): Promise<{ address: string; reachable: boolean; latency_ms: number; error?: string }> {
+  const res = await apiClient.post(`${GW}/api/trunks/test`, { address, port, transport });
   return res.data;
 }
 
@@ -212,6 +213,96 @@ export async function syncMemberAgent(
 export async function sendWebRTCOffer(sdp: string): Promise<{ sdp: string }> {
   const res = await apiClient.post<{ sdp: string }>(`${GW}/api/webrtc/offer`, { sdp });
   return res.data;
+}
+
+// ── Campaign Runner ──
+
+export interface CampaignStatus {
+  agent_id: string;
+  status: string;
+  concurrency?: number;
+  active_sessions?: number;
+  started_at?: string;
+  running_for?: string;
+  total_tasks?: number;
+  completed_tasks?: number;
+  failed_tasks?: number;
+}
+
+export interface CampaignTaskEntry {
+  index: number;
+  worker_id: number;
+  status: "in_progress" | "completed" | "failed";
+  duration_ms: number;
+  output_text?: string;
+  has_audio?: boolean;
+  variables?: Record<string, string>;
+  started_at: string;
+  ended_at?: string;
+  error?: string;
+  session_id?: string;
+  turn_count?: number;
+  end_reason?: string;
+  prospect_name?: string;
+  prospect_phone?: string;
+}
+
+export interface CampaignSummary {
+  total: number;
+  completed: number;
+  failed: number;
+  in_progress: number;
+  avg_duration_ms: number;
+  error_rate: number;
+}
+
+export interface CampaignStats {
+  agent_id: string;
+  status: string;
+  started_at: string;
+  running_for: string;
+  concurrency: number;
+  active_sessions: number;
+  summary: CampaignSummary;
+  task_log: CampaignTaskEntry[];
+  error?: string;
+}
+
+export interface CampaignStartOptions {
+  agent_id: string;
+  concurrency: number;
+}
+
+export async function startCampaign(agentId: string, concurrency: number): Promise<{ status: string; agent_id: string }> {
+  const res = await apiClient.post<ApiResponse<{ status: string; agent_id: string }>>("/campaigns/start", {
+    agent_id: agentId,
+    concurrency,
+  });
+  return res.data.data;
+}
+
+export async function stopCampaign(agentId: string): Promise<{ status: string }> {
+  const res = await apiClient.post<ApiResponse<{ status: string }>>("/campaigns/stop", {
+    agent_id: agentId,
+  });
+  return res.data.data;
+}
+
+export async function getCampaignStatus(agentId: string): Promise<CampaignStatus> {
+  const res = await apiClient.get<ApiResponse<CampaignStatus>>(`/campaigns/${agentId}/status`);
+  return res.data.data;
+}
+
+export async function resetCampaign(agentId: string): Promise<{ status: string }> {
+  const res = await apiClient.post<ApiResponse<{ status: string }>>("/campaigns/reset", {
+    agent_id: agentId,
+  });
+  return res.data.data;
+}
+
+export async function getCampaignStats(agentId: string): Promise<CampaignStats> {
+  const res = await apiClient.get<ApiResponse<CampaignStats>>(`/campaigns/${agentId}/status`);
+  return res.data.data;
 }
 
 // ── SSE Event Source ──

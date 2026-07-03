@@ -11,6 +11,7 @@ import {
   Loader2,
   CheckCircle,
   AlertTriangle,
+  Phone,
 } from "lucide-react";
 import { useReactFlow } from "@xyflow/react";
 import { Button } from "@/components/ui/button";
@@ -26,16 +27,20 @@ interface CanvasToolbarProps {
   agentName: string;
   onSave: () => void;
   onDeploy: () => void;
+  onRunCampaign?: () => void;
   isSaving?: boolean;
   isDeploying?: boolean;
+  campaignPanelOpen?: boolean;
 }
 
 export function CanvasToolbar({
   agentName,
   onSave,
   onDeploy,
+  onRunCampaign,
   isSaving,
   isDeploying,
+  campaignPanelOpen,
 }: CanvasToolbarProps) {
   const { zoomIn, zoomOut, fitView } = useReactFlow();
   const isDirty = useAgentCanvasStore((s) => s.isDirty);
@@ -180,6 +185,20 @@ export function CanvasToolbar({
           )}
           Deploy
         </Button>
+
+        {onRunCampaign && (
+          <>
+            <div className="mx-1 h-4 w-px bg-border" />
+            <Button
+              size="sm"
+              variant={campaignPanelOpen ? "secondary" : "outline"}
+              onClick={onRunCampaign}
+            >
+              <Phone className="mr-1.5 h-3.5 w-3.5" />
+              Campaign
+            </Button>
+          </>
+        )}
       </div>
     </div>
   );

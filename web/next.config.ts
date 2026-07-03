@@ -136,6 +136,14 @@ const nextConfig: NextConfig = {
         destination: `${process.env.API_AGENT_ENGINE_URL || "http://localhost:8097"}/v1/sip`,
       },
       {
+        source: "/api/campaigns/:path*",
+        destination: `${process.env.API_AGENT_ENGINE_URL || "http://localhost:8097"}/v1/campaigns/:path*`,
+      },
+      {
+        source: "/api/campaigns",
+        destination: `${process.env.API_AGENT_ENGINE_URL || "http://localhost:8097"}/v1/campaigns`,
+      },
+      {
         source: "/api/gateway/:path*",
         destination: `${process.env.API_VOICE_GATEWAY_URL || "http://localhost:8080"}/v1/gateway/:path*`,
       },

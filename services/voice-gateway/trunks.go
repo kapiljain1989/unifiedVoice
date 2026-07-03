@@ -566,18 +566,27 @@ func (th *TrunkHandler) handleApply(w http.ResponseWriter, r *http.Request) {
 
 func (th *TrunkHandler) handleTestTrunk(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Address string `json:"address"`
-		Port    int    `json:"port"`
+		Address   string `json:"address"`
+		Port      int    `json:"port"`
+		Transport string `json:"transport"`
 	}
 	json.NewDecoder(r.Body).Decode(&req)
 
 	if req.Port == 0 {
 		req.Port = 5060
 	}
+	if req.Transport == "" {
+		req.Transport = "udp"
+	}
 
 	addr := fmt.Sprintf("%s:%d", req.Address, req.Port)
+	proto := "tcp"
+	if req.Transport == "udp" {
+		proto = "udp"
+	}
+
 	start := time.Now()
-	conn, err := net.DialTimeout("tcp", addr, 5*time.Second)
+	conn, err := net.DialTimeout(proto, addr, 5*time.Second)
 	latency := time.Since(start)
 
 	result := map[string]any{

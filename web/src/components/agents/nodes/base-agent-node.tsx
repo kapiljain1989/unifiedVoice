@@ -12,6 +12,7 @@ const categoryColors: Record<string, string> = {
   tools: "border-orange-500/50 bg-orange-50 dark:bg-orange-950/30",
   logic: "border-yellow-500/50 bg-yellow-50 dark:bg-yellow-950/30",
   telephony: "border-red-500/50 bg-red-50 dark:bg-red-950/30",
+  output: "border-emerald-500/50 bg-emerald-50 dark:bg-emerald-950/30",
 };
 
 const categoryByType: Record<string, string> = {
@@ -35,6 +36,11 @@ const categoryByType: Record<string, string> = {
   callControl: "telephony",
   outboundDial: "telephony",
   conference: "telephony",
+  textTemplate: "logic",
+  outputText: "output",
+  outputVoice: "output",
+  outputEnd: "output",
+  startTrigger: "trigger",
 };
 
 interface BaseAgentNodeProps {

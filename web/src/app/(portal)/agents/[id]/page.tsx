@@ -14,6 +14,7 @@ import { NodeConfigPanel } from "@/components/agents/canvas/node-config-panel";
 import { TestPanel } from "@/components/agents/test-panel/test-panel";
 import { VersionHistoryPanel } from "@/components/agents/canvas/version-history-panel";
 import { TraceLogPanel } from "@/components/agents/canvas/trace-log-panel";
+import { RunCampaignPanel } from "@/components/agents/canvas/run-campaign-panel";
 import { useAgent, useDeployAgent } from "@/hooks/use-agents";
 import { useAgentVersions, useSaveVersion } from "@/hooks/use-agent-canvas";
 import { useAgentCanvasStore } from "@/stores/agent-canvas-store";
@@ -29,6 +30,7 @@ export default function AgentCanvasPage({
   const [testPanelOpen, setTestPanelOpen] = useState(false);
   const [versionPanelOpen, setVersionPanelOpen] = useState(false);
   const [tracePanelOpen, setTracePanelOpen] = useState(false);
+  const [campaignPanelOpen, setCampaignPanelOpen] = useState(false);
   const { data: agent, isLoading: agentLoading } = useAgent(agentId);
   const { data: versions } = useAgentVersions(agentId);
   const saveVersion = useSaveVersion(agentId);
@@ -164,8 +166,10 @@ export default function AgentCanvasPage({
               agentName={agent.name}
               onSave={handleSave}
               onDeploy={handleDeploy}
+              onRunCampaign={() => setCampaignPanelOpen(!campaignPanelOpen)}
               isSaving={saveVersion.isPending}
               isDeploying={deployAgent.isPending}
+              campaignPanelOpen={campaignPanelOpen}
             />
           )}
           <div className="flex flex-1 overflow-hidden">
@@ -188,6 +192,13 @@ export default function AgentCanvasPage({
                 agentId={agentId}
                 latestVersion={versions?.[0]?.version}
                 onClose={() => setTestPanelOpen(false)}
+              />
+            )}
+            {campaignPanelOpen && !isMobile && (
+              <RunCampaignPanel
+                agentId={agentId}
+                isDeployed={agent.deployed_version != null}
+                onClose={() => setCampaignPanelOpen(false)}
               />
             )}
           </div>

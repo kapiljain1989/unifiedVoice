@@ -9,6 +9,7 @@ import (
 type AgentRepo interface {
 	Create(ctx context.Context, agent *domain.Agent) error
 	GetByID(ctx context.Context, tenantID, agentID string) (*domain.Agent, error)
+	GetByIDGlobal(ctx context.Context, agentID string) (*domain.Agent, error)
 	Update(ctx context.Context, agent *domain.Agent) error
 	Delete(ctx context.Context, tenantID, agentID string) error
 	ListByTenant(ctx context.Context, tenantID string, filter AgentFilter) ([]domain.Agent, int, error)

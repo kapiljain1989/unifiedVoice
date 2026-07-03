@@ -1,0 +1,437 @@
+package service
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"go.uber.org/zap"
+
+	"github.com/unifiedvoice/pkg/observability"
+	"github.com/unifiedvoice/services/agent-engine/internal/domain"
+	"github.com/unifiedvoice/services/agent-engine/internal/integration"
+)
+
+type CampaignService interface {
+	Start(ctx context.Context, tenantID, agentID string, concurrency int) error
+	Stop(ctx context.Context, agentID string) error
+	Reset(ctx context.Context, agentID string) error
+	GetStatus(ctx context.Context, agentID string) (*domain.CampaignRun, error)
+	GetRun(agentID string) *domain.CampaignRun
+	List(ctx context.Context) ([]*domain.CampaignRun, error)
+}
+
+type campaignService struct {
+	agentSvc    AgentService
+	graphEngine GraphExecutionEngine
+	credSvc     CredentialService
+	mu          sync.Mutex
+	running     map[string]*domain.CampaignRun
+	logger      *zap.Logger
+}
+
+func NewCampaignService(agentSvc AgentService, graphEngine GraphExecutionEngine, credSvc CredentialService) CampaignService {
+	return &campaignService{
+		agentSvc:    agentSvc,
+		graphEngine: graphEngine,
+		credSvc:     credSvc,
+		running:     make(map[string]*domain.CampaignRun),
+		logger:      observability.Logger().Named("campaign"),
+	}
+}
+
+func (s *campaignService) Start(ctx context.Context, tenantID, agentID string, concurrency int) error {
+	if concurrency < 1 {
+		concurrency = 1
+	}
+	if concurrency > 10 {
+		concurrency = 10
+	}
+
+	s.mu.Lock()
+	if run, ok := s.running[agentID]; ok {
+		run.Mu.Lock()
+		st := run.Status
+		run.Mu.Unlock()
+		if st == domain.CampaignRunning || st == domain.CampaignPreparing {
+			s.mu.Unlock()
+			return fmt.Errorf("campaign already running for this agent")
+		}
+	}
+
+	runCtx, cancel := context.WithCancel(context.Background())
+	run := &domain.CampaignRun{
+		AgentID:     agentID,
+		TenantID:    tenantID,
+		Status:      domain.CampaignPreparing,
+		Concurrency: concurrency,
+		StartedAt:   time.Now(),
+		TaskLog:     make([]domain.CampaignTask, 0),
+		Cancel:      cancel,
+		AudioOut:    make(chan []byte, 200),
+		EventOut:    make(chan domain.CampaignEvent, 50),
+	}
+	s.running[agentID] = run
+	s.mu.Unlock()
+
+	go s.prepareAndRun(runCtx, run, tenantID, agentID, concurrency)
+
+	return nil
+}
+
+func (s *campaignService) prepareAndRun(ctx context.Context, run *domain.CampaignRun, tenantID, agentID string, concurrency int) {
+	log := s.logger.With(zap.String("agent_id", agentID))
+
+	closeChannels := func() {
+		if run.EventOut != nil {
+			close(run.EventOut)
+		}
+		if run.AudioOut != nil {
+			close(run.AudioOut)
+		}
+	}
+
+	fail := func(msg string) {
+		run.Mu.Lock()
+		run.Status = domain.CampaignFailed
+		run.ErrorMsg = msg
+		run.Mu.Unlock()
+		run.SendEvent(domain.CampaignEvent{Type: "campaign_error", Error: msg})
+		closeChannels()
+		log.Error("campaign failed during preparation", zap.String("error", msg))
+	}
+
+	agent, err := s.agentSvc.Get(ctx, tenantID, agentID)
+	if err != nil {
+		fail(fmt.Sprintf("loading agent: %v", err))
+		return
+	}
+	if agent.DeployedVersion == nil {
+		fail("agent has no deployed version")
+		return
+	}
+
+	version, err := s.agentSvc.GetVersion(ctx, agentID, *agent.DeployedVersion)
+	if err != nil {
+		fail(fmt.Sprintf("loading version: %v", err))
+		return
+	}
+
+	credResolver, ok := s.credSvc.(CredentialResolver)
+	if !ok {
+		fail("credential service does not support resolution")
+		return
+	}
+
+	compiled, err := s.graphEngine.LoadGraph(ctx, version.GraphData, credResolver, tenantID)
+	if err != nil {
+		fail(fmt.Sprintf("compiling graph: %v", err))
+		return
+	}
+
+	var ragNode *PreRAGNode
+	for i := range compiled.PreRAGNodes {
+		if compiled.PreRAGNodes[i].FetchMode == "fetch_all" {
+			ragNode = &compiled.PreRAGNodes[i]
+			break
+		}
+	}
+	if ragNode == nil {
+		fail("no knowledge base node with fetch_all mode found in graph")
+		return
+	}
+
+	if ragNode.CredentialID == "" {
+		fail("knowledge base node has no credential configured")
+		return
+	}
+	_, decrypted, err := s.credSvc.GetDecrypted(ctx, tenantID, ragNode.CredentialID)
+	if err != nil {
+		fail(fmt.Sprintf("resolving RAGFlow credential: %v", err))
+		return
+	}
+	if decrypted == nil {
+		fail("RAGFlow credential not found")
+		return
+	}
+
+	ragClient := integration.NewRAGFlowClient(decrypted.BaseURL, decrypted.APIKey)
+	defer ragClient.Close()
+
+	log.Info("fetching KB records")
+	chunks, err := ragClient.FetchAllChunks(ctx, ragNode.DatasetID)
+	if err != nil {
+		fail(fmt.Sprintf("fetching KB records: %v", err))
+		return
+	}
+	if len(chunks) == 0 {
+		fail("no records found in knowledge base")
+		return
+	}
+
+	var records []map[string]string
+	for _, chunk := range chunks {
+		row := ParseChunkFields(chunk.Content)
+		vars := make(map[string]string)
+		for srcCol, varName := range ragNode.OutputMapping {
+			col := strings.TrimPrefix(srcCol, "- ")
+			if val, ok := row[col]; ok {
+				vars[varName] = val
+			} else if val, ok := row[srcCol]; ok {
+				vars[varName] = val
+			}
+		}
+		if len(vars) > 0 {
+			records = append(records, vars)
+		}
+	}
+
+	if len(records) == 0 {
+		fail("no records matched output mapping")
+		return
+	}
+
+	run.Mu.Lock()
+	if run.Status != domain.CampaignPreparing {
+		run.Mu.Unlock()
+		closeChannels()
+		return
+	}
+	run.Status = domain.CampaignRunning
+	run.TotalTasks = len(records)
+	run.Queue = make(chan map[string]string, len(records))
+	run.Mu.Unlock()
+
+	run.SendEvent(domain.CampaignEvent{Type: "campaign_started", Total: len(records)})
+
+	for _, rec := range records {
+		run.Queue <- rec
+	}
+	close(run.Queue)
+
+	log.Info("campaign starting",
+		zap.Int("records", len(records)),
+		zap.Int("concurrency", concurrency),
+	)
+
+	var wg sync.WaitGroup
+	for i := 0; i < concurrency; i++ {
+		wg.Add(1)
+		go s.runWorker(ctx, run, compiled, tenantID, i, &wg)
+	}
+
+	wg.Wait()
+	run.Mu.Lock()
+	if run.Status == domain.CampaignRunning {
+		run.Status = domain.CampaignCompleted
+	}
+	run.Mu.Unlock()
+
+	run.SendEvent(domain.CampaignEvent{Type: "campaign_complete"})
+	closeChannels()
+
+	log.Info("campaign finished",
+		zap.Int("completed", run.CompletedTasks),
+		zap.Int("failed", run.FailedTasks),
+	)
+}
+
+func (s *campaignService) runWorker(ctx context.Context, run *domain.CampaignRun, graph *CompiledGraph, tenantID string, workerID int, wg *sync.WaitGroup) {
+	defer wg.Done()
+	log := s.logger.With(zap.String("agent_id", run.AgentID), zap.Int("worker", workerID))
+
+	taskIndex := 0
+	for {
+		select {
+		case <-ctx.Done():
+			log.Info("worker stopped")
+			return
+		case vars, ok := <-run.Queue:
+			if !ok {
+				log.Info("queue drained, worker exiting")
+				return
+			}
+
+			run.Mu.Lock()
+			if run.Status != domain.CampaignRunning {
+				run.Mu.Unlock()
+				return
+			}
+			run.Mu.Unlock()
+
+			now := time.Now()
+			task := domain.CampaignTask{
+				Index:     taskIndex,
+				Status:    "in_progress",
+				Variables: vars,
+				StartedAt: now,
+				WorkerID:  workerID,
+			}
+
+			run.Mu.Lock()
+			logIdx := run.AppendTask(task)
+			run.Mu.Unlock()
+
+			run.SendEvent(domain.CampaignEvent{Type: "task_start", Index: taskIndex})
+
+			sessionVars := make(domain.SessionVariables, len(vars))
+			for k, v := range vars {
+				sessionVars[k] = v
+			}
+
+			output, err := s.graphEngine.ExecuteCampaignTask(ctx, graph, tenantID, sessionVars, run.AudioOut)
+
+			endTime := time.Now()
+			durationMs := endTime.Sub(now).Milliseconds()
+
+			status := "completed"
+			var errMsg string
+			if err != nil {
+				status = "failed"
+				errMsg = err.Error()
+			}
+
+			run.Mu.Lock()
+			if logIdx < len(run.TaskLog) {
+				entry := &run.TaskLog[logIdx]
+				entry.OutputText = output
+				entry.DurationMs = durationMs
+				entry.EndedAt = &endTime
+				entry.HasAudio = output != "" && err == nil
+				if err != nil {
+					entry.Status = "failed"
+					entry.Error = errMsg
+					run.FailedTasks++
+				} else {
+					entry.Status = "completed"
+					run.CompletedTasks++
+				}
+			}
+			run.Mu.Unlock()
+
+			run.SendEvent(domain.CampaignEvent{
+				Type:       "task_end",
+				Index:      taskIndex,
+				OutputText: output,
+				Status:     status,
+				Error:      errMsg,
+			})
+
+			log.Info("task processed",
+				zap.Int("index", taskIndex),
+				zap.Int64("duration_ms", durationMs),
+				zap.String("output", truncate(output, 100)),
+			)
+
+			taskIndex++
+		}
+	}
+}
+
+func (s *campaignService) Stop(_ context.Context, agentID string) error {
+	s.mu.Lock()
+	run, ok := s.running[agentID]
+	s.mu.Unlock()
+
+	if !ok {
+		return fmt.Errorf("no campaign running for this agent")
+	}
+
+	run.Mu.Lock()
+	run.Status = domain.CampaignStopped
+	run.Mu.Unlock()
+	run.Cancel()
+
+	s.logger.Info("campaign stopped", zap.String("agent_id", agentID))
+	return nil
+}
+
+func (s *campaignService) Reset(_ context.Context, agentID string) error {
+	s.mu.Lock()
+	run, ok := s.running[agentID]
+	if !ok {
+		s.mu.Unlock()
+		return nil
+	}
+	run.Mu.Lock()
+	st := run.Status
+	run.Mu.Unlock()
+	if st == domain.CampaignRunning || st == domain.CampaignPreparing {
+		s.mu.Unlock()
+		return fmt.Errorf("cannot reset a running campaign")
+	}
+	delete(s.running, agentID)
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *campaignService) GetStatus(_ context.Context, agentID string) (*domain.CampaignRun, error) {
+	s.mu.Lock()
+	run, ok := s.running[agentID]
+	s.mu.Unlock()
+
+	if !ok {
+		return &domain.CampaignRun{
+			AgentID: agentID,
+			Status:  domain.CampaignIdle,
+			TaskLog: []domain.CampaignTask{},
+		}, nil
+	}
+
+	run.Mu.Lock()
+	defer run.Mu.Unlock()
+
+	snapshot := &domain.CampaignRun{
+		AgentID:        run.AgentID,
+		TenantID:       run.TenantID,
+		Status:         run.Status,
+		Concurrency:    run.Concurrency,
+		StartedAt:      run.StartedAt,
+		TotalTasks:     run.TotalTasks,
+		CompletedTasks: run.CompletedTasks,
+		FailedTasks:    run.FailedTasks,
+		ErrorMsg:       run.ErrorMsg,
+		TaskLog:        make([]domain.CampaignTask, len(run.TaskLog)),
+	}
+	copy(snapshot.TaskLog, run.TaskLog)
+
+	return snapshot, nil
+}
+
+func (s *campaignService) GetRun(agentID string) *domain.CampaignRun {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.running[agentID]
+}
+
+func (s *campaignService) List(_ context.Context) ([]*domain.CampaignRun, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	var result []*domain.CampaignRun
+	for _, run := range s.running {
+		run.Mu.Lock()
+		snapshot := &domain.CampaignRun{
+			AgentID:        run.AgentID,
+			TenantID:       run.TenantID,
+			Status:         run.Status,
+			Concurrency:    run.Concurrency,
+			StartedAt:      run.StartedAt,
+			TotalTasks:     run.TotalTasks,
+			CompletedTasks: run.CompletedTasks,
+			FailedTasks:    run.FailedTasks,
+		}
+		run.Mu.Unlock()
+		result = append(result, snapshot)
+	}
+	return result, nil
+}
+
+func truncate(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	return s[:max] + "..."
+}

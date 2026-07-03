@@ -26,6 +26,11 @@ import { CallTransferConfig } from "./configs/call-transfer-config";
 import { CallControlConfig } from "./configs/call-control-config";
 import { OutboundDialConfig } from "./configs/outbound-dial-config";
 import { ConferenceConfig } from "./configs/conference-config";
+import { TextTemplateConfig } from "./configs/text-template-config";
+import { OutputTextConfig } from "./configs/output-text-config";
+import { OutputVoiceConfig } from "./configs/output-voice-config";
+import { OutputEndConfig } from "./configs/output-end-config";
+import { NodeOutputMapping } from "./configs/node-output-mapping";
 
 const nodeTypeLabels: Record<string, string> = {
   voiceTrigger: "Voice Trigger",
@@ -48,6 +53,11 @@ const nodeTypeLabels: Record<string, string> = {
   callControl: "Call Control",
   outboundDial: "Outbound Dial",
   conference: "Conference",
+  textTemplate: "Text Template",
+  outputText: "Text Output",
+  outputVoice: "Voice Output",
+  outputEnd: "End",
+  startTrigger: "Start",
 };
 
 export function NodeConfigPanel() {
@@ -56,6 +66,7 @@ export function NodeConfigPanel() {
   const selectNode = useAgentCanvasStore((s) => s.selectNode);
   const updateNodeConfig = useAgentCanvasStore((s) => s.updateNodeConfig);
   const updateNodeLabel = useAgentCanvasStore((s) => s.updateNodeLabel);
+  const updateNodeOutputMapping = useAgentCanvasStore((s) => s.updateNodeOutputMapping);
   const removeNode = useAgentCanvasStore((s) => s.removeNode);
 
   if (!selectedNodeId) return null;
@@ -64,6 +75,7 @@ export function NodeConfigPanel() {
 
   const nodeType = node.type ?? "";
   const config = node.data.config;
+  const supportsOutputMapping = nodeType === "ragflow" || nodeType === "database";
 
   const handleConfigChange = (partial: Record<string, unknown>) => {
     updateNodeConfig(selectedNodeId, partial);
@@ -111,6 +123,14 @@ export function NodeConfigPanel() {
         return <OutboundDialConfig config={config} onChange={handleConfigChange} />;
       case "conference":
         return <ConferenceConfig config={config} onChange={handleConfigChange} />;
+      case "textTemplate":
+        return <TextTemplateConfig config={config} onChange={handleConfigChange} />;
+      case "outputText":
+        return <OutputTextConfig config={config} onChange={handleConfigChange} />;
+      case "outputVoice":
+        return <OutputVoiceConfig config={config} onChange={handleConfigChange} />;
+      case "outputEnd":
+        return <OutputEndConfig config={config} onChange={handleConfigChange} />;
       default:
         return <p className="text-xs text-muted-foreground">No configuration available.</p>;
     }
@@ -146,6 +166,14 @@ export function NodeConfigPanel() {
           </div>
 
           {renderConfig()}
+          {supportsOutputMapping && (
+            <NodeOutputMapping
+              nodeType={nodeType}
+              config={config}
+              mapping={node.data.output_mapping ?? {}}
+              onChange={(m) => updateNodeOutputMapping(selectedNodeId, m)}
+            />
+          )}
         </div>
       </ScrollArea>
 

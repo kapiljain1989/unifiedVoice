@@ -526,6 +526,7 @@ export interface GraphNode {
   data: {
     label: string;
     config: Record<string, unknown>;
+    output_mapping?: Record<string, string>;
   };
 }
 
@@ -564,7 +565,12 @@ export type NodeType =
   | "callTransfer"
   | "callControl"
   | "outboundDial"
-  | "conference";
+  | "conference"
+  | "textTemplate"
+  | "outputText"
+  | "outputVoice"
+  | "outputEnd"
+  | "startTrigger";
 
 export type EdgeType = "audio" | "text" | "tool";
 

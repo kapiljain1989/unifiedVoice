@@ -100,6 +100,7 @@ export interface SIPTrunk {
   security_policy: string;
   auth_realm: string;
   auth_user: string;
+  password?: string;
   status: string;
   created_at: string;
   updated_at: string;

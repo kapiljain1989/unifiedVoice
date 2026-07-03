@@ -173,6 +173,19 @@ export async function deleteChats(
   });
 }
 
+// --- Dataset Fields ---
+
+export async function fetchDatasetFields(
+  credentialId: string,
+  datasetId: string
+): Promise<string[]> {
+  const res = await apiClient.get<ApiResponse<{ fields: string[] }>>(
+    `/ragflow/datasets/${datasetId}/fields`,
+    { params: { credential_id: credentialId } }
+  );
+  return res.data.data.fields;
+}
+
 // --- Chunks ---
 
 export async function fetchChunks(

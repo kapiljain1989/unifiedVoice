@@ -69,3 +69,10 @@ spec:
       backendRefs:
         - name: agent-engine
           port: 8097
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /v1/campaigns
+      backendRefs:
+        - name: agent-engine
+          port: 8097

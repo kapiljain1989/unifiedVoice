@@ -23,6 +23,11 @@ const (
 	NodeCallControl        NodeType = "callControl"
 	NodeOutboundDial       NodeType = "outboundDial"
 	NodeConference         NodeType = "conference"
+	NodeTextTemplate       NodeType = "textTemplate"
+	NodeOutputText         NodeType = "outputText"
+	NodeOutputVoice        NodeType = "outputVoice"
+	NodeOutputEnd          NodeType = "outputEnd"
+	NodeStartTrigger       NodeType = "startTrigger"
 )
 
 type EdgeType string
@@ -58,8 +63,9 @@ type Position struct {
 }
 
 type GraphNodeData struct {
-	Label  string      `json:"label"`
-	Config interface{} `json:"config"`
+	Label         string            `json:"label"`
+	Config        interface{}       `json:"config"`
+	OutputMapping map[string]string `json:"output_mapping,omitempty"`
 }
 
 type GraphEdge struct {
@@ -112,6 +118,7 @@ type RAGFlowConfig struct {
 	TopK                int     `json:"top_k"`
 	SimilarityThreshold float64 `json:"similarity_threshold"`
 	Reranking           bool    `json:"reranking"`
+	FetchMode           string  `json:"fetch_mode,omitempty"`
 }
 
 type MCPToolConfig struct {
@@ -167,6 +174,23 @@ type WaitConfig struct {
 
 type TextConfig struct {
 	Message string `json:"message"`
+}
+
+type TextTemplateConfig struct {
+	Template       string `json:"template"`
+	OutputVariable string `json:"output_variable"`
+}
+
+type OutputTextConfig struct {
+	SourceVariable string `json:"source_variable"`
+}
+
+type OutputVoiceConfig struct {
+	SourceVariable string `json:"source_variable"`
+}
+
+type OutputEndConfig struct {
+	Message string `json:"message,omitempty"`
 }
 
 type SIPGatewayConfig struct {
@@ -232,18 +256,18 @@ func (g *GraphDefinition) Validate() []ValidationError {
 
 	triggerCount := 0
 	for _, n := range g.Nodes {
-		if n.Type == NodeVoiceTrigger || n.Type == NodeSIPGateway || n.Type == NodeText {
+		if n.Type == NodeVoiceTrigger || n.Type == NodeSIPGateway || n.Type == NodeText || n.Type == NodeStartTrigger {
 			triggerCount++
 		}
 	}
 	if triggerCount == 0 {
-		errs = append(errs, ValidationError{NodeID: "", Message: "graph must have at least one trigger node (Voice Trigger, SIP Gateway, or Text)"})
+		errs = append(errs, ValidationError{NodeID: "", Message: "graph must have at least one trigger node (Start, Voice Trigger, SIP Gateway, or Text)"})
 	}
 	if triggerCount > 1 {
 		errs = append(errs, ValidationError{NodeID: "", Message: "graph must have exactly one trigger node"})
 	}
 
-	hasSTT, hasLLM, hasTTS := false, false, false
+	hasSTT, hasLLM, hasTTS, hasOutput := false, false, false, false
 	for _, n := range g.Nodes {
 		switch n.Type {
 		case NodeSTT:
@@ -252,16 +276,20 @@ func (g *GraphDefinition) Validate() []ValidationError {
 			hasLLM = true
 		case NodeTTS:
 			hasTTS = true
+		case NodeOutputText, NodeOutputVoice, NodeOutputEnd:
+			hasOutput = true
 		}
 	}
-	if !hasSTT {
-		errs = append(errs, ValidationError{NodeID: "", Message: "graph must have at least one STT node"})
-	}
-	if !hasLLM {
-		errs = append(errs, ValidationError{NodeID: "", Message: "graph must have at least one LLM Brain node"})
-	}
-	if !hasTTS {
-		errs = append(errs, ValidationError{NodeID: "", Message: "graph must have at least one TTS node"})
+	if !hasOutput {
+		if !hasSTT {
+			errs = append(errs, ValidationError{NodeID: "", Message: "graph must have at least one STT node"})
+		}
+		if !hasLLM {
+			errs = append(errs, ValidationError{NodeID: "", Message: "graph must have at least one LLM Brain node"})
+		}
+		if !hasTTS {
+			errs = append(errs, ValidationError{NodeID: "", Message: "graph must have at least one TTS node"})
+		}
 	}
 
 	nodeSet := make(map[string]bool, len(g.Nodes))

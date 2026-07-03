@@ -15,6 +15,7 @@ import (
 type AgentService interface {
 	Create(ctx context.Context, tenantID, userID string, req CreateAgentRequest) (*domain.Agent, error)
 	Get(ctx context.Context, tenantID, agentID string) (*domain.Agent, error)
+	GetGlobal(ctx context.Context, agentID string) (*domain.Agent, error)
 	Update(ctx context.Context, tenantID, agentID string, req UpdateAgentRequest) (*domain.Agent, error)
 	Delete(ctx context.Context, tenantID, agentID string) error
 	List(ctx context.Context, tenantID string, filter AgentFilter) ([]domain.Agent, int, error)
@@ -132,6 +133,14 @@ func (s *agentService) Create(ctx context.Context, tenantID, userID string, req 
 
 func (s *agentService) Get(ctx context.Context, tenantID, agentID string) (*domain.Agent, error) {
 	agent, err := s.agentRepo.GetByID(ctx, tenantID, agentID)
+	if err != nil {
+		return nil, fmt.Errorf("getting agent: %w", err)
+	}
+	return agent, nil
+}
+
+func (s *agentService) GetGlobal(ctx context.Context, agentID string) (*domain.Agent, error) {
+	agent, err := s.agentRepo.GetByIDGlobal(ctx, agentID)
 	if err != nil {
 		return nil, fmt.Errorf("getting agent: %w", err)
 	}
