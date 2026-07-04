@@ -1,0 +1,58 @@
+<include>
+  <context name="public">
+
+    <!-- Campaign outbound: auto-answer, record audio, bridge to voice-gateway -->
+    <extension name="campaign_outbound">
+      <condition field="${sip_h_X-Campaign}" expression="^true$">
+        <action application="answer"/>
+        <action application="set" data="RECORD_STEREO=true"/>
+        <action application="set" data="recording_dir=/recordings/campaigns"/>
+        <action application="record_session" data="${recording_dir}/${uuid}.wav"/>
+        <action application="set" data="res=${uuid_audio_fork ${uuid} start $${media_gateway_ws} mono 16000}"/>
+        <action application="park"/>
+      </condition>
+    </extension>
+
+    <!-- Co-Pilot mode: 2xxx numbers — MOH while queued, agent picks via Console -->
+    <extension name="copilot">
+      <condition field="destination_number" expression="^(2\d+)$">
+        <action application="answer"/>
+        <action application="set" data="res=${uuid_audio_fork ${uuid} start $${media_gateway_ws_base}/siprec?role=caller&amp;call_id=${uuid} mono 16000}"/>
+        <action application="playback" data="local_stream://moh"/>
+        <action application="park"/>
+      </condition>
+    </extension>
+
+    <!-- Playback test: 9xxx numbers — auto-answer, record RTP to file -->
+    <extension name="playback_record">
+      <condition field="destination_number" expression="^(9\d{3,})$">
+        <action application="answer"/>
+        <action application="set" data="RECORD_STEREO=false"/>
+        <action application="record_session" data="/recordings/${strftime(%Y%m%d_%H%M%S)}_${destination_number}.wav"/>
+        <action application="sleep" data="300000"/>
+      </condition>
+    </extension>
+
+    <!-- Local extensions: 1xxx numbers — ring registered softphone -->
+    <extension name="local_ext">
+      <condition field="destination_number" expression="^(1\d{3})$">
+        <action application="set" data="call_timeout=120"/>
+        <action application="set" data="hangup_after_bridge=true"/>
+        <action application="set" data="sip_h_Call-Info=&lt;sip:$${domain}&gt;\;answer-after=0"/>
+        <action application="set" data="sip_h_Alert-Info=info=alert-autoanswer"/>
+        <action application="set" data="sip_auto_answer=true"/>
+        <action application="bridge" data="{sip_auto_answer=true}user/$1@$${domain}"/>
+      </condition>
+    </extension>
+
+    <!-- Interactive AI agent: all other numbers -->
+    <extension name="ai_agent">
+      <condition field="destination_number" expression="^(.+)$">
+        <action application="answer"/>
+        <action application="set" data="res=${uuid_audio_fork ${uuid} start $${media_gateway_ws} mono 16000}"/>
+        <action application="park"/>
+      </condition>
+    </extension>
+
+  </context>
+</include>

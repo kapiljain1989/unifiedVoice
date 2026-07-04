@@ -137,8 +137,8 @@ export function NodeConfigPanel() {
   };
 
   return (
-    <div className="w-72 border-l bg-background flex flex-col">
-      <div className="flex items-center justify-between border-b px-3 py-2">
+    <div className="w-80 border-l bg-background flex flex-col h-full overflow-hidden">
+      <div className="flex items-center justify-between border-b px-3 py-2 shrink-0">
         <div>
           <p className="text-xs font-medium">
             {nodeTypeLabels[nodeType] ?? nodeType}
@@ -154,7 +154,7 @@ export function NodeConfigPanel() {
         </Button>
       </div>
 
-      <ScrollArea className="flex-1">
+      <ScrollArea className="flex-1 min-h-0">
         <div className="p-3 space-y-4">
           <div className="space-y-1.5">
             <Label className="text-xs">Label</Label>
@@ -177,7 +177,7 @@ export function NodeConfigPanel() {
         </div>
       </ScrollArea>
 
-      <div className="border-t p-3">
+      <div className="border-t p-3 shrink-0">
         <Button
           variant="destructive"
           size="sm"

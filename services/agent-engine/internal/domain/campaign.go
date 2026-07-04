@@ -17,25 +17,30 @@ const (
 )
 
 type CampaignTask struct {
-	Index      int               `json:"index"`
-	Status     string            `json:"status"`
-	Variables  map[string]string `json:"variables,omitempty"`
-	OutputText string            `json:"output_text,omitempty"`
-	DurationMs int64             `json:"duration_ms"`
-	Error      string            `json:"error,omitempty"`
-	StartedAt  time.Time         `json:"started_at"`
-	EndedAt    *time.Time        `json:"ended_at,omitempty"`
-	WorkerID   int               `json:"worker_id"`
-	HasAudio   bool              `json:"has_audio,omitempty"`
+	Index       int               `json:"index"`
+	Status      string            `json:"status"`
+	Variables   map[string]string `json:"variables,omitempty"`
+	OutputText  string            `json:"output_text,omitempty"`
+	DurationMs  int64             `json:"duration_ms"`
+	Error       string            `json:"error,omitempty"`
+	StartedAt   time.Time         `json:"started_at"`
+	EndedAt     *time.Time        `json:"ended_at,omitempty"`
+	WorkerID    int               `json:"worker_id"`
+	HasAudio    bool              `json:"has_audio,omitempty"`
+	CallStatus  string            `json:"call_status,omitempty"`
+	PhoneNumber string            `json:"phone_number,omitempty"`
+	CallID      string            `json:"call_id,omitempty"`
 }
 
 type CampaignEvent struct {
-	Type       string `json:"type"`
-	Index      int    `json:"index,omitempty"`
-	OutputText string `json:"output_text,omitempty"`
-	Status     string `json:"status,omitempty"`
-	Error      string `json:"error,omitempty"`
-	Total      int    `json:"total,omitempty"`
+	Type        string `json:"type"`
+	Index       int    `json:"index,omitempty"`
+	OutputText  string `json:"output_text,omitempty"`
+	Status      string `json:"status,omitempty"`
+	Error       string `json:"error,omitempty"`
+	Total       int    `json:"total,omitempty"`
+	CallStatus  string `json:"call_status,omitempty"`
+	PhoneNumber string `json:"phone_number,omitempty"`
 }
 
 type CampaignRun struct {

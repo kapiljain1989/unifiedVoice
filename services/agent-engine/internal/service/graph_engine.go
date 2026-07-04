@@ -1,9 +1,13 @@
 package service
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -20,6 +24,8 @@ type GraphExecutionEngine interface {
 	LoadGraph(ctx context.Context, graphData domain.GraphDefinition, credResolver CredentialResolver, tenantID string) (*CompiledGraph, error)
 	ExecuteTurn(ctx context.Context, session *ExecutionSession, userText string, audioOut chan<- []byte, traceOut chan<- domain.OutTraceEvent) error
 	ExecuteCampaignTask(ctx context.Context, graph *CompiledGraph, tenantID string, variables domain.SessionVariables, audioOut chan<- []byte) (string, error)
+	ExecuteCampaignSIPTask(ctx context.Context, graph *CompiledGraph, tenantID string, variables domain.SessionVariables) (string, []byte, error)
+	SetGatewayConfig(gatewayURL, audioBaseURL string, audioStore *sync.Map)
 	RouteAudioChunk(ctx context.Context, session *ExecutionSession, audioData []byte) (*domain.OutPartialSTT, *domain.OutFinalSTT, error)
 	HandleBargeIn(ctx context.Context, session *ExecutionSession) error
 	Shutdown(ctx context.Context, session *ExecutionSession) error
@@ -36,8 +42,10 @@ type CompiledGraph struct {
 	ToolNodes    []domain.GraphNode
 	MemoryNode   *domain.GraphNode
 	MemoryConfig *domain.ConversationMemoryConfig
-	SIPGateway       *domain.GraphNode
-	SIPGatewayConfig *domain.SIPGatewayConfig
+	SIPGateway         *domain.GraphNode
+	SIPGatewayConfig   *domain.SIPGatewayConfig
+	OutboundDialNode   *domain.GraphNode
+	OutboundDialConfig *domain.OutboundDialConfig
 	Conditionals     []domain.GraphNode
 	Variables        []domain.GraphNode
 	WaitNodes        []domain.GraphNode
@@ -122,6 +130,11 @@ type ExecutionSession struct {
 	CallMetadata      map[string]string
 	MaxToolCalls      int
 	TotalToolCalls    int
+	FlowComplete      bool
+	CampaignMode  bool
+	TTSWg         sync.WaitGroup
+	TTSAudio      []byte
+	ttsAudioMu    sync.Mutex
 }
 
 type graphExecutionEngine struct {
@@ -131,6 +144,9 @@ type graphExecutionEngine struct {
 	defaultLLMProvider provider.LLMStreamingProvider
 	defaultTTSProvider provider.TTSStreamingProvider
 	dbSvc              DatabaseService
+	gatewayURL         string
+	audioBaseURL       string
+	audioStore         *sync.Map
 	logger             *zap.Logger
 }
 
@@ -151,6 +167,12 @@ func NewGraphExecutionEngine(
 		dbSvc:              dbSvc,
 		logger:             observability.Logger().Named("graph-engine"),
 	}
+}
+
+func (e *graphExecutionEngine) SetGatewayConfig(gatewayURL, audioBaseURL string, audioStore *sync.Map) {
+	e.gatewayURL = gatewayURL
+	e.audioBaseURL = audioBaseURL
+	e.audioStore = audioStore
 }
 
 func (e *graphExecutionEngine) LoadGraph(ctx context.Context, graphData domain.GraphDefinition, credResolver CredentialResolver, tenantID string) (*CompiledGraph, error) {
@@ -258,8 +280,14 @@ func (e *graphExecutionEngine) LoadGraph(ctx context.Context, graphData domain.G
 				OutputType:     "end",
 				Message:        cfg.Message,
 			})
+		case domain.NodeOutboundDial:
+			compiled.OutboundDialNode = &node
+			if cfg, err := parseNodeConfig[domain.OutboundDialConfig](node); err == nil {
+				compiled.OutboundDialConfig = &cfg
+			}
+			compiled.ToolNodes = append(compiled.ToolNodes, node)
 		case domain.NodeDTMF, domain.NodeCallTransfer, domain.NodeCallControl,
-			domain.NodeOutboundDial, domain.NodeConference:
+			domain.NodeConference:
 			compiled.ToolNodes = append(compiled.ToolNodes, node)
 		}
 	}
@@ -376,24 +404,7 @@ func (e *graphExecutionEngine) LoadGraph(ctx context.Context, graphData domain.G
 				SourceNodeID: toolNode.ID,
 			})
 		case domain.NodeOutboundDial:
-			compiled.ToolDefs = append(compiled.ToolDefs, LLMToolDefinition{
-				Type: "function",
-				Function: LLMFunctionDef{
-					Name:        "outbound_dial",
-					Description: "Make an outbound phone call to a number",
-					Parameters: map[string]interface{}{
-						"type": "object",
-						"properties": map[string]interface{}{
-							"phone_number": map[string]interface{}{
-								"type":        "string",
-								"description": "Phone number to call (E.164 format)",
-							},
-						},
-						"required": []string{"phone_number"},
-					},
-				},
-				SourceNodeID: toolNode.ID,
-			})
+			// handled by executeOutputNodes, not as LLM tool
 		case domain.NodeConference:
 			compiled.ToolDefs = append(compiled.ToolDefs, LLMToolDefinition{
 				Type: "function",
@@ -483,7 +494,7 @@ func (e *graphExecutionEngine) autoResolveCredentials(ctx context.Context, compi
 }
 
 func (e *graphExecutionEngine) ExecuteTurn(ctx context.Context, session *ExecutionSession, userText string, audioOut chan<- []byte, traceOut chan<- domain.OutTraceEvent) error {
-	hasLLMNode := session.Graph.LLMNode.ID != ""
+	hasLLMNode := session.Graph.LLMNode.ID != "" && isNodeConnected(session.Graph.Edges, session.Graph.LLMNode.ID)
 	hasOutputNodes := len(session.Graph.OutputNodes) > 0
 
 	if hasLLMNode && session.LLMProvider == nil {
@@ -504,7 +515,7 @@ func (e *graphExecutionEngine) ExecuteTurn(ctx context.Context, session *Executi
 		}
 	}
 
-	needsTTS := hasLLMNode
+	needsTTS := hasLLMNode && session.Graph.TTSNode.ID != ""
 	if !needsTTS {
 		for _, out := range session.Graph.OutputNodes {
 			if out.OutputType == "voice" {
@@ -541,320 +552,213 @@ func (e *graphExecutionEngine) ExecuteTurn(ctx context.Context, session *Executi
 		STTStartedAt: now,
 	}
 
-	if hasLLMNode {
-		traceOut <- domain.OutTraceEvent{
-			Type:      "trace",
-			NodeID:    session.Graph.LLMNode.ID,
-			NodeType:  string(domain.NodeLLMBrain),
-			Event:     "enter",
-			Timestamp: now.UnixMilli(),
-		}
+	if session.Variables == nil {
+		session.Variables = make(domain.SessionVariables)
 	}
+	session.Variables["user_input"] = userText
 
-	var messages []provider.LLMMessage
-	if hasLLMNode {
-		messages = e.buildContext(session, userText)
-	}
-
-	e.logger.Info("ExecuteTurn pre-enrichment check",
+	e.logger.Info("ExecuteTurn starting",
 		zap.Int("pre_query_count", len(session.Graph.PreQueryNodes)),
 		zap.Bool("has_db_svc", session.DatabaseService != nil),
 		zap.Int("pre_rag_count", len(session.Graph.PreRAGNodes)),
 		zap.Int("tool_defs", len(session.Graph.ToolDefs)),
+		zap.Bool("has_llm", hasLLMNode),
+		zap.Bool("has_outputs", hasOutputNodes),
 	)
 
-	if len(session.Graph.PreQueryNodes) > 0 && session.DatabaseService != nil {
-		for _, pq := range session.Graph.PreQueryNodes {
-			traceOut <- domain.OutTraceEvent{
-				Type:      "trace",
-				NodeID:    pq.NodeID,
-				NodeType:  string(domain.NodeDatabase),
-				Event:     "enter",
-				Timestamp: time.Now().UnixMilli(),
-			}
-			start := time.Now()
-			result, err := session.DatabaseService.ExecuteSavedQuery(ctx, session.TenantID, session.UserID, pq.SavedQueryID, pq.Params)
-			elapsed := int(time.Since(start).Milliseconds())
-			if err != nil {
-				e.logger.Warn("pre-query failed", zap.String("query", pq.QueryName), zap.Error(err))
-				traceOut <- domain.OutTraceEvent{
-					Type:       "trace",
-					NodeID:     pq.NodeID,
-					NodeType:   string(domain.NodeDatabase),
-					Event:      "error",
-					DurationMs: &elapsed,
-					Timestamp:  time.Now().UnixMilli(),
-				}
+	order := e.topologicalSort(session.Graph)
+	e.logger.Info("execution order", zap.Strings("order", order))
+
+	for _, nodeID := range order {
+		nodeType := e.getNodeType(session.Graph, nodeID)
+
+		switch nodeType {
+		case string(domain.NodeVoiceTrigger), string(domain.NodeStartTrigger), string(domain.NodeText):
+			continue
+		case string(domain.NodeSTT), string(domain.NodeTTS), string(domain.NodeConversationMemory),
+			string(domain.NodeSIPGateway):
+			continue
+
+		case string(domain.NodeDatabase):
+			if session.CampaignMode || session.DatabaseService == nil {
 				continue
 			}
-			data, _ := json.Marshal(result.Rows)
-			contextMsg := fmt.Sprintf("[Database: %s — %d rows, %dms]\n%s", pq.QueryName, result.RowCount, result.ExecutionMs, string(data))
-			messages = append(messages, provider.LLMMessage{
-				Role:    "user",
-				Content: contextMsg,
-			})
-			if len(pq.OutputMapping) > 0 && len(result.Rows) > 0 {
-				if session.Variables == nil {
-					session.Variables = make(domain.SessionVariables)
-				}
-				row := result.Rows[0]
-				for srcCol, varName := range pq.OutputMapping {
-					if val, ok := row[srcCol]; ok {
-						session.Variables[varName] = fmt.Sprintf("%v", val)
-					}
+			for _, pq := range session.Graph.PreQueryNodes {
+				if pq.NodeID == nodeID {
+					e.executePreQueryNode(ctx, session, pq, traceOut)
+					break
 				}
 			}
-			traceOut <- domain.OutTraceEvent{
-				Type:       "trace",
-				NodeID:     pq.NodeID,
-				NodeType:   string(domain.NodeDatabase),
-				Event:      "exit",
-				DurationMs: &elapsed,
-				Timestamp:  time.Now().UnixMilli(),
-			}
-			e.logger.Info("pre-query executed",
-				zap.String("query", pq.QueryName),
-				zap.Int("rows", result.RowCount),
-				zap.Int("ms", result.ExecutionMs),
-			)
-		}
-	}
 
-	if len(session.Graph.PreRAGNodes) > 0 {
-		for _, pr := range session.Graph.PreRAGNodes {
+		case string(domain.NodeRAGFlow):
+			if session.CampaignMode {
+				continue
+			}
+			for _, pr := range session.Graph.PreRAGNodes {
+				if pr.NodeID == nodeID {
+					e.executePreRAGNode(ctx, session, pr, userText, traceOut)
+					break
+				}
+			}
+
+		case string(domain.NodeTextTemplate):
+			for _, pt := range session.Graph.PreTemplateNodes {
+				if pt.NodeID == nodeID {
+					e.executePreTemplateNode(session, pt, traceOut)
+					break
+				}
+			}
+
+		case string(domain.NodeLLMBrain):
+			if session.LLMProvider == nil {
+				continue
+			}
 			traceOut <- domain.OutTraceEvent{
 				Type:      "trace",
-				NodeID:    pr.NodeID,
-				NodeType:  string(domain.NodeRAGFlow),
+				NodeID:    session.Graph.LLMNode.ID,
+				NodeType:  string(domain.NodeLLMBrain),
 				Event:     "enter",
 				Timestamp: time.Now().UnixMilli(),
 			}
-			start := time.Now()
-
-			e.logger.Info("RAGFlow pre-enrichment starting",
-				zap.String("node_id", pr.NodeID),
-				zap.String("credential_id", pr.CredentialID),
-				zap.String("dataset_id", pr.DatasetID),
-				zap.String("chat_id", pr.ChatID),
-				zap.String("user_text", userText),
-				zap.Int("output_mapping_count", len(pr.OutputMapping)),
+			messages := e.buildContext(session, userText)
+			upstream := e.getUpstreamOutputs(session, nodeID)
+			if len(upstream) > 0 {
+				var parts []string
+				for _, val := range upstream {
+					if val != "" {
+						parts = append(parts, val)
+					}
+				}
+				if len(parts) > 0 {
+					contextMsg := provider.LLMMessage{Role: "user", Content: "Context:\n" + strings.Join(parts, "\n")}
+					userMsg := messages[len(messages)-1]
+					messages = append(messages[:len(messages)-1], contextMsg, userMsg)
+				}
+			}
+			var tools []provider.LLMToolDefinition
+			if session.Graph.LLMConfig.ToolsEnabled && len(session.Graph.ToolDefs) > 0 {
+				for _, td := range session.Graph.ToolDefs {
+					tools = append(tools, provider.LLMToolDefinition{
+						Type: td.Type,
+						Function: provider.LLMFunctionDef{
+							Name:        td.Function.Name,
+							Description: td.Function.Description,
+							Parameters:  td.Function.Parameters,
+						},
+					})
+				}
+			}
+			llmConfig := provider.LLMConfig{
+				Model:       session.Graph.LLMConfig.Model,
+				Temperature: session.Graph.LLMConfig.Temperature,
+				MaxTokens:   session.Graph.LLMConfig.MaxTokens,
+			}
+			session.ConvHistory = append(session.ConvHistory,
+				domain.ConversationMessage{Role: "user", Content: userText},
 			)
-			ragClient, err := e.resolveRAGFlowClient(ctx, session.TenantID, pr.CredentialID)
-			if err != nil {
+			if err := e.streamLLMAndTTS(ctx, session, messages, tools, llmConfig, audioOut, traceOut, 0); err != nil {
+				return err
+			}
+
+		case string(domain.NodeOutputVoice):
+			llmIsUpstream := false
+			if session.Graph.LLMNode.ID != "" {
+				llmIsUpstream = e.isAncestor(session.Graph.Edges, session.Graph.LLMNode.ID, nodeID)
+			}
+			if llmIsUpstream {
+				continue
+			}
+			upstream := e.getUpstreamOutputs(session, nodeID)
+			text := e.resolveOutputText(session, nodeID, upstream)
+			if text != "" {
+				traceOut <- domain.OutTraceEvent{
+					Type:      "trace",
+					NodeID:    nodeID,
+					NodeType:  "output_voice",
+					Event:     "enter",
+					Timestamp: time.Now().UnixMilli(),
+				}
+				start := time.Now()
+				e.streamTTSToClient(ctx, session, text, audioOut, traceOut)
 				elapsed := int(time.Since(start).Milliseconds())
-				e.logger.Warn("failed to resolve RAGFlow client", zap.Error(err))
 				traceOut <- domain.OutTraceEvent{
 					Type:       "trace",
-					NodeID:     pr.NodeID,
-					NodeType:   string(domain.NodeRAGFlow),
-					Event:      "error",
+					NodeID:     nodeID,
+					NodeType:   "output_voice",
+					Event:      "exit",
 					DurationMs: &elapsed,
 					Timestamp:  time.Now().UnixMilli(),
 				}
-				continue
 			}
 
-			var contextText string
-			var retrievedChunks []integration.RetrievedChunk
-			if pr.FetchMode == "fetch_all" && pr.DatasetID != "" {
-				chunks, err := ragClient.FetchAllChunks(ctx, pr.DatasetID)
-				if err != nil {
-					elapsed := int(time.Since(start).Milliseconds())
-					e.logger.Warn("RAGFlow fetch all failed", zap.Error(err))
-					traceOut <- domain.OutTraceEvent{
-						Type:       "trace",
-						NodeID:     pr.NodeID,
-						NodeType:   string(domain.NodeRAGFlow),
-						Event:      "error",
-						DurationMs: &elapsed,
-						Timestamp:  time.Now().UnixMilli(),
-					}
-					ragClient.Close()
-					continue
+		case string(domain.NodeOutputText):
+			upstream := e.getUpstreamOutputs(session, nodeID)
+			text := e.resolveOutputText(session, nodeID, upstream)
+			if text != "" && session.TextOut != nil {
+				traceOut <- domain.OutTraceEvent{
+					Type:      "trace",
+					NodeID:    nodeID,
+					NodeType:  "output_text",
+					Event:     "enter",
+					Timestamp: time.Now().UnixMilli(),
 				}
-				retrievedChunks = chunks
-				var sb strings.Builder
-				for _, chunk := range retrievedChunks {
-					sb.WriteString(chunk.Content)
-					sb.WriteString("\n---\n")
+				start := time.Now()
+				select {
+				case session.TextOut <- domain.OutLLMToken{Type: "llm_token", Token: text}:
+				case <-ctx.Done():
 				}
-				contextText = sb.String()
-			} else if pr.ChatID != "" {
-				convResp, err := ragClient.Converse(ctx, integration.ConversationRequest{
-					ChatID:   pr.ChatID,
-					Question: userText,
-				})
-				if err != nil {
-					elapsed := int(time.Since(start).Milliseconds())
-					e.logger.Warn("RAGFlow converse failed", zap.Error(err))
-					traceOut <- domain.OutTraceEvent{
-						Type:       "trace",
-						NodeID:     pr.NodeID,
-						NodeType:   string(domain.NodeRAGFlow),
-						Event:      "error",
-						DurationMs: &elapsed,
-						Timestamp:  time.Now().UnixMilli(),
-					}
-					ragClient.Close()
-					continue
+				elapsed := int(time.Since(start).Milliseconds())
+				traceOut <- domain.OutTraceEvent{
+					Type:       "trace",
+					NodeID:     nodeID,
+					NodeType:   "output_text",
+					Event:      "exit",
+					DurationMs: &elapsed,
+					Timestamp:  time.Now().UnixMilli(),
 				}
-				contextText = convResp.Answer
-			} else if pr.DatasetID != "" {
-				topK := pr.TopK
-				if topK == 0 {
-					topK = 5
-				}
-				result, err := ragClient.Retrieve(ctx, integration.RetrievalRequest{
-					DatasetID:           pr.DatasetID,
-					Question:            userText,
-					TopK:                topK,
-					SimilarityThreshold: pr.SimilarityThreshold,
-					Reranking:           pr.Reranking,
-				})
-				if err != nil {
-					elapsed := int(time.Since(start).Milliseconds())
-					e.logger.Warn("RAGFlow retrieve failed", zap.Error(err))
-					traceOut <- domain.OutTraceEvent{
-						Type:       "trace",
-						NodeID:     pr.NodeID,
-						NodeType:   string(domain.NodeRAGFlow),
-						Event:      "error",
-						DurationMs: &elapsed,
-						Timestamp:  time.Now().UnixMilli(),
-					}
-					ragClient.Close()
-					continue
-				}
-				retrievedChunks = result.Chunks
-				e.logger.Info("RAGFlow retrieve result",
-					zap.Int("chunks_returned", len(retrievedChunks)),
-					zap.Float64("threshold", pr.SimilarityThreshold),
-					zap.Int("top_k", topK),
-				)
-				var sb strings.Builder
-				for _, chunk := range retrievedChunks {
-					sb.WriteString(chunk.Content)
-					sb.WriteString("\n---\n")
-				}
-				contextText = sb.String()
 			}
-			ragClient.Close()
 
+		case string(domain.NodeOutputEnd):
+			traceOut <- domain.OutTraceEvent{
+				Type:      "trace",
+				NodeID:    nodeID,
+				NodeType:  "output_end",
+				Event:     "enter",
+				Timestamp: time.Now().UnixMilli(),
+			}
+			start := time.Now()
+			session.FlowComplete = true
+			if session.TextOut != nil {
+				select {
+				case session.TextOut <- domain.OutLLMToken{Type: "flow_complete"}:
+				case <-ctx.Done():
+				}
+			}
 			elapsed := int(time.Since(start).Milliseconds())
-			if contextText != "" {
-				messages = append(messages, provider.LLMMessage{
-					Role:    "user",
-					Content: fmt.Sprintf("[Knowledge Base Context]\n%s", contextText),
-				})
-			}
-			if len(pr.OutputMapping) > 0 && len(retrievedChunks) > 0 {
-				if session.Variables == nil {
-					session.Variables = make(domain.SessionVariables)
-				}
-				row := ParseChunkFields(retrievedChunks[0].Content)
-				e.logger.Info("RAGFlow chunk content parsed",
-					zap.String("raw_content", retrievedChunks[0].Content),
-					zap.Any("parsed_fields", row),
-				)
-				for srcCol, varName := range pr.OutputMapping {
-					col := strings.TrimPrefix(srcCol, "- ")
-					if val, ok := row[col]; ok {
-						session.Variables[varName] = val
-						e.logger.Info("RAGFlow mapping hit", zap.String("src", srcCol), zap.String("normalized", col), zap.String("var", varName), zap.String("val", val))
-					} else if val, ok := row[srcCol]; ok {
-						session.Variables[varName] = val
-						e.logger.Info("RAGFlow mapping hit (original key)", zap.String("src", srcCol), zap.String("var", varName), zap.String("val", val))
-					} else {
-						e.logger.Warn("RAGFlow mapping miss", zap.String("src", srcCol), zap.String("normalized", col), zap.String("var", varName))
-					}
-				}
-				e.logger.Info("RAGFlow output mapping applied",
-					zap.Int("fields_parsed", len(row)),
-					zap.Int("mappings", len(pr.OutputMapping)),
-					zap.Any("session_vars", session.Variables),
-				)
-			}
 			traceOut <- domain.OutTraceEvent{
 				Type:       "trace",
-				NodeID:     pr.NodeID,
-				NodeType:   string(domain.NodeRAGFlow),
+				NodeID:     nodeID,
+				NodeType:   "output_end",
 				Event:      "exit",
 				DurationMs: &elapsed,
 				Timestamp:  time.Now().UnixMilli(),
 			}
-			e.logger.Info("RAGFlow pre-enrichment done", zap.Int("ms", elapsed), zap.Int("context_len", len(contextText)))
-		}
-	}
 
-	for _, pt := range session.Graph.PreTemplateNodes {
-		traceOut <- domain.OutTraceEvent{
-			Type:      "trace",
-			NodeID:    pt.NodeID,
-			NodeType:  string(domain.NodeTextTemplate),
-			Event:     "enter",
-			Timestamp: time.Now().UnixMilli(),
-		}
-		start := time.Now()
-		rendered := pt.Template
-		for k, v := range session.Variables {
-			if s, ok := v.(string); ok {
-				rendered = strings.ReplaceAll(rendered, "{{"+k+"}}", s)
+		case string(domain.NodeOutboundDial):
+			if !session.CampaignMode && session.Graph.OutboundDialConfig != nil && e.gatewayURL != "" {
+				if err := e.executeOutboundDial(ctx, session, traceOut); err != nil {
+					e.logger.Error("outbound dial failed", zap.Error(err))
+				}
+				session.FlowComplete = true
 			}
-		}
-		if session.Variables == nil {
-			session.Variables = make(domain.SessionVariables)
-		}
-		if pt.OutputVariable != "" {
-			session.Variables[pt.OutputVariable] = rendered
-		}
-		messages = append(messages, provider.LLMMessage{
-			Role:    "user",
-			Content: fmt.Sprintf("[Template: %s]\n%s", pt.OutputVariable, rendered),
-		})
-		elapsed := int(time.Since(start).Milliseconds())
-		traceOut <- domain.OutTraceEvent{
-			Type:       "trace",
-			NodeID:     pt.NodeID,
-			NodeType:   string(domain.NodeTextTemplate),
-			Event:      "exit",
-			DurationMs: &elapsed,
-			Timestamp:  time.Now().UnixMilli(),
-		}
-		e.logger.Info("text template rendered",
-			zap.String("output_var", pt.OutputVariable),
-			zap.Int("rendered_len", len(rendered)),
-		)
-	}
 
-	if hasOutputNodes && !hasLLMNode {
-		return e.executeOutputNodes(ctx, session, audioOut, traceOut)
-	}
-
-	var tools []provider.LLMToolDefinition
-	if session.Graph.LLMConfig.ToolsEnabled && len(session.Graph.ToolDefs) > 0 {
-		for _, td := range session.Graph.ToolDefs {
-			tools = append(tools, provider.LLMToolDefinition{
-				Type: td.Type,
-				Function: provider.LLMFunctionDef{
-					Name:        td.Function.Name,
-					Description: td.Function.Description,
-					Parameters:  td.Function.Parameters,
-				},
-			})
+		default:
+			continue
 		}
 	}
 
-	llmConfig := provider.LLMConfig{
-		Model:       session.Graph.LLMConfig.Model,
-		Temperature: session.Graph.LLMConfig.Temperature,
-		MaxTokens:   session.Graph.LLMConfig.MaxTokens,
-	}
-
-	session.ConvHistory = append(session.ConvHistory,
-		domain.ConversationMessage{Role: "user", Content: userText},
-	)
-
-	return e.streamLLMAndTTS(ctx, session, messages, tools, llmConfig, audioOut, traceOut, 0)
+	e.logger.Info("ExecuteTurn completed", zap.Bool("flow_complete", session.FlowComplete))
+	return nil
 }
 
 func (e *graphExecutionEngine) streamLLMAndTTS(
@@ -888,16 +792,26 @@ func (e *graphExecutionEngine) streamLLMAndTTS(
 			fullResponse += chunk.Text
 
 			if session.TextOut != nil {
-				session.TextOut <- domain.OutLLMToken{Type: "llm_token", Token: chunk.Text}
+				select {
+				case session.TextOut <- domain.OutLLMToken{Type: "llm_token", Token: chunk.Text}:
+				case <-ctx.Done():
+					return fmt.Errorf("context cancelled during LLM streaming")
+				}
 			}
 
 			if boundary := findSentenceBoundary(sentenceBuffer); boundary >= 0 {
 				sentence := sentenceBuffer[:boundary+1]
 				sentenceBuffer = sentenceBuffer[boundary+1:]
 
-				ttsCtx, ttsCancel := context.WithCancel(ctx)
-				session.BargeInCancel = ttsCancel
-				go e.streamTTSToClient(ttsCtx, session, sentence, audioOut, traceOut)
+				if session.Graph.TTSNode.ID != "" {
+					ttsCtx, ttsCancel := context.WithCancel(ctx)
+					session.BargeInCancel = ttsCancel
+					session.TTSWg.Add(1)
+					go func() {
+						defer session.TTSWg.Done()
+						e.streamTTSToClient(ttsCtx, session, sentence, audioOut, traceOut)
+					}()
+				}
 			}
 
 		case provider.LLMChunkToolCallDelta:
@@ -926,7 +840,13 @@ func (e *graphExecutionEngine) streamLLMAndTTS(
 			session.ConvHistory = append(session.ConvHistory,
 				domain.ConversationMessage{Role: "assistant", Content: limitMsg},
 			)
-			go e.streamTTSToClient(ctx, session, limitMsg, audioOut, traceOut)
+			if session.Graph.TTSNode.ID != "" {
+				session.TTSWg.Add(1)
+				go func() {
+					defer session.TTSWg.Done()
+					e.streamTTSToClient(ctx, session, limitMsg, audioOut, traceOut)
+				}()
+			}
 			return nil
 		}
 
@@ -936,7 +856,13 @@ func (e *graphExecutionEngine) streamLLMAndTTS(
 			session.ConvHistory = append(session.ConvHistory,
 				domain.ConversationMessage{Role: "assistant", Content: limitMsg},
 			)
-			go e.streamTTSToClient(ctx, session, limitMsg, audioOut, traceOut)
+			if session.Graph.TTSNode.ID != "" {
+				session.TTSWg.Add(1)
+				go func() {
+					defer session.TTSWg.Done()
+					e.streamTTSToClient(ctx, session, limitMsg, audioOut, traceOut)
+				}()
+			}
 			return nil
 		}
 
@@ -975,32 +901,302 @@ func (e *graphExecutionEngine) streamLLMAndTTS(
 		return e.streamLLMAndTTS(ctx, session, messages, tools, llmConfig, audioOut, traceOut, turnToolCallCount)
 	}
 
-	if sentenceBuffer != "" {
-		go e.streamTTSToClient(ctx, session, sentenceBuffer, audioOut, traceOut)
+	if sentenceBuffer != "" && session.Graph.TTSNode.ID != "" {
+		session.TTSWg.Add(1)
+		go func() {
+			defer session.TTSWg.Done()
+			e.streamTTSToClient(ctx, session, sentenceBuffer, audioOut, traceOut)
+		}()
+	}
+
+	if session.Graph.TTSConfig.OutputMode == "wav" {
+		session.TTSWg.Wait()
+		if len(session.TTSAudio) > 0 {
+			if session.Variables == nil {
+				session.Variables = make(domain.SessionVariables)
+			}
+			session.Variables["tts_audio"] = BuildWAV(session.TTSAudio, 16000, 1, 16)
+			e.logger.Info("stored tts_audio WAV", zap.Int("pcm_bytes", len(session.TTSAudio)))
+		}
 	}
 
 	session.ConvHistory = append(session.ConvHistory,
 		domain.ConversationMessage{Role: "assistant", Content: fullResponse},
 	)
 
+	if session.Variables == nil {
+		session.Variables = make(domain.SessionVariables)
+	}
+	session.Variables["llm_response"] = fullResponse
+
 	session.CurrentTurn.AgentText = fullResponse
 	session.CurrentTurn.CompletedAt = time.Now()
 
 	elapsed := time.Since(session.CurrentTurn.STTStartedAt).Milliseconds()
 	elapsedInt := int(elapsed)
-	traceOut <- domain.OutTraceEvent{
+	select {
+	case traceOut <- domain.OutTraceEvent{
 		Type:       "trace",
 		NodeID:     session.Graph.LLMNode.ID,
 		NodeType:   string(domain.NodeLLMBrain),
 		Event:      "exit",
 		DurationMs: &elapsedInt,
 		Timestamp:  time.Now().UnixMilli(),
+	}:
+	default:
 	}
 
+	e.logger.Info("LLM streaming completed", zap.Int("response_len", len(fullResponse)))
 	return nil
 }
 
+func (e *graphExecutionEngine) executePreQueryNode(ctx context.Context, session *ExecutionSession, pq PreQueryNode, traceOut chan<- domain.OutTraceEvent) {
+	traceOut <- domain.OutTraceEvent{
+		Type:      "trace",
+		NodeID:    pq.NodeID,
+		NodeType:  string(domain.NodeDatabase),
+		Event:     "enter",
+		Timestamp: time.Now().UnixMilli(),
+	}
+	start := time.Now()
+	result, err := session.DatabaseService.ExecuteSavedQuery(ctx, session.TenantID, session.UserID, pq.SavedQueryID, pq.Params)
+	elapsed := int(time.Since(start).Milliseconds())
+	if err != nil {
+		e.logger.Warn("pre-query failed", zap.String("query", pq.QueryName), zap.Error(err))
+		traceOut <- domain.OutTraceEvent{
+			Type:       "trace",
+			NodeID:     pq.NodeID,
+			NodeType:   string(domain.NodeDatabase),
+			Event:      "error",
+			DurationMs: &elapsed,
+			Timestamp:  time.Now().UnixMilli(),
+		}
+		return
+	}
+	if len(pq.OutputMapping) > 0 && len(result.Rows) > 0 {
+		if session.Variables == nil {
+			session.Variables = make(domain.SessionVariables)
+		}
+		row := result.Rows[0]
+		for srcCol, varName := range pq.OutputMapping {
+			if val, ok := row[srcCol]; ok {
+				session.Variables[varName] = fmt.Sprintf("%v", val)
+			}
+		}
+	}
+	traceOut <- domain.OutTraceEvent{
+		Type:       "trace",
+		NodeID:     pq.NodeID,
+		NodeType:   string(domain.NodeDatabase),
+		Event:      "exit",
+		DurationMs: &elapsed,
+		Timestamp:  time.Now().UnixMilli(),
+	}
+	e.logger.Info("pre-query executed",
+		zap.String("query", pq.QueryName),
+		zap.Int("rows", result.RowCount),
+		zap.Int("ms", result.ExecutionMs),
+	)
+}
+
+func (e *graphExecutionEngine) executePreRAGNode(ctx context.Context, session *ExecutionSession, pr PreRAGNode, userText string, traceOut chan<- domain.OutTraceEvent) {
+	traceOut <- domain.OutTraceEvent{
+		Type:      "trace",
+		NodeID:    pr.NodeID,
+		NodeType:  string(domain.NodeRAGFlow),
+		Event:     "enter",
+		Timestamp: time.Now().UnixMilli(),
+	}
+	start := time.Now()
+
+	e.logger.Info("RAGFlow pre-enrichment starting",
+		zap.String("node_id", pr.NodeID),
+		zap.String("credential_id", pr.CredentialID),
+		zap.String("dataset_id", pr.DatasetID),
+		zap.String("chat_id", pr.ChatID),
+		zap.String("user_text", userText),
+		zap.Int("output_mapping_count", len(pr.OutputMapping)),
+	)
+	ragClient, err := e.resolveRAGFlowClient(ctx, session.TenantID, pr.CredentialID)
+	if err != nil {
+		elapsed := int(time.Since(start).Milliseconds())
+		e.logger.Warn("failed to resolve RAGFlow client", zap.Error(err))
+		traceOut <- domain.OutTraceEvent{
+			Type:       "trace",
+			NodeID:     pr.NodeID,
+			NodeType:   string(domain.NodeRAGFlow),
+			Event:      "error",
+			DurationMs: &elapsed,
+			Timestamp:  time.Now().UnixMilli(),
+		}
+		return
+	}
+
+	var contextText string
+	var retrievedChunks []integration.RetrievedChunk
+	if pr.FetchMode == "fetch_all" && pr.DatasetID != "" {
+		chunks, err := ragClient.FetchAllChunks(ctx, pr.DatasetID)
+		if err != nil {
+			elapsed := int(time.Since(start).Milliseconds())
+			e.logger.Warn("RAGFlow fetch all failed", zap.Error(err))
+			traceOut <- domain.OutTraceEvent{
+				Type:       "trace",
+				NodeID:     pr.NodeID,
+				NodeType:   string(domain.NodeRAGFlow),
+				Event:      "error",
+				DurationMs: &elapsed,
+				Timestamp:  time.Now().UnixMilli(),
+			}
+			ragClient.Close()
+			return
+		}
+		retrievedChunks = chunks
+		var sb strings.Builder
+		for _, chunk := range retrievedChunks {
+			sb.WriteString(chunk.Content)
+			sb.WriteString("\n---\n")
+		}
+		contextText = sb.String()
+	} else if pr.ChatID != "" {
+		convResp, err := ragClient.Converse(ctx, integration.ConversationRequest{
+			ChatID:   pr.ChatID,
+			Question: userText,
+		})
+		if err != nil {
+			elapsed := int(time.Since(start).Milliseconds())
+			e.logger.Warn("RAGFlow converse failed", zap.Error(err))
+			traceOut <- domain.OutTraceEvent{
+				Type:       "trace",
+				NodeID:     pr.NodeID,
+				NodeType:   string(domain.NodeRAGFlow),
+				Event:      "error",
+				DurationMs: &elapsed,
+				Timestamp:  time.Now().UnixMilli(),
+			}
+			ragClient.Close()
+			return
+		}
+		contextText = convResp.Answer
+	} else if pr.DatasetID != "" {
+		topK := pr.TopK
+		if topK == 0 {
+			topK = 5
+		}
+		result, err := ragClient.Retrieve(ctx, integration.RetrievalRequest{
+			DatasetID:           pr.DatasetID,
+			Question:            userText,
+			TopK:                topK,
+			SimilarityThreshold: pr.SimilarityThreshold,
+			Reranking:           pr.Reranking,
+		})
+		if err != nil {
+			elapsed := int(time.Since(start).Milliseconds())
+			e.logger.Warn("RAGFlow retrieve failed", zap.Error(err))
+			traceOut <- domain.OutTraceEvent{
+				Type:       "trace",
+				NodeID:     pr.NodeID,
+				NodeType:   string(domain.NodeRAGFlow),
+				Event:      "error",
+				DurationMs: &elapsed,
+				Timestamp:  time.Now().UnixMilli(),
+			}
+			ragClient.Close()
+			return
+		}
+		retrievedChunks = result.Chunks
+		e.logger.Info("RAGFlow retrieve result",
+			zap.Int("chunks_returned", len(retrievedChunks)),
+			zap.Float64("threshold", pr.SimilarityThreshold),
+			zap.Int("top_k", topK),
+		)
+		var sb strings.Builder
+		for _, chunk := range retrievedChunks {
+			sb.WriteString(chunk.Content)
+			sb.WriteString("\n---\n")
+		}
+		contextText = sb.String()
+	}
+	ragClient.Close()
+
+	elapsed := int(time.Since(start).Milliseconds())
+	if len(pr.OutputMapping) > 0 && len(retrievedChunks) > 0 {
+		if session.Variables == nil {
+			session.Variables = make(domain.SessionVariables)
+		}
+		row := ParseChunkFields(retrievedChunks[0].Content)
+		for srcCol, varName := range pr.OutputMapping {
+			col := strings.TrimPrefix(srcCol, "- ")
+			if val, ok := row[col]; ok {
+				session.Variables[varName] = val
+			} else if val, ok := row[srcCol]; ok {
+				session.Variables[varName] = val
+			}
+		}
+		e.logger.Info("RAGFlow output mapping applied",
+			zap.Int("mappings", len(pr.OutputMapping)),
+			zap.Any("session_vars", session.Variables),
+		)
+	}
+	traceOut <- domain.OutTraceEvent{
+		Type:       "trace",
+		NodeID:     pr.NodeID,
+		NodeType:   string(domain.NodeRAGFlow),
+		Event:      "exit",
+		DurationMs: &elapsed,
+		Timestamp:  time.Now().UnixMilli(),
+	}
+	e.logger.Info("RAGFlow pre-enrichment done", zap.Int("ms", elapsed), zap.Int("context_len", len(contextText)))
+}
+
+func (e *graphExecutionEngine) executePreTemplateNode(session *ExecutionSession, pt PreTemplateNode, traceOut chan<- domain.OutTraceEvent) {
+	traceOut <- domain.OutTraceEvent{
+		Type:      "trace",
+		NodeID:    pt.NodeID,
+		NodeType:  string(domain.NodeTextTemplate),
+		Event:     "enter",
+		Timestamp: time.Now().UnixMilli(),
+	}
+	start := time.Now()
+	rendered := pt.Template
+	for k, v := range session.Variables {
+		if s, ok := v.(string); ok {
+			rendered = strings.ReplaceAll(rendered, "{{"+k+"}}", s)
+		}
+	}
+	if session.Variables == nil {
+		session.Variables = make(domain.SessionVariables)
+	}
+	if pt.OutputVariable != "" {
+		session.Variables[pt.OutputVariable] = rendered
+	}
+	elapsed := int(time.Since(start).Milliseconds())
+	traceOut <- domain.OutTraceEvent{
+		Type:       "trace",
+		NodeID:     pt.NodeID,
+		NodeType:   string(domain.NodeTextTemplate),
+		Event:      "exit",
+		DurationMs: &elapsed,
+		Timestamp:  time.Now().UnixMilli(),
+	}
+	e.logger.Info("text template rendered",
+		zap.String("output_var", pt.OutputVariable),
+		zap.Int("rendered_len", len(rendered)),
+	)
+}
+
 func (e *graphExecutionEngine) executeOutputNodes(ctx context.Context, session *ExecutionSession, audioOut chan<- []byte, traceOut chan<- domain.OutTraceEvent) error {
+	e.logger.Info("executeOutputNodes starting",
+		zap.Int("output_count", len(session.Graph.OutputNodes)),
+		zap.Bool("has_tts", session.TTSProvider != nil),
+	)
+
+	var lastTemplateVar string
+	for _, pt := range session.Graph.PreTemplateNodes {
+		if pt.OutputVariable != "" {
+			lastTemplateVar = pt.OutputVariable
+		}
+	}
+
 	for _, out := range session.Graph.OutputNodes {
 		traceOut <- domain.OutTraceEvent{
 			Type:      "trace",
@@ -1024,6 +1220,18 @@ func (e *graphExecutionEngine) executeOutputNodes(ctx context.Context, session *
 		if text == "" && out.Message != "" {
 			text = out.Message
 		}
+		if text == "" && lastTemplateVar != "" && out.OutputType == "voice" {
+			if v, ok := session.Variables[lastTemplateVar]; ok {
+				text, _ = v.(string)
+			}
+		}
+
+		e.logger.Info("executing output node",
+			zap.String("node_id", out.NodeID),
+			zap.String("type", out.OutputType),
+			zap.String("src_var", srcVar),
+			zap.Int("text_len", len(text)),
+		)
 
 		switch out.OutputType {
 		case "text":
@@ -1033,11 +1241,14 @@ func (e *graphExecutionEngine) executeOutputNodes(ctx context.Context, session *
 		case "voice":
 			if text != "" {
 				e.streamTTSToClient(ctx, session, text, audioOut, traceOut)
+			} else {
+				e.logger.Warn("voice output skipped: no text", zap.String("node_id", out.NodeID), zap.String("src_var", srcVar))
 			}
 		case "end":
 			if session.TextOut != nil && text != "" {
 				session.TextOut <- domain.OutLLMToken{Type: "llm_token", Token: text}
 			}
+			session.FlowComplete = true
 		}
 
 		elapsed := int(time.Since(start).Milliseconds())
@@ -1050,6 +1261,211 @@ func (e *graphExecutionEngine) executeOutputNodes(ctx context.Context, session *
 			Timestamp:  time.Now().UnixMilli(),
 		}
 	}
+
+	return nil
+}
+
+func (e *graphExecutionEngine) executeOutboundDial(ctx context.Context, session *ExecutionSession, traceOut chan<- domain.OutTraceEvent) error {
+	dialCfg := session.Graph.OutboundDialConfig
+	node := session.Graph.OutboundDialNode
+
+	traceOut <- domain.OutTraceEvent{
+		Type:      "trace",
+		NodeID:    node.ID,
+		NodeType:  "outboundDial",
+		Event:     "enter",
+		Timestamp: time.Now().UnixMilli(),
+	}
+	start := time.Now()
+
+	phoneNumber := dialCfg.PhoneNumber
+	if dialCfg.PhoneNumberVariable != "" {
+		if v, ok := session.Variables[dialCfg.PhoneNumberVariable]; ok {
+			if s, ok := v.(string); ok && s != "" {
+				phoneNumber = s
+			}
+		}
+	}
+	if strings.Contains(phoneNumber, "{{") {
+		for k, v := range session.Variables {
+			if s, ok := v.(string); ok {
+				phoneNumber = strings.ReplaceAll(phoneNumber, "{{"+k+"}}", s)
+			}
+		}
+		phoneNumber = strings.TrimSpace(phoneNumber)
+	}
+	if phoneNumber == "" {
+		elapsed := int(time.Since(start).Milliseconds())
+		traceOut <- domain.OutTraceEvent{
+			Type:       "trace",
+			NodeID:     node.ID,
+			NodeType:   "outboundDial",
+			Event:      "exit",
+			DurationMs: &elapsed,
+			Timestamp:  time.Now().UnixMilli(),
+		}
+		return fmt.Errorf("no phone number for outbound dial")
+	}
+
+	var wavData []byte
+	var voiceText string
+
+	if dialCfg.VoiceSource != "" {
+		if raw, ok := session.Variables[dialCfg.VoiceSource]; ok {
+			switch v := raw.(type) {
+			case []byte:
+				wavData = v
+				e.logger.Info("executeOutboundDial: using WAV from voice_source", zap.String("var", dialCfg.VoiceSource), zap.Int("wav_bytes", len(wavData)))
+			case string:
+				voiceText = v
+			}
+		}
+	}
+
+	if wavData == nil && voiceText == "" {
+		if cached, ok := session.Variables["tts_audio"].([]byte); ok && len(cached) > 0 {
+			wavData = cached
+			e.logger.Info("executeOutboundDial: using cached tts_audio WAV", zap.Int("wav_bytes", len(wavData)))
+		}
+	}
+
+	if wavData == nil && voiceText == "" {
+		if v, ok := session.Variables["llm_response"].(string); ok && v != "" {
+			voiceText = v
+		}
+	}
+	if wavData == nil && voiceText == "" {
+		for _, out := range session.Graph.OutputNodes {
+			if out.OutputType != "voice" {
+				continue
+			}
+			srcVar := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(out.SourceVariable, "{{"), "}}"))
+			if srcVar != "" {
+				if v, ok := session.Variables[srcVar]; ok {
+					if s, _ := v.(string); s != "" {
+						voiceText = s
+						break
+					}
+				}
+			}
+			if out.Message != "" {
+				voiceText = out.Message
+				break
+			}
+		}
+	}
+	if wavData == nil && voiceText == "" {
+		var lastTemplateVar string
+		for _, pt := range session.Graph.PreTemplateNodes {
+			if pt.OutputVariable != "" {
+				lastTemplateVar = pt.OutputVariable
+			}
+		}
+		if lastTemplateVar != "" {
+			if v, ok := session.Variables[lastTemplateVar]; ok {
+				voiceText, _ = v.(string)
+			}
+		}
+	}
+	if wavData == nil && voiceText == "" {
+		return fmt.Errorf("no voice text for outbound dial")
+	}
+	if voiceText != "" {
+		e.logger.Info("executeOutboundDial: voice text resolved", zap.Int("text_len", len(voiceText)), zap.String("text_preview", truncate(voiceText, 100)))
+	}
+
+	if wavData == nil {
+		ttsProv := session.TTSProvider
+		if ttsProv == nil {
+			ttsProv = e.defaultTTSProvider
+		}
+		if ttsProv == nil {
+			return fmt.Errorf("no TTS provider for outbound dial")
+		}
+
+		ttsConfig := provider.TTSConfig{
+			Voice:      session.Graph.TTSConfig.Voice,
+			Speed:      session.Graph.TTSConfig.Speed,
+			Format:     session.Graph.TTSConfig.Format,
+			SampleRate: 16000,
+		}
+		audioCh, err := ttsProv.Synthesize(ctx, voiceText, ttsConfig)
+		if err != nil {
+			return fmt.Errorf("TTS synthesis for dial: %w", err)
+		}
+		var pcm []byte
+		for chunk := range audioCh {
+			pcm = append(pcm, chunk...)
+		}
+		if len(pcm) == 0 {
+			return fmt.Errorf("no audio generated for outbound dial")
+		}
+		wavData = BuildWAV(pcm, 16000, 1, 16)
+	}
+
+	callerID := dialCfg.CallerID
+	if callerID == "" {
+		callerID = "0000000000"
+	}
+
+	reqBody := map[string]string{
+		"to":         phoneNumber,
+		"from":       callerID,
+		"mode":       "playback",
+		"trunk_id":   dialCfg.TrunkID,
+		"audio_data": base64.StdEncoding.EncodeToString(wavData),
+	}
+
+	body, _ := json.Marshal(reqBody)
+
+	e.logger.Info("originating outbound call",
+		zap.String("to", phoneNumber),
+		zap.String("trunk_id", dialCfg.TrunkID),
+		zap.Int("audio_bytes", len(wavData)),
+	)
+
+	httpReq, err := http.NewRequestWithContext(ctx, "POST", e.gatewayURL+"/call", bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("building gateway request: %w", err)
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+
+	client := &http.Client{Timeout: 120 * time.Second}
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		return fmt.Errorf("gateway call: %w", err)
+	}
+	defer resp.Body.Close()
+
+	var gwResp struct {
+		Status     string `json:"status"`
+		CallID     string `json:"call_id"`
+		CallStatus string `json:"call_status"`
+		Error      string `json:"error"`
+	}
+	json.NewDecoder(resp.Body).Decode(&gwResp)
+
+	elapsed := int(time.Since(start).Milliseconds())
+	traceOut <- domain.OutTraceEvent{
+		Type:       "trace",
+		NodeID:     node.ID,
+		NodeType:   "outboundDial",
+		Event:      "exit",
+		DurationMs: &elapsed,
+		Timestamp:  time.Now().UnixMilli(),
+	}
+
+	if session.TextOut != nil {
+		statusMsg := fmt.Sprintf("Call to %s: %s", phoneNumber, gwResp.CallStatus)
+		if gwResp.Error != "" {
+			statusMsg += " (" + gwResp.Error + ")"
+		}
+		session.TextOut <- domain.OutLLMToken{Type: "llm_token", Token: statusMsg}
+	}
+
+	if gwResp.Status == "error" {
+		return fmt.Errorf("call failed: %s", gwResp.Error)
+	}
 	return nil
 }
 
@@ -1059,82 +1475,123 @@ func (e *graphExecutionEngine) ExecuteCampaignTask(ctx context.Context, graph *C
 		vars[k] = v
 	}
 
-	for _, pt := range graph.PreTemplateNodes {
-		rendered := pt.Template
-		for k, v := range vars {
-			if s, ok := v.(string); ok {
-				rendered = strings.ReplaceAll(rendered, "{{"+k+"}}", s)
-			}
-		}
-		if pt.OutputVariable != "" {
-			vars[pt.OutputVariable] = rendered
-		}
+	traceOut := make(chan domain.OutTraceEvent, 50)
+	textOut := make(chan domain.OutLLMToken, 100)
+
+	session := &ExecutionSession{
+		SessionID:        fmt.Sprintf("campaign-%d", time.Now().UnixNano()),
+		TenantID:         tenantID,
+		Graph:            graph,
+		DatabaseService:  e.dbSvc,
+		Variables:        vars,
+		TextOut:          textOut,
+		MaxToolCalls:     5,
+		CampaignMode: true,
 	}
 
-	var output string
-	var needsTTS bool
-	for _, out := range graph.OutputNodes {
-		srcVar := out.SourceVariable
-		srcVar = strings.TrimPrefix(srcVar, "{{")
-		srcVar = strings.TrimSuffix(srcVar, "}}")
-		srcVar = strings.TrimSpace(srcVar)
+	go func() {
+		for range traceOut {
+		}
+	}()
 
-		var text string
-		if srcVar != "" {
-			if v, ok := vars[srcVar]; ok {
-				text, _ = v.(string)
-			}
+	var output strings.Builder
+	go func() {
+		for tok := range textOut {
+			output.WriteString(tok.Token)
 		}
-		if text == "" && out.Message != "" {
-			text = out.Message
-		}
-		if text != "" {
-			output += text
-		}
-		if out.OutputType == "voice" {
-			needsTTS = true
-		}
+	}()
+
+	err := e.ExecuteTurn(ctx, session, "", audioOut, traceOut)
+	session.TTSWg.Wait()
+	close(traceOut)
+	close(textOut)
+
+	return output.String(), err
+}
+
+func (e *graphExecutionEngine) ExecuteCampaignSIPTask(ctx context.Context, graph *CompiledGraph, tenantID string, variables domain.SessionVariables) (string, []byte, error) {
+	vars := make(domain.SessionVariables, len(variables))
+	for k, v := range variables {
+		vars[k] = v
 	}
 
-	if !needsTTS || output == "" || audioOut == nil {
-		return output, nil
+	audioOut := make(chan []byte, 100)
+	traceOut := make(chan domain.OutTraceEvent, 50)
+	textOut := make(chan domain.OutLLMToken, 100)
+
+	session := &ExecutionSession{
+		SessionID:        fmt.Sprintf("campaign-%d", time.Now().UnixNano()),
+		TenantID:         tenantID,
+		Graph:            graph,
+		DatabaseService:  e.dbSvc,
+		Variables:        vars,
+		TextOut:          textOut,
+		MaxToolCalls:     5,
+		CampaignMode: true,
 	}
 
-	ttsProv := e.defaultTTSProvider
-	if graph.TTSConfig.CredentialID != "" && tenantID != "" {
-		_, cred, err := e.credSvc.GetDecrypted(ctx, tenantID, graph.TTSConfig.CredentialID)
-		if err == nil && cred != nil {
-			if p, err := e.providerFactory.CreateTTSProvider(graph.TTSConfig.Provider, cred); err == nil {
-				ttsProv = p
-			}
+	go func() {
+		for range traceOut {
 		}
-	}
-	if ttsProv == nil {
-		return output, nil
-	}
+	}()
 
-	ttsConfig := provider.TTSConfig{
-		Voice:      graph.TTSConfig.Voice,
-		Speed:      graph.TTSConfig.Speed,
-		Format:     graph.TTSConfig.Format,
-		SampleRate: 16000,
-	}
+	var output strings.Builder
+	go func() {
+		for tok := range textOut {
+			output.WriteString(tok.Token)
+		}
+	}()
 
-	audioCh, err := ttsProv.Synthesize(ctx, output, ttsConfig)
+	var pcm []byte
+	var audioDone chan struct{} = make(chan struct{})
+	go func() {
+		for chunk := range audioOut {
+			pcm = append(pcm, chunk...)
+		}
+		close(audioDone)
+	}()
+
+	err := e.ExecuteTurn(ctx, session, "", audioOut, traceOut)
+	session.TTSWg.Wait()
+	close(audioOut)
+	close(traceOut)
+	close(textOut)
+	<-audioDone
+
+	outputText := output.String()
 	if err != nil {
-		e.logger.Error("campaign TTS synthesis failed", zap.Error(err))
-		return output, nil
+		return outputText, nil, err
 	}
 
-	for chunk := range audioCh {
-		select {
-		case <-ctx.Done():
-			return output, ctx.Err()
-		case audioOut <- chunk:
-		}
+	if len(pcm) == 0 {
+		return outputText, nil, nil
 	}
 
-	return output, nil
+	wavData := BuildWAV(pcm, 16000, 1, 16)
+	return outputText, wavData, nil
+}
+
+func BuildWAV(pcm []byte, rate, channels, bitsPerSample int) []byte {
+	dataLen := len(pcm)
+	byteRate := rate * channels * bitsPerSample / 8
+	blockAlign := channels * bitsPerSample / 8
+
+	buf := make([]byte, 44+dataLen)
+	copy(buf[0:4], "RIFF")
+	binary.LittleEndian.PutUint32(buf[4:8], uint32(36+dataLen))
+	copy(buf[8:12], "WAVE")
+	copy(buf[12:16], "fmt ")
+	binary.LittleEndian.PutUint32(buf[16:20], 16)
+	binary.LittleEndian.PutUint16(buf[20:22], 1)
+	binary.LittleEndian.PutUint16(buf[22:24], uint16(channels))
+	binary.LittleEndian.PutUint32(buf[24:28], uint32(rate))
+	binary.LittleEndian.PutUint32(buf[28:32], uint32(byteRate))
+	binary.LittleEndian.PutUint16(buf[32:34], uint16(blockAlign))
+	binary.LittleEndian.PutUint16(buf[34:36], uint16(bitsPerSample))
+	copy(buf[36:40], "data")
+	binary.LittleEndian.PutUint32(buf[40:44], uint32(dataLen))
+	copy(buf[44:], pcm)
+	return buf
 }
 
 func (e *graphExecutionEngine) RouteAudioChunk(ctx context.Context, session *ExecutionSession, audioData []byte) (*domain.OutPartialSTT, *domain.OutFinalSTT, error) {
@@ -1651,6 +2108,9 @@ func (e *graphExecutionEngine) dispatchToolCall(ctx context.Context, session *Ex
 
 			phoneNumber := args.PhoneNumber
 			if phoneNumber == "" {
+				phoneNumber = dialCfg.PhoneNumber
+			}
+			if phoneNumber == "" {
 				return "", fmt.Errorf("phone_number is required for outbound dial")
 			}
 			callerID := args.CallerID
@@ -1664,9 +2124,7 @@ func (e *graphExecutionEngine) dispatchToolCall(ctx context.Context, session *Ex
 			}
 
 			callID, err := session.TelephonyProvider.MakeCall(ctx, callerID, phoneNumber, provider.OutboundOpts{
-				DialTimeout:   dialTimeout,
-				MachineDetect: dialCfg.MachineDetect,
-				Retries:       dialCfg.Retries,
+				DialTimeout: dialTimeout,
 			})
 			if err != nil {
 				return "", fmt.Errorf("outbound dial: %w", err)
@@ -1766,15 +2224,20 @@ func (e *graphExecutionEngine) resolveRAGFlowClient(ctx context.Context, tenantI
 
 func (e *graphExecutionEngine) streamTTSToClient(ctx context.Context, session *ExecutionSession, text string, audioOut chan<- []byte, traceOut chan<- domain.OutTraceEvent) {
 	if session.TTSProvider == nil {
+		e.logger.Warn("streamTTSToClient: no TTS provider")
 		return
 	}
+	e.logger.Info("streamTTSToClient starting", zap.Int("text_len", len(text)))
 
-	traceOut <- domain.OutTraceEvent{
+	select {
+	case traceOut <- domain.OutTraceEvent{
 		Type:      "trace",
 		NodeID:    session.Graph.TTSNode.ID,
 		NodeType:  string(domain.NodeTTS),
 		Event:     "enter",
 		Timestamp: time.Now().UnixMilli(),
+	}:
+	default:
 	}
 
 	start := time.Now()
@@ -1804,6 +2267,12 @@ func (e *graphExecutionEngine) streamTTSToClient(ctx context.Context, session *E
 			firstByte = false
 		}
 
+		if session.Graph.TTSConfig.OutputMode == "wav" {
+			session.ttsAudioMu.Lock()
+			session.TTSAudio = append(session.TTSAudio, chunk...)
+			session.ttsAudioMu.Unlock()
+		}
+
 		select {
 		case audioOut <- chunk:
 		case <-ctx.Done():
@@ -1812,14 +2281,226 @@ func (e *graphExecutionEngine) streamTTSToClient(ctx context.Context, session *E
 	}
 
 	elapsed := int(time.Since(start).Milliseconds())
-	traceOut <- domain.OutTraceEvent{
+	select {
+	case traceOut <- domain.OutTraceEvent{
 		Type:       "trace",
 		NodeID:     session.Graph.TTSNode.ID,
 		NodeType:   string(domain.NodeTTS),
 		Event:      "exit",
 		DurationMs: &elapsed,
 		Timestamp:  time.Now().UnixMilli(),
+	}:
+	default:
 	}
+}
+
+func (e *graphExecutionEngine) isAncestor(edges []domain.GraphEdge, ancestorID, nodeID string) bool {
+	visited := map[string]bool{}
+	queue := []string{nodeID}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		for _, edge := range edges {
+			if edge.Target == cur && !visited[edge.Source] {
+				if edge.Source == ancestorID {
+					return true
+				}
+				visited[edge.Source] = true
+				queue = append(queue, edge.Source)
+			}
+		}
+	}
+	return false
+}
+
+func isNodeConnected(edges []domain.GraphEdge, nodeID string) bool {
+	for _, e := range edges {
+		if e.Source == nodeID || e.Target == nodeID {
+			return true
+		}
+	}
+	return false
+}
+
+func (e *graphExecutionEngine) topologicalSort(graph *CompiledGraph) []string {
+	inDegree := map[string]int{}
+	outEdges := map[string][]string{}
+	allNodes := map[string]bool{}
+
+	for _, edge := range graph.Edges {
+		allNodes[edge.Source] = true
+		allNodes[edge.Target] = true
+	}
+	for id := range allNodes {
+		inDegree[id] = 0
+	}
+	for _, edge := range graph.Edges {
+		inDegree[edge.Target]++
+		outEdges[edge.Source] = append(outEdges[edge.Source], edge.Target)
+	}
+
+	var queue []string
+	for id := range allNodes {
+		if inDegree[id] == 0 {
+			queue = append(queue, id)
+		}
+	}
+
+	var sorted []string
+	for len(queue) > 0 {
+		node := queue[0]
+		queue = queue[1:]
+		sorted = append(sorted, node)
+		for _, next := range outEdges[node] {
+			inDegree[next]--
+			if inDegree[next] == 0 {
+				queue = append(queue, next)
+			}
+		}
+	}
+	return sorted
+}
+
+func (e *graphExecutionEngine) getNodeType(graph *CompiledGraph, nodeID string) string {
+	if graph.VoiceTrigger.ID == nodeID {
+		return string(graph.VoiceTrigger.Type)
+	}
+	if graph.LLMNode.ID != "" && graph.LLMNode.ID == nodeID {
+		return string(domain.NodeLLMBrain)
+	}
+	for _, n := range graph.TextNodes {
+		if n.ID == nodeID {
+			return string(domain.NodeText)
+		}
+	}
+	for _, pt := range graph.PreTemplateNodes {
+		if pt.NodeID == nodeID {
+			return string(domain.NodeTextTemplate)
+		}
+	}
+	for _, pr := range graph.PreRAGNodes {
+		if pr.NodeID == nodeID {
+			return string(domain.NodeRAGFlow)
+		}
+	}
+	for _, pq := range graph.PreQueryNodes {
+		if pq.NodeID == nodeID {
+			return string(domain.NodeDatabase)
+		}
+	}
+	for _, out := range graph.OutputNodes {
+		if out.NodeID == nodeID {
+			switch out.OutputType {
+			case "voice":
+				return string(domain.NodeOutputVoice)
+			case "text":
+				return string(domain.NodeOutputText)
+			case "end":
+				return string(domain.NodeOutputEnd)
+			}
+		}
+	}
+	if graph.OutboundDialNode != nil && graph.OutboundDialNode.ID == nodeID {
+		return string(domain.NodeOutboundDial)
+	}
+	if graph.SIPGateway != nil && graph.SIPGateway.ID == nodeID {
+		return string(domain.NodeSIPGateway)
+	}
+	if graph.MemoryNode != nil && graph.MemoryNode.ID == nodeID {
+		return string(domain.NodeConversationMemory)
+	}
+	if graph.STTNode.ID == nodeID {
+		return string(domain.NodeSTT)
+	}
+	if graph.TTSNode.ID == nodeID {
+		return string(domain.NodeTTS)
+	}
+	for _, n := range graph.ToolNodes {
+		if n.ID == nodeID {
+			return string(n.Type)
+		}
+	}
+	for _, n := range graph.Conditionals {
+		if n.ID == nodeID {
+			return string(domain.NodeConditional)
+		}
+	}
+	for _, n := range graph.Variables {
+		if n.ID == nodeID {
+			return string(domain.NodeVariable)
+		}
+	}
+	for _, n := range graph.WaitNodes {
+		if n.ID == nodeID {
+			return string(domain.NodeWait)
+		}
+	}
+	return ""
+}
+
+func (e *graphExecutionEngine) getUpstreamOutputs(session *ExecutionSession, nodeID string) map[string]string {
+	outputs := make(map[string]string)
+	if session.Variables == nil {
+		return outputs
+	}
+	for _, edge := range session.Graph.Edges {
+		if edge.Target != nodeID {
+			continue
+		}
+		sourceID := edge.Source
+		for _, pt := range session.Graph.PreTemplateNodes {
+			if pt.NodeID == sourceID && pt.OutputVariable != "" {
+				if val, ok := session.Variables[pt.OutputVariable].(string); ok && val != "" {
+					outputs[pt.OutputVariable] = val
+				}
+			}
+		}
+		for _, pr := range session.Graph.PreRAGNodes {
+			if pr.NodeID == sourceID {
+				for _, varName := range pr.OutputMapping {
+					if val, ok := session.Variables[varName].(string); ok && val != "" {
+						outputs[varName] = val
+					}
+				}
+			}
+		}
+		for _, pq := range session.Graph.PreQueryNodes {
+			if pq.NodeID == sourceID {
+				for _, varName := range pq.OutputMapping {
+					if val, ok := session.Variables[varName].(string); ok && val != "" {
+						outputs[varName] = val
+					}
+				}
+			}
+		}
+		if session.Graph.LLMNode.ID != "" && sourceID == session.Graph.LLMNode.ID {
+			if val, ok := session.Variables["llm_response"].(string); ok && val != "" {
+				outputs["llm_response"] = val
+			}
+		}
+	}
+	return outputs
+}
+
+func (e *graphExecutionEngine) resolveOutputText(session *ExecutionSession, nodeID string, upstream map[string]string) string {
+	for _, out := range session.Graph.OutputNodes {
+		if out.NodeID != nodeID {
+			continue
+		}
+		srcVar := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(out.SourceVariable, "{{"), "}}"))
+		if srcVar != "" {
+			if v, ok := session.Variables[srcVar].(string); ok && v != "" {
+				return v
+			}
+		}
+		for _, val := range upstream {
+			if val != "" {
+				return val
+			}
+		}
+		return out.Message
+	}
+	return ""
 }
 
 func findSentenceBoundary(text string) int {

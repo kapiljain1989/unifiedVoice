@@ -1,0 +1,99 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: freeswitch
+  namespace: unifiedvoice
+  labels:
+    app: freeswitch
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: freeswitch
+  template:
+    metadata:
+      labels:
+        app: freeswitch
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      containers:
+        - name: freeswitch
+          image: unifiedvoice/freeswitch:latest
+          imagePullPolicy: Never
+          env:
+            - name: SBC_ADDRESS
+              valueFrom:
+                configMapKeyRef:
+                  name: sbc-config
+                  key: sbc-address
+            - name: SBC_REGISTER
+              valueFrom:
+                configMapKeyRef:
+                  name: sbc-config
+                  key: sbc-register
+            - name: SBC_USERNAME
+              valueFrom:
+                configMapKeyRef:
+                  name: sbc-config
+                  key: sbc-username
+            - name: SBC_AUTH_CALLS
+              valueFrom:
+                configMapKeyRef:
+                  name: sbc-config
+                  key: sbc-auth-calls
+            - name: SBC_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: sbc-credentials
+                  key: sbc-password
+            - name: ESL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: sbc-credentials
+                  key: esl-password
+          volumeMounts:
+            - name: recordings
+              mountPath: /recordings
+          securityContext:
+            capabilities:
+              add:
+                - NET_ADMIN
+                - SYS_NICE
+          resources:
+            requests:
+              cpu: 200m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+      volumes:
+        - name: recordings
+          hostPath:
+            path: /tmp/freeswitch-recordings
+            type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: freeswitch
+  namespace: unifiedvoice
+  labels:
+    app: freeswitch
+spec:
+  selector:
+    app: freeswitch
+  ports:
+    - name: esl
+      port: 8022
+      targetPort: 8022
+      protocol: TCP
+    - name: sip-udp
+      port: 5060
+      targetPort: 5060
+      protocol: UDP
+    - name: sip-tcp
+      port: 5060
+      targetPort: 5060
+      protocol: TCP
+  type: ClusterIP

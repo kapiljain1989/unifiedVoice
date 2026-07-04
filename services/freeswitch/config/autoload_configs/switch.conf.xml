@@ -1,0 +1,11 @@
+<configuration name="switch.conf" description="Core switch settings">
+  <settings>
+    <param name="rtp-start-port" value="16000"/>
+    <param name="rtp-end-port" value="16020"/>
+    <param name="loglevel" value="debug"/>
+    <param name="colorize-console" value="false"/>
+    <param name="max-sessions" value="20"/>
+    <param name="sessions-per-second" value="10"/>
+    <param name="rtp-enable-zrtp" value="false"/>
+  </settings>
+</configuration>

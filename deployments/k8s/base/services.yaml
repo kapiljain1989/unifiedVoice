@@ -1425,6 +1425,8 @@ spec:
               value: /etc/config/config.yaml
             - name: AGENT_ENGINE_MIGRATIONS_PATH
               value: /migrations/agent-engine
+            - name: AGENT_ENGINE_GATEWAY_URL
+              value: "http://voice-gateway.unifiedvoice.svc.cluster.local:8080/v1/gateway"
           volumeMounts:
             - name: config
               mountPath: /etc/config
@@ -1451,6 +1453,10 @@ spec:
         - name: jwt-keys
           secret:
             secretName: jwt-keys
+        - name: shared-audio
+          hostPath:
+            path: /tmp/shared-audio
+            type: DirectoryOrCreate
 ---
 apiVersion: v1
 kind: Service

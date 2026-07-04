@@ -1,0 +1,31 @@
+<profile name="internal">
+  <settings>
+    <param name="sip-ip" value="$${local_ip_v4}"/>
+    <param name="sip-port" value="5061"/>
+    <param name="ext-sip-ip" value="$${external_sip_ip}"/>
+    <param name="rtp-ip" value="$${local_ip_v4}"/>
+    <param name="ext-rtp-ip" value="$${external_rtp_ip}"/>
+    <param name="context" value="public"/>
+    <param name="dialplan" value="XML"/>
+    <param name="auth-calls" value="false"/>
+    <param name="accept-blind-reg" value="true"/>
+    <param name="accept-blind-auth" value="true"/>
+    <param name="auth-all-packets" value="false"/>
+    <param name="challenge-realm" value="$${domain}"/>
+    <param name="force-register-domain" value="$${domain}"/>
+    <param name="force-register-db-domain" value="$${domain}"/>
+    <param name="force-subscription-domain" value="$${domain}"/>
+    <param name="inbound-codec-prefs" value="PCMU,PCMA,G722"/>
+    <param name="outbound-codec-prefs" value="PCMU,PCMA,G722"/>
+    <param name="inbound-codec-negotiation" value="generous"/>
+    <param name="aggressive-nat-detection" value="true"/>
+    <param name="NDLB-force-rport" value="safe"/>
+    <param name="NDLB-received-in-nat-reg-contact" value="true"/>
+    <param name="rtp-timeout-sec" value="300"/>
+    <param name="rtp-hold-timeout-sec" value="1800"/>
+    <param name="rfc2833-pt" value="101"/>
+    <param name="dtmf-type" value="rfc2833"/>
+    <param name="pass-callee-id" value="true"/>
+    <param name="apply-nat-acl" value="sbc-trusted"/>
+  </settings>
+</profile>

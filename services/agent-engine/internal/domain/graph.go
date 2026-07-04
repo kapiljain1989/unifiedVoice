@@ -109,6 +109,7 @@ type TTSConfig struct {
 	Speed        float64 `json:"speed"`
 	Format       string  `json:"format"`
 	CredentialID string  `json:"credential_id"`
+	OutputMode   string  `json:"output_mode"`
 }
 
 type RAGFlowConfig struct {
@@ -225,11 +226,13 @@ type CallControlConfig struct {
 }
 
 type OutboundDialConfig struct {
-	CredentialID  string `json:"credential_id"`
-	CallerID      string `json:"caller_id"`
-	DialTimeout   int    `json:"dial_timeout_s,omitempty"`
-	Retries       int    `json:"retries,omitempty"`
-	MachineDetect bool   `json:"machine_detection"`
+	TrunkID             string `json:"trunk_id"`
+	CallerID            string `json:"caller_id"`
+	PhoneNumber         string `json:"phone_number"`
+	PhoneNumberVariable string `json:"phone_number_variable"`
+	VoiceSource         string `json:"voice_source,omitempty"`
+	DialTimeout         int    `json:"dial_timeout_s,omitempty"`
+	RecordDir           string `json:"record_dir,omitempty"`
 }
 
 type ConferenceConfig struct {

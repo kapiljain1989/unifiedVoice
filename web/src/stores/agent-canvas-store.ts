@@ -59,6 +59,7 @@ interface AgentCanvasState {
 
   addNode: (type: NodeType, position: { x: number; y: number }, label: string) => void;
   removeNode: (nodeId: string) => void;
+  removeEdge: (edgeId: string) => void;
   selectNode: (nodeId: string | null) => void;
   updateNodeConfig: (nodeId: string, config: Record<string, unknown>) => void;
   updateNodeLabel: (nodeId: string, label: string) => void;
@@ -151,6 +152,14 @@ export const useAgentCanvasStore = create<AgentCanvasState>()((set, get) => ({
       ),
       selectedNodeId:
         get().selectedNodeId === nodeId ? null : get().selectedNodeId,
+      isDirty: true,
+    });
+  },
+
+  removeEdge: (edgeId) => {
+    get().pushUndo();
+    set({
+      edges: get().edges.filter((e) => e.id !== edgeId),
       isDirty: true,
     });
   },

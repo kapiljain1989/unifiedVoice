@@ -290,7 +290,13 @@ func main() {
 	internalHandler := handler.NewInternalHandler(provisioningSvc, dbSvc)
 	sipRouteHandler := handler.NewSIPRouteHandler(sipSvc)
 	sipCallHandler := handler.NewSIPCallHandler(sipSvc, graphEngine, sessionMgr, agentSvc, credSvc, providerFactory)
-	campaignSvc := service.NewCampaignService(agentSvc, graphEngine, credSvc)
+	gatewayURL := os.Getenv("AGENT_ENGINE_GATEWAY_URL")
+	if gatewayURL == "" {
+		gatewayURL = "http://voice-gateway:8080"
+	}
+	graphEngine.SetGatewayConfig(gatewayURL, "", nil)
+
+	campaignSvc := service.NewCampaignService(agentSvc, graphEngine, credSvc, gatewayURL)
 	campaignHandler := handler.NewCampaignHandler(campaignSvc)
 
 	go sessionMgr.RunCleanup(ctx, 60*time.Second)

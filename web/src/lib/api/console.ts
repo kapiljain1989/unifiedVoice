@@ -245,6 +245,9 @@ export interface CampaignTaskEntry {
   end_reason?: string;
   prospect_name?: string;
   prospect_phone?: string;
+  call_status?: string;
+  phone_number?: string;
+  call_id?: string;
 }
 
 export interface CampaignSummary {

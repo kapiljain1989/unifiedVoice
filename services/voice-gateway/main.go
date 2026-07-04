@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -1506,6 +1507,30 @@ type eslClient struct {
 	password string
 }
 
+func (e *eslClient) executeWithTimeout(command string, timeout time.Duration) (string, error) {
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort(e.host, e.port), 5*time.Second)
+	if err != nil {
+		return "", fmt.Errorf("esl connect: %w", err)
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(timeout))
+
+	reader := bufio.NewReader(conn)
+	if _, err := readESLResponse(reader); err != nil {
+		return "", fmt.Errorf("esl auth request: %w", err)
+	}
+	fmt.Fprintf(conn, "auth %s\n\n", e.password)
+	authResp, err := readESLResponse(reader)
+	if err != nil {
+		return "", fmt.Errorf("esl auth: %w", err)
+	}
+	if !strings.Contains(authResp, "+OK") {
+		return "", fmt.Errorf("esl auth rejected: %s", authResp)
+	}
+	fmt.Fprintf(conn, "api %s\n\n", command)
+	return readESLResponse(reader)
+}
+
 func (e *eslClient) execute(command string) (string, error) {
 	conn, err := net.DialTimeout("tcp", net.JoinHostPort(e.host, e.port), 5*time.Second)
 	if err != nil {
@@ -1579,14 +1604,20 @@ func readESLResponse(r *bufio.Reader) (string, error) {
 type callRequest struct {
 	To           string `json:"to"`
 	From         string `json:"from"`
-	Mode         string `json:"mode,omitempty"` // "sbc" (default) or "loopback"
+	Mode         string `json:"mode,omitempty"` // "sbc" (default), "loopback", or "playback"
+	TrunkID      string `json:"trunk_id,omitempty"`
+	AudioData    string `json:"audio_data,omitempty"` // base64-encoded WAV (PCM 16-bit 16kHz)
+	AudioURL     string `json:"audio_url,omitempty"`
+	AudioPath    string `json:"audio_path,omitempty"`
+	RecordDir    string `json:"record_dir,omitempty"`
 	SystemPrompt string `json:"system_prompt,omitempty"`
 }
 
 type callResponse struct {
-	Status string `json:"status"`
-	CallID string `json:"call_id,omitempty"`
-	Error  string `json:"error,omitempty"`
+	Status     string `json:"status"`
+	CallID     string `json:"call_id,omitempty"`
+	CallStatus string `json:"call_status,omitempty"`
+	Error      string `json:"error,omitempty"`
 }
 
 func (gw *gateway) handleCall(w http.ResponseWriter, r *http.Request) {
@@ -1610,8 +1641,42 @@ func (gw *gateway) handleCall(w http.ResponseWriter, r *http.Request) {
 		from = "0000000000"
 	}
 
-	slog.Info("originating call", "to", req.To, "from", from)
+	slog.Info("originating call", "to", req.To, "from", from, "mode", req.Mode)
 
+	if req.Mode == "playback" {
+		// SIP UAC playback: decode audio, call via SIP, stream RTP, hang up
+		if req.AudioData == "" {
+			writeJSON(w, http.StatusBadRequest, callResponse{Status: "error", Error: "audio_data required for playback mode"})
+			return
+		}
+		wavData, err := base64.StdEncoding.DecodeString(req.AudioData)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, callResponse{Status: "error", Error: "invalid audio_data base64"})
+			return
+		}
+
+		if gw.sipServer == nil {
+			writeJSON(w, http.StatusServiceUnavailable, callResponse{Status: "error", Error: "SIP server not available"})
+			return
+		}
+
+		trunk := gw.sipServer.findOutboundTrunk(req.TrunkID)
+		if trunk == nil {
+			writeJSON(w, http.StatusBadRequest, callResponse{Status: "error", Error: "trunk not found"})
+			return
+		}
+
+		cs, callID, err := gw.sipServer.makePlaybackCall(req.To, from, trunk, wavData)
+		if err != nil {
+			slog.Error("playback call failed", "err", err, "status", cs)
+			writeJSON(w, http.StatusBadGateway, callResponse{Status: "error", CallID: callID, CallStatus: cs, Error: err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, callResponse{Status: cs, CallID: callID, CallStatus: cs})
+		return
+	}
+
+	// ESL-based origination for other modes
 	esl := &eslClient{
 		host:     gw.cfg.ESLHost,
 		port:     gw.cfg.ESLPort,
@@ -1619,18 +1684,22 @@ func (gw *gateway) handleCall(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var originateCmd string
-	if req.Mode == "loopback" {
-		// Loopback: call ourselves via the external SIP profile.
-		// The call re-enters the public context and runs the audio_fork dialplan.
+	switch req.Mode {
+	case "loopback":
 		originateCmd = fmt.Sprintf(
 			"originate {origination_caller_id_number=%s,origination_caller_id_name=AI-Agent,sip_auto_answer=true}sofia/external/%s@172.18.0.3:5060 &park",
 			from, req.To,
 		)
-	} else {
-		// SBC: originate through the SBC gateway trunk, then transfer to public context.
+	default:
+		gatewayName := "sbc"
+		if req.TrunkID != "" {
+			if name := gw.lookupTrunkGateway(r.Context(), req.TrunkID); name != "" {
+				gatewayName = name
+			}
+		}
 		originateCmd = fmt.Sprintf(
-			"originate {origination_caller_id_number=%s,origination_caller_id_name=AI-Agent}sofia/gateway/sbc/%s &transfer(%s XML public)",
-			from, req.To, req.To,
+			"originate {origination_caller_id_number=%s,origination_caller_id_name=AI-Agent}sofia/gateway/%s/%s &transfer(%s XML public)",
+			from, gatewayName, req.To, req.To,
 		)
 	}
 
@@ -1641,16 +1710,15 @@ func (gw *gateway) handleCall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Parse the response — look for +OK <uuid> or -ERR <reason>
 	resp = strings.TrimSpace(resp)
-	// Find the last meaningful line
 	lines := strings.Split(resp, "\n")
 	result := strings.TrimSpace(lines[len(lines)-1])
 
 	if strings.Contains(result, "-ERR") {
 		errMsg := strings.TrimPrefix(result, "-ERR ")
 		slog.Error("originate rejected", "err", errMsg)
-		writeJSON(w, http.StatusBadGateway, callResponse{Status: "error", Error: errMsg})
+		callStatus := parseESLError(errMsg)
+		writeJSON(w, http.StatusBadGateway, callResponse{Status: "error", CallStatus: callStatus, Error: errMsg})
 		return
 	}
 
@@ -1658,7 +1726,32 @@ func (gw *gateway) handleCall(w http.ResponseWriter, r *http.Request) {
 	callID = strings.TrimSpace(callID)
 
 	slog.Info("call originated", "call_id", callID, "to", req.To)
-	writeJSON(w, http.StatusOK, callResponse{Status: "originated", CallID: callID})
+	writeJSON(w, http.StatusOK, callResponse{Status: "originated", CallID: callID, CallStatus: "originated"})
+}
+
+func (gw *gateway) lookupTrunkGateway(ctx context.Context, trunkID string) string {
+	if gw.api == nil || gw.api.db == nil {
+		return ""
+	}
+	var name string
+	gw.api.db.QueryRowContext(ctx, "SELECT name FROM sip_trunks WHERE id=$1", trunkID).Scan(&name)
+	return name
+}
+
+func parseESLError(errMsg string) string {
+	upper := strings.ToUpper(errMsg)
+	switch {
+	case strings.Contains(upper, "NO_ANSWER"):
+		return "no_answer"
+	case strings.Contains(upper, "USER_BUSY"):
+		return "busy"
+	case strings.Contains(upper, "CALL_REJECTED"):
+		return "rejected"
+	case strings.Contains(upper, "UNALLOCATED_NUMBER"), strings.Contains(upper, "NO_ROUTE"):
+		return "invalid_number"
+	default:
+		return "failed"
+	}
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

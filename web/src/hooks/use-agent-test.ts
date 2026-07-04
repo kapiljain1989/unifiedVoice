@@ -282,6 +282,7 @@ export function useAgentTest(agentId: string, version?: number) {
               isRecording: false,
               isSpeaking: false,
             }));
+            useAgentCanvasStore.getState().clearTrace();
             break;
 
           case "trace":

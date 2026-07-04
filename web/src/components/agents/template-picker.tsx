@@ -7,6 +7,8 @@ import {
   BookOpen,
   ClipboardList,
   FileText,
+  MessageSquareText,
+  Megaphone,
 } from "lucide-react";
 import { useTemplates } from "@/hooks/use-agents";
 import type { AgentTemplate } from "@/lib/api/types";
@@ -20,6 +22,9 @@ const templateIcons: Record<string, React.ReactNode> = {
   blank: <FileText className="h-5 w-5" />,
   "simple-qa": <BrainCircuit className="h-5 w-5" />,
   "rag-support": <BookOpen className="h-5 w-5" />,
+  "text-chatbot": <MessageSquareText className="h-5 w-5" />,
+  "broadcast-campaign": <Megaphone className="h-5 w-5" />,
+  "outbound-campaign": <ClipboardList className="h-5 w-5" />,
   "outbound-survey": <ClipboardList className="h-5 w-5" />,
 };
 

@@ -223,6 +223,9 @@ func (m *sessionManager) cleanupIdleSessions(ctx context.Context) {
 	m.mu.RUnlock()
 
 	for _, sid := range sessionIDs {
+		if m.redisCache == nil {
+			continue
+		}
 		state, err := m.GetSessionState(ctx, sid)
 		if err != nil || state == nil {
 			m.logger.Info("cleaning up orphaned session", zap.String("session_id", sid))

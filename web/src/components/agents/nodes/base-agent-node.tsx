@@ -5,6 +5,27 @@ import { Handle, Position } from "@xyflow/react";
 import { cn } from "@/lib/utils";
 import { useAgentCanvasStore, type AgentNodeData } from "@/stores/agent-canvas-store";
 
+const fixedOutputVars: Record<string, string> = {
+  stt: "user_input",
+  llmBrain: "llm_response",
+  conversationMemory: "memory",
+  conference: "conference_id",
+};
+
+function getOutputVariable(nodeType: string, config: Record<string, unknown>): string | null {
+  if (fixedOutputVars[nodeType]) return fixedOutputVars[nodeType];
+  if (nodeType === "tts" && config?.output_mode === "wav") return "tts_audio";
+  if (nodeType === "textTemplate" || nodeType === "ragflow" || nodeType === "dtmf") {
+    const v = config?.output_variable;
+    if (typeof v === "string" && v) return v;
+  }
+  if (nodeType === "outputVoice" || nodeType === "outputText") {
+    const v = config?.source_variable;
+    if (typeof v === "string" && v) return `← ${v}`;
+  }
+  return null;
+}
+
 const categoryColors: Record<string, string> = {
   trigger: "border-green-500/50 bg-green-50 dark:bg-green-950/30",
   speech: "border-blue-500/50 bg-blue-50 dark:bg-blue-950/30",
@@ -69,6 +90,7 @@ export function BaseAgentNode({
   const colorClass = categoryColors[category] ?? categoryColors.logic;
   const isSelected = selectedNodeId === id;
   const isTraceActive = activeTraceNodeId === id;
+  const outputVar = getOutputVariable(nodeType, data.config ?? {});
 
   return (
     <div
@@ -94,6 +116,13 @@ export function BaseAgentNode({
         <div className="shrink-0">{icon}</div>
         <span className="text-xs font-medium truncate">{data.label}</span>
       </div>
+      {outputVar && (
+        <div className="mt-1 flex">
+          <span className="inline-block rounded bg-black/10 dark:bg-white/10 px-1.5 py-0.5 text-[9px] font-mono text-muted-foreground leading-tight truncate max-w-full">
+            {outputVar}
+          </span>
+        </div>
+      )}
       {children}
       {hasOutput && (
         <Handle

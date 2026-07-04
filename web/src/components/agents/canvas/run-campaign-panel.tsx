@@ -94,6 +94,8 @@ export function RunCampaignPanel({
     stats && stats.status !== "idle" && stats.summary && stats.summary.total > 0;
   const hasOutputData =
     stats?.task_log?.some((t) => t.output_text) ?? false;
+  const hasSIPData =
+    stats?.task_log?.some((t) => t.call_status) ?? false;
 
   const playNextChunk = useCallback(() => {
     const ctx = playbackCtxRef.current;
@@ -228,7 +230,7 @@ export function RunCampaignPanel({
     <div
       className={cn(
         "border-l bg-background flex flex-col transition-all",
-        hasOutputData ? "w-[520px]" : hasStats ? "w-[440px]" : "w-80"
+        hasSIPData ? "w-[620px]" : hasOutputData ? "w-[520px]" : hasStats ? "w-[440px]" : "w-80"
       )}
     >
       <div className="flex items-center justify-between border-b px-3 py-2">
@@ -432,6 +434,16 @@ export function RunCampaignPanel({
                             Output
                           </TableHead>
                         )}
+                        {hasSIPData && (
+                          <>
+                            <TableHead className="text-[10px] h-7 px-2">
+                              Phone
+                            </TableHead>
+                            <TableHead className="text-[10px] h-7 px-2">
+                              Call
+                            </TableHead>
+                          </>
+                        )}
                         <TableHead className="text-[10px] h-7 px-2">
                           W
                         </TableHead>
@@ -475,6 +487,28 @@ export function RunCampaignPanel({
                               >
                                 {task.output_text || "-"}
                               </TableCell>
+                            )}
+                            {hasSIPData && (
+                              <>
+                                <TableCell className="text-xs py-1 px-2 font-mono truncate max-w-[100px]" title={task.phone_number}>
+                                  {task.phone_number || "-"}
+                                </TableCell>
+                                <TableCell className="text-xs py-1 px-2">
+                                  {task.call_status ? (
+                                    <Badge
+                                      variant="outline"
+                                      className={cn(
+                                        "text-[9px] px-1 py-0",
+                                        task.call_status === "answered" && "border-green-500 text-green-700 dark:text-green-400",
+                                        (task.call_status === "no_answer" || task.call_status === "busy") && "border-amber-500 text-amber-700 dark:text-amber-400",
+                                        (task.call_status === "failed" || task.call_status === "rejected") && "border-red-500 text-red-700 dark:text-red-400",
+                                      )}
+                                    >
+                                      {task.call_status}
+                                    </Badge>
+                                  ) : "-"}
+                                </TableCell>
+                              </>
                             )}
                             <TableCell className="text-xs py-1 px-2 font-mono">
                               {task.worker_id}

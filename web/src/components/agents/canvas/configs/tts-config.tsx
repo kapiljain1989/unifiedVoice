@@ -40,6 +40,15 @@ export function TTSConfigPanel({ config, onChange }: Props) {
           { value: "opus", label: "Opus" },
         ]}
       />
+      <ConfigSelect
+        label="Output Mode"
+        value={(config.output_mode as string) ?? "stream"}
+        onChange={(v) => onChange({ output_mode: v })}
+        options={[
+          { value: "stream", label: "Stream (real-time)" },
+          { value: "wav", label: "WAV (outbound calls)" },
+        ]}
+      />
       <CredentialPicker
         value={(config.credential_id as string) ?? ""}
         onChange={(v) => onChange({ credential_id: v })}

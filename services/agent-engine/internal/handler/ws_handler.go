@@ -187,9 +187,7 @@ func (h *WSHandler) handleConnect(validator auth.TokenValidator) gin.HandlerFunc
 		for {
 			messageType, message, err := conn.ReadMessage()
 			if err != nil {
-				if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseNormalClosure, websocket.CloseAbnormalClosure) {
-					h.logger.Error("websocket error", zap.String("session_id", session.SessionID), zap.Error(err))
-				}
+				h.logger.Info("websocket read ended", zap.String("session_id", session.SessionID), zap.Error(err))
 				break
 			}
 
@@ -220,7 +218,19 @@ func (h *WSHandler) handleConnect(validator auth.TokenValidator) gin.HandlerFunc
 							h.logger.Error("turn execution error", zap.String("session_id", session.SessionID), zap.Error(err))
 							jsonOut <- domain.OutError{Type: "error", Code: "TURN_ERROR", Message: err.Error()}
 						}
+						h.logger.Info("ExecuteTurn returned", zap.String("session_id", session.SessionID), zap.Bool("flow_complete", execSession.FlowComplete))
 						jsonOut <- domain.OutTTSEnd{Type: "tts_end"}
+						if execSession.FlowComplete {
+							h.logger.Info("sending session_end to jsonOut", zap.String("session_id", session.SessionID))
+							durationMs := time.Since(sessionStart).Milliseconds()
+							jsonOut <- domain.OutSessionEnd{
+								Type:       "session_end",
+								TurnCount:  execSession.TurnNumber,
+								DurationMs: durationMs,
+								EndReason:  "flow_complete",
+							}
+							h.logger.Info("session_end queued in jsonOut", zap.String("session_id", session.SessionID))
+						}
 					}(final.Text)
 				}
 
@@ -259,6 +269,15 @@ func (h *WSHandler) handleConnect(validator auth.TokenValidator) gin.HandlerFunc
 								jsonOut <- domain.OutError{Type: "error", Code: "TURN_ERROR", Message: err.Error()}
 							}
 							jsonOut <- domain.OutTTSEnd{Type: "tts_end"}
+							if execSession.FlowComplete {
+								durationMs := time.Since(sessionStart).Milliseconds()
+								jsonOut <- domain.OutSessionEnd{
+									Type:       "session_end",
+									TurnCount:  execSession.TurnNumber,
+									DurationMs: durationMs,
+									EndReason:  "flow_complete",
+								}
+							}
 						}(msg.Text)
 					}
 				}
@@ -266,18 +285,20 @@ func (h *WSHandler) handleConnect(validator auth.TokenValidator) gin.HandlerFunc
 		}
 
 	cleanup:
-		cancel()
-		time.Sleep(100 * time.Millisecond)
+		h.logger.Info("cleanup started", zap.String("session_id", session.SessionID), zap.Bool("flow_complete", execSession.FlowComplete))
 		h.graphEngine.Shutdown(context.Background(), execSession)
-		durationMs := time.Since(sessionStart).Milliseconds()
-		jsonOut <- domain.OutSessionEnd{
-			Type:       "session_end",
-			TurnCount:  execSession.TurnNumber,
-			DurationMs: durationMs,
-			EndReason:  "session_end",
+		if !execSession.FlowComplete {
+			durationMs := time.Since(sessionStart).Milliseconds()
+			jsonOut <- domain.OutSessionEnd{
+				Type:       "session_end",
+				TurnCount:  execSession.TurnNumber,
+				DurationMs: durationMs,
+				EndReason:  "session_end",
+			}
 		}
 		close(jsonOut)
-		time.Sleep(50 * time.Millisecond)
+		time.Sleep(500 * time.Millisecond)
+		cancel()
 		conn.WriteMessage(websocket.CloseMessage,
 			websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
 		h.sessionMgr.EndSession(context.Background(), session.SessionID, domain.EndReasonUserHangup)
@@ -319,6 +340,14 @@ func (h *WSHandler) writeLoop(ctx context.Context, conn *websocket.Conn, audioOu
 			}
 			if err := conn.WriteJSON(msg); err != nil {
 				h.logger.Error("failed to write json", zap.String("session_id", sessionID), zap.Error(err))
+				return
+			}
+			if _, isEnd := msg.(domain.OutSessionEnd); isEnd {
+				h.logger.Info("session_end sent to client, closing connection", zap.String("session_id", sessionID))
+				time.Sleep(200 * time.Millisecond)
+				conn.WriteMessage(websocket.CloseMessage,
+					websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
+				conn.Close()
 				return
 			}
 		}

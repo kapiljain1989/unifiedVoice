@@ -1,0 +1,20 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sbc-config
+  namespace: unifiedvoice
+data:
+  sbc-address: "voice-gateway.unifiedvoice.svc.cluster.local"
+  sbc-register: "false"
+  sbc-username: "voiceagent"
+  sbc-auth-calls: "false"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: sbc-credentials
+  namespace: unifiedvoice
+type: Opaque
+stringData:
+  sbc-password: "changeme"
+  esl-password: "ClueCon"

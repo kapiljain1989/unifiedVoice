@@ -23,4 +23,12 @@ nodes:
         hostPort: 5060
         protocol: TCP
   - role: worker
+    extraMounts:
+      - hostPath: /tmp/unifiedvoice-audio
+        containerPath: /tmp/shared-audio
+        propagation: Bidirectional
   - role: worker
+    extraMounts:
+      - hostPath: /tmp/unifiedvoice-audio
+        containerPath: /tmp/shared-audio
+        propagation: Bidirectional

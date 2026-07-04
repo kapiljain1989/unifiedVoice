@@ -1,8 +1,12 @@
 package service
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -27,16 +31,18 @@ type campaignService struct {
 	agentSvc    AgentService
 	graphEngine GraphExecutionEngine
 	credSvc     CredentialService
+	gatewayURL  string
 	mu          sync.Mutex
 	running     map[string]*domain.CampaignRun
 	logger      *zap.Logger
 }
 
-func NewCampaignService(agentSvc AgentService, graphEngine GraphExecutionEngine, credSvc CredentialService) CampaignService {
+func NewCampaignService(agentSvc AgentService, graphEngine GraphExecutionEngine, credSvc CredentialService, gatewayURL string) CampaignService {
 	return &campaignService{
 		agentSvc:    agentSvc,
 		graphEngine: graphEngine,
 		credSvc:     credSvc,
+		gatewayURL:  gatewayURL,
 		running:     make(map[string]*domain.CampaignRun),
 		logger:      observability.Logger().Named("campaign"),
 	}
@@ -216,10 +222,12 @@ func (s *campaignService) prepareAndRun(ctx context.Context, run *domain.Campaig
 		zap.Int("concurrency", concurrency),
 	)
 
+	isSIP := compiled.OutboundDialNode != nil
+
 	var wg sync.WaitGroup
 	for i := 0; i < concurrency; i++ {
 		wg.Add(1)
-		go s.runWorker(ctx, run, compiled, tenantID, i, &wg)
+		go s.runWorker(ctx, run, compiled, tenantID, i, isSIP, &wg)
 	}
 
 	wg.Wait()
@@ -238,7 +246,7 @@ func (s *campaignService) prepareAndRun(ctx context.Context, run *domain.Campaig
 	)
 }
 
-func (s *campaignService) runWorker(ctx context.Context, run *domain.CampaignRun, graph *CompiledGraph, tenantID string, workerID int, wg *sync.WaitGroup) {
+func (s *campaignService) runWorker(ctx context.Context, run *domain.CampaignRun, graph *CompiledGraph, tenantID string, workerID int, isSIP bool, wg *sync.WaitGroup) {
 	defer wg.Done()
 	log := s.logger.With(zap.String("agent_id", run.AgentID), zap.Int("worker", workerID))
 
@@ -281,17 +289,29 @@ func (s *campaignService) runWorker(ctx context.Context, run *domain.CampaignRun
 				sessionVars[k] = v
 			}
 
-			output, err := s.graphEngine.ExecuteCampaignTask(ctx, graph, tenantID, sessionVars, run.AudioOut)
+			var output, errMsg, callStatus, phoneNumber, callID string
+			var status string
+
+			if isSIP {
+				output, callStatus, phoneNumber, callID, errMsg = s.executeSIPTask(ctx, graph, tenantID, sessionVars, log)
+				if errMsg != "" {
+					status = "failed"
+				} else {
+					status = "completed"
+				}
+			} else {
+				var err error
+				output, err = s.graphEngine.ExecuteCampaignTask(ctx, graph, tenantID, sessionVars, run.AudioOut)
+				if err != nil {
+					status = "failed"
+					errMsg = err.Error()
+				} else {
+					status = "completed"
+				}
+			}
 
 			endTime := time.Now()
 			durationMs := endTime.Sub(now).Milliseconds()
-
-			status := "completed"
-			var errMsg string
-			if err != nil {
-				status = "failed"
-				errMsg = err.Error()
-			}
 
 			run.Mu.Lock()
 			if logIdx < len(run.TaskLog) {
@@ -299,8 +319,11 @@ func (s *campaignService) runWorker(ctx context.Context, run *domain.CampaignRun
 				entry.OutputText = output
 				entry.DurationMs = durationMs
 				entry.EndedAt = &endTime
-				entry.HasAudio = output != "" && err == nil
-				if err != nil {
+				entry.HasAudio = !isSIP && output != "" && errMsg == ""
+				entry.CallStatus = callStatus
+				entry.PhoneNumber = phoneNumber
+				entry.CallID = callID
+				if errMsg != "" {
 					entry.Status = "failed"
 					entry.Error = errMsg
 					run.FailedTasks++
@@ -312,22 +335,118 @@ func (s *campaignService) runWorker(ctx context.Context, run *domain.CampaignRun
 			run.Mu.Unlock()
 
 			run.SendEvent(domain.CampaignEvent{
-				Type:       "task_end",
-				Index:      taskIndex,
-				OutputText: output,
-				Status:     status,
-				Error:      errMsg,
+				Type:        "task_end",
+				Index:       taskIndex,
+				OutputText:  output,
+				Status:      status,
+				Error:       errMsg,
+				CallStatus:  callStatus,
+				PhoneNumber: phoneNumber,
 			})
 
 			log.Info("task processed",
 				zap.Int("index", taskIndex),
 				zap.Int64("duration_ms", durationMs),
 				zap.String("output", truncate(output, 100)),
+				zap.String("call_status", callStatus),
 			)
 
 			taskIndex++
 		}
 	}
+}
+
+type gatewayCallRequest struct {
+	To        string `json:"to"`
+	From      string `json:"from"`
+	Mode      string `json:"mode"`
+	TrunkID   string `json:"trunk_id,omitempty"`
+	AudioData string `json:"audio_data,omitempty"`
+}
+
+type gatewayCallResponse struct {
+	Status     string `json:"status"`
+	CallID     string `json:"call_id,omitempty"`
+	CallStatus string `json:"call_status,omitempty"`
+	Error      string `json:"error,omitempty"`
+}
+
+func (s *campaignService) executeSIPTask(ctx context.Context, graph *CompiledGraph, tenantID string, vars domain.SessionVariables, log *zap.Logger) (output, callStatus, phoneNumber, callID, errMsg string) {
+	dialCfg := graph.OutboundDialConfig
+	if dialCfg == nil {
+		return "", "failed", "", "", "no outbound dial config"
+	}
+
+	phoneNumber = dialCfg.PhoneNumber
+	if dialCfg.PhoneNumberVariable != "" {
+		if v, ok := vars[dialCfg.PhoneNumberVariable]; ok {
+			if s, ok := v.(string); ok && s != "" {
+				phoneNumber = s
+			}
+		}
+	}
+	if strings.Contains(phoneNumber, "{{") {
+		for k, v := range vars {
+			if s, ok := v.(string); ok {
+				phoneNumber = strings.ReplaceAll(phoneNumber, "{{"+k+"}}", s)
+			}
+		}
+		phoneNumber = strings.TrimSpace(phoneNumber)
+	}
+	if phoneNumber == "" {
+		return "", "skipped", "", "", "no phone number"
+	}
+
+	outputText, wavData, err := s.graphEngine.ExecuteCampaignSIPTask(ctx, graph, tenantID, vars)
+	if err != nil {
+		return outputText, "failed", phoneNumber, "", err.Error()
+	}
+	if len(wavData) == 0 {
+		return outputText, "failed", phoneNumber, "", "no audio generated"
+	}
+
+	callerID := dialCfg.CallerID
+	if callerID == "" {
+		callerID = "0000000000"
+	}
+
+	reqBody := gatewayCallRequest{
+		To:        phoneNumber,
+		From:      callerID,
+		Mode:      "playback",
+		TrunkID:   dialCfg.TrunkID,
+		AudioData: base64.StdEncoding.EncodeToString(wavData),
+	}
+
+	body, _ := json.Marshal(reqBody)
+
+	log.Info("originating SIP call", zap.String("to", phoneNumber), zap.String("trunk", dialCfg.TrunkID), zap.Int("audio_bytes", len(wavData)))
+
+	httpReq, err := http.NewRequestWithContext(ctx, "POST", s.gatewayURL+"/call", bytes.NewReader(body))
+	if err != nil {
+		return outputText, "failed", phoneNumber, "", fmt.Sprintf("building request: %v", err)
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+
+	client := &http.Client{Timeout: 120 * time.Second}
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		return outputText, "failed", phoneNumber, "", fmt.Sprintf("gateway call: %v", err)
+	}
+	defer resp.Body.Close()
+
+	var gwResp gatewayCallResponse
+	json.NewDecoder(resp.Body).Decode(&gwResp)
+
+	if gwResp.Status == "error" {
+		cs := gwResp.CallStatus
+		if cs == "" {
+			cs = "failed"
+		}
+		return outputText, cs, phoneNumber, "", gwResp.Error
+	}
+
+	return outputText, gwResp.CallStatus, phoneNumber, gwResp.CallID, ""
 }
 
 func (s *campaignService) Stop(_ context.Context, agentID string) error {
