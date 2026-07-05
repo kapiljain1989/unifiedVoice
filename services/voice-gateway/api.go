@@ -45,7 +45,7 @@ func NewAPIHandler(gw *gateway) *APIHandler {
 		h.rag.EnsureCollection(context.Background())
 	}
 
-	h.llm = NewLLMProvider(gw.gcpCreds, gw.cfg.GCPProjectID, gw.cfg.GCPRegion)
+	h.llm = NewLLMProvider(gw.cfg.AgentEngineURL)
 
 	return h
 }

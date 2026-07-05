@@ -210,6 +210,27 @@ func main() {
 	}
 
 	switch llmProviderType {
+	case "anthropic":
+		apiKey := cfg.LLM.APIKey
+		if envKey := os.Getenv("ANTHROPIC_API_KEY"); envKey != "" {
+			apiKey = envKey
+		}
+		if envModel := os.Getenv("ANTHROPIC_MODEL"); envModel != "" {
+			llmModel = envModel
+		}
+		if llmModel == "" {
+			llmModel = "claude-sonnet-4-5-20250514"
+		}
+		baseURL := cfg.LLM.BaseURL
+		if baseURL == "" {
+			baseURL = "https://api.anthropic.com"
+		}
+		if apiKey != "" {
+			llmProvider = provider.NewOpenAILLMProvider(apiKey, baseURL)
+			logger.Info("LLM provider enabled", zap.String("provider", "anthropic"), zap.String("model", llmModel))
+		} else {
+			logger.Warn("anthropic LLM disabled (no api_key or ANTHROPIC_API_KEY)")
+		}
 	case "vertex-claude":
 		projectID := cfg.LLM.ProjectID
 		if envPID := os.Getenv("VERTEX_PROJECT_ID"); envPID != "" {
@@ -287,7 +308,7 @@ func main() {
 	ragflowSvc := service.NewRAGFlowManagementService(credSvc)
 	ragflowHandler := handler.NewRAGFlowHandler(ragflowSvc)
 	dbHandler := handler.NewDatabaseHandler(dbSvc)
-	internalHandler := handler.NewInternalHandler(provisioningSvc, dbSvc)
+	internalHandler := handler.NewInternalHandler(provisioningSvc, dbSvc, credSvc, providerFactory, llmProvider)
 	sipRouteHandler := handler.NewSIPRouteHandler(sipSvc)
 	sipCallHandler := handler.NewSIPCallHandler(sipSvc, graphEngine, sessionMgr, agentSvc, credSvc, providerFactory)
 	gatewayURL := os.Getenv("AGENT_ENGINE_GATEWAY_URL")

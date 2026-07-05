@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/unifiedvoice/services/agent-engine/internal/domain"
+	"github.com/unifiedvoice/services/agent-engine/internal/provider"
 	"github.com/unifiedvoice/services/agent-engine/internal/service"
 )
 
@@ -24,16 +26,25 @@ import (
 type InternalHandler struct {
 	provisioningSvc service.RAGFlowProvisioningService
 	dbSvc           service.DatabaseService
+	credSvc         service.CredentialService
+	providerFactory provider.ProviderFactory
+	defaultLLM      provider.LLMStreamingProvider
 }
 
-// NewInternalHandler creates a handler for internal service-to-service APIs.
-//
-// Example (from cmd/server/main.go):
-//
-//	internalHandler := handler.NewInternalHandler(ragflowProvisioningSvc, dbSvc)
-//	internalHandler.RegisterRoutes(router)
-func NewInternalHandler(provisioningSvc service.RAGFlowProvisioningService, dbSvc service.DatabaseService) *InternalHandler {
-	return &InternalHandler{provisioningSvc: provisioningSvc, dbSvc: dbSvc}
+func NewInternalHandler(
+	provisioningSvc service.RAGFlowProvisioningService,
+	dbSvc service.DatabaseService,
+	credSvc service.CredentialService,
+	providerFactory provider.ProviderFactory,
+	defaultLLM provider.LLMStreamingProvider,
+) *InternalHandler {
+	return &InternalHandler{
+		provisioningSvc: provisioningSvc,
+		dbSvc:           dbSvc,
+		credSvc:         credSvc,
+		providerFactory: providerFactory,
+		defaultLLM:      defaultLLM,
+	}
 }
 
 // RegisterRoutes mounts internal endpoints. No auth middleware is applied —
@@ -42,6 +53,7 @@ func (h *InternalHandler) RegisterRoutes(router *gin.Engine) {
 	internal := router.Group("/internal/v1")
 	internal.POST("/ragflow/provision-user", h.provisionUser)
 	internal.POST("/database/context", h.getDatabaseContext)
+	internal.POST("/llm/complete", h.llmComplete)
 }
 
 // provisionUserRequest is the payload for creating a RAGFlow user account.
@@ -181,4 +193,79 @@ func (h *InternalHandler) getDatabaseContext(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"context": sb.String()})
+}
+
+type llmCompleteRequest struct {
+	TenantID    string               `json:"tenant_id" binding:"required"`
+	Messages    []provider.LLMMessage `json:"messages" binding:"required"`
+	MaxTokens   int                  `json:"max_tokens"`
+	Temperature float64              `json:"temperature"`
+	Model       string               `json:"model"`
+}
+
+func (h *InternalHandler) llmComplete(c *gin.Context) {
+	var req llmCompleteRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	ctx := c.Request.Context()
+
+	llm := h.defaultLLM
+
+	if h.credSvc != nil && h.providerFactory != nil {
+		cred, err := h.credSvc.GetByType(ctx, req.TenantID, domain.CredTypeLLMProvider)
+		if err == nil && cred != nil {
+			_, decrypted, err := h.credSvc.GetDecrypted(ctx, req.TenantID, cred.CredentialID)
+			if err == nil && decrypted != nil {
+				p, err := h.providerFactory.CreateLLMProvider(cred.Provider, decrypted)
+				if err == nil {
+					llm = p
+				}
+			}
+		}
+	}
+
+	if llm == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "no LLM provider configured"})
+		return
+	}
+
+	maxTokens := req.MaxTokens
+	if maxTokens == 0 {
+		maxTokens = 1024
+	}
+
+	chunks, err := llm.StreamCompletion(ctx, req.Messages, nil, provider.LLMConfig{
+		Model:       req.Model,
+		Temperature: req.Temperature,
+		MaxTokens:   maxTokens,
+	})
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	var text strings.Builder
+	var usage *provider.LLMUsage
+	for chunk := range chunks {
+		switch chunk.Type {
+		case provider.LLMChunkTextDelta:
+			text.WriteString(chunk.Text)
+		case provider.LLMChunkDone:
+			usage = chunk.Usage
+		case provider.LLMChunkError:
+			if chunk.Error != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": chunk.Error.Error()})
+				return
+			}
+		}
+	}
+
+	resp := gin.H{"text": text.String()}
+	if usage != nil {
+		resp["usage"] = usage
+	}
+	c.JSON(http.StatusOK, resp)
 }

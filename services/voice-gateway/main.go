@@ -25,7 +25,6 @@ import (
 
 	"github.com/gorilla/websocket"
 	_ "github.com/jackc/pgx/v5/stdlib"
-	"golang.org/x/oauth2/google"
 )
 
 const (
@@ -47,18 +46,15 @@ const (
 // -------------------------------------------------------------------
 
 type Config struct {
-	ListenAddr      string
-	STTURL          string // Whisper.cpp server
-	TTSURL          string // Piper TTS server
-	GCPProjectID    string
-	GCPRegion       string
-	ClaudeModel     string
-	AnthropicAPIKey string // Direct Anthropic API key (fallback when no GCP creds)
-	SystemPrompt string
-	ESLHost         string
-	ESLPort         string
-	ESLPassword     string
-	TTSAudioDir     string
+	ListenAddr     string
+	STTURL         string // Whisper.cpp server
+	TTSURL         string // Piper TTS server
+	AgentEngineURL string // agent-engine service URL for LLM calls
+	SystemPrompt   string
+	ESLHost        string
+	ESLPort        string
+	ESLPassword    string
+	TTSAudioDir    string
 	CRMWebhookURL   string
 	CRMWebhookToken string
 	DBURL           string
@@ -79,15 +75,12 @@ func loadConfig() Config {
 	}
 
 	return Config{
-		Mode:         mode,
-		ListenAddr:   envOr("LISTEN_ADDR", ":8080"),
-		SIPListenAddr: sipAddr,
-		STTURL:       envOr("STT_URL", "http://whisper:8000/v1/audio/transcriptions"),
-		TTSURL:       envOr("TTS_URL", "http://piper:5000"),
-		GCPProjectID: envOr("GCP_PROJECT_ID", os.Getenv("ANTHROPIC_VERTEX_PROJECT_ID")),
-		GCPRegion:    envOr("GCP_REGION", envOr("CLOUD_ML_REGION", "us-east5")),
-		ClaudeModel:     envOr("CLAUDE_MODEL", "claude-3-5-haiku@20241022"),
-		AnthropicAPIKey: os.Getenv("ANTHROPIC_API_KEY"),
+		Mode:           mode,
+		ListenAddr:     envOr("LISTEN_ADDR", ":8080"),
+		SIPListenAddr:  sipAddr,
+		STTURL:         envOr("STT_URL", "http://whisper:8000/v1/audio/transcriptions"),
+		TTSURL:         envOr("TTS_URL", "http://piper:5000"),
+		AgentEngineURL: envOr("AGENT_ENGINE_URL", "http://agent-engine:8097"),
 		SystemPrompt: envOr("SYSTEM_PROMPT",
 			"You are a helpful voice assistant. Keep responses concise and conversational. "+
 				"Do not use markdown, bullet points, or any text formatting — your responses will be spoken aloud. "+
@@ -135,7 +128,6 @@ type claudeMessage struct {
 
 type gateway struct {
 	cfg        *Config
-	gcpCreds   *google.Credentials
 	sessions   atomic.Int64
 	api        *APIHandler
 	robocall   *RobocallDetector
@@ -217,24 +209,7 @@ func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	slog.SetDefault(logger)
 
-	var gcpCreds *google.Credentials
-	if cfg.GCPProjectID == "" {
-		if cfg.AnthropicAPIKey != "" {
-			slog.Info("using direct Anthropic API for LLM calls")
-		} else {
-			slog.Warn("no LLM configured — set ANTHROPIC_API_KEY or GCP_PROJECT_ID")
-		}
-	} else {
-		ctx := context.Background()
-		var err error
-		gcpCreds, err = google.FindDefaultCredentials(ctx, "https://www.googleapis.com/auth/cloud-platform")
-		if err != nil {
-			slog.Warn("gcp credentials not available", "err", err)
-			if cfg.AnthropicAPIKey != "" {
-				slog.Info("falling back to direct Anthropic API")
-			}
-		}
-	}
+	slog.Info("LLM calls routed via agent-engine", "url", cfg.AgentEngineURL)
 
 	// Initialize database with migrations
 	db, err := NewDatabase(cfg.DBURL)
@@ -252,7 +227,6 @@ func main() {
 
 	gw := &gateway{
 		cfg:         &cfg,
-		gcpCreds:    gcpCreds,
 		store:       NewSessionStore(envOr("REDIS_URL", "")),
 		metrics:     NewMetrics(),
 		sttPool:     NewWorkerPool("stt", parseWorkerURLs(cfg.STTURL)),
@@ -355,13 +329,13 @@ func main() {
 	mux.HandleFunc("/api/config", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{
-			"mode":         cfg.Mode,
-			"sip_listen":   cfg.SIPListenAddr,
-			"stt_url":      cfg.STTURL,
-			"tts_url":      cfg.TTSURL,
-			"claude_model": cfg.ClaudeModel,
-			"demo_mode":    cfg.DemoMode,
-			"database":     database != nil,
+			"mode":             cfg.Mode,
+			"sip_listen":       cfg.SIPListenAddr,
+			"stt_url":          cfg.STTURL,
+			"tts_url":          cfg.TTSURL,
+			"agent_engine_url": cfg.AgentEngineURL,
+			"demo_mode":        cfg.DemoMode,
+			"database":         database != nil,
 		})
 	})
 
@@ -836,101 +810,73 @@ func (s *session) claudeWorker(ctx context.Context) {
 }
 
 func (s *session) streamClaude(ctx context.Context, messages []claudeMessage) (string, error) {
-	url := fmt.Sprintf(
-		"https://%s-aiplatform.googleapis.com/v1/projects/%s/locations/%s/publishers/anthropic/models/%s:streamRawPredict",
-		s.gw.cfg.GCPRegion, s.gw.cfg.GCPProjectID, s.gw.cfg.GCPRegion, s.gw.cfg.ClaudeModel,
-	)
-
 	systemPrompt := s.gw.cfg.SystemPrompt
 	if s.gw.actions != nil {
 		systemPrompt = actionSystemPrompt
 	}
 
-	body, _ := json.Marshal(map[string]any{
-		"anthropic_version": "vertex-2023-10-16",
-		"max_tokens":        512,
-		"system":            systemPrompt,
-		"messages":          messages,
-		"stream":            true,
+	var userMsg strings.Builder
+	for _, m := range messages {
+		userMsg.WriteString(m.Role + ": " + m.Content + "\n")
+	}
+
+	text, err := s.callLLM(ctx, systemPrompt, userMsg.String(), 512)
+	if err != nil {
+		return "", err
+	}
+
+	for _, sent := range splitSentences(text) {
+		select {
+		case s.sentences <- sent:
+		case <-ctx.Done():
+			return text, ctx.Err()
+		}
+	}
+
+	return text, nil
+}
+
+func (s *session) callLLM(ctx context.Context, systemPrompt, userMsg string, maxTokens int) (string, error) {
+	agentEngineURL := s.gw.cfg.AgentEngineURL
+	if agentEngineURL == "" {
+		return "", fmt.Errorf("agent-engine URL not configured")
+	}
+
+	tenantID := envOr("DEFAULT_TENANT_ID", "default")
+	payload, _ := json.Marshal(map[string]any{
+		"tenant_id": tenantID,
+		"messages": []map[string]string{
+			{"role": "system", "content": systemPrompt},
+			{"role": "user", "content": userMsg},
+		},
+		"max_tokens":  maxTokens,
+		"temperature": 0.3,
 	})
 
-	if s.gw.gcpCreds == nil {
-		return "", fmt.Errorf("gcp credentials not configured")
-	}
-	tok, err := s.gw.gcpCreds.TokenSource.Token()
-	if err != nil {
-		return "", fmt.Errorf("gcp token: %w", err)
-	}
-
-	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, "POST", agentEngineURL+"/internal/v1/llm/complete", bytes.NewReader(payload))
 	if err != nil {
 		return "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+tok.AccessToken)
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("agent-engine LLM: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(resp.Body)
-		return "", fmt.Errorf("claude %d: %s", resp.StatusCode, b)
+		return "", fmt.Errorf("agent-engine LLM %d: %s", resp.StatusCode, b)
 	}
 
-	var full, sentBuf strings.Builder
-	scanner := bufio.NewScanner(resp.Body)
-
-	for scanner.Scan() {
-		line := scanner.Text()
-		if !strings.HasPrefix(line, "data: ") {
-			continue
-		}
-		data := strings.TrimPrefix(line, "data: ")
-
-		var evt struct {
-			Type  string `json:"type"`
-			Delta struct {
-				Type string `json:"type"`
-				Text string `json:"text"`
-			} `json:"delta"`
-		}
-		if json.Unmarshal([]byte(data), &evt) != nil {
-			continue
-		}
-		if evt.Type == "message_stop" {
-			break
-		}
-		if evt.Type != "content_block_delta" || evt.Delta.Type != "text_delta" {
-			continue
-		}
-
-		full.WriteString(evt.Delta.Text)
-		sentBuf.WriteString(evt.Delta.Text)
-
-		if idx := sentenceEnd(sentBuf.String()); idx >= 0 {
-			sentence := sentBuf.String()[:idx+1]
-			remaining := sentBuf.String()[idx+1:]
-			select {
-			case s.sentences <- strings.TrimSpace(sentence):
-			case <-ctx.Done():
-				return full.String(), ctx.Err()
-			}
-			sentBuf.Reset()
-			sentBuf.WriteString(remaining)
-		}
+	var result struct {
+		Text string `json:"text"`
 	}
-
-	if rest := strings.TrimSpace(sentBuf.String()); rest != "" {
-		select {
-		case s.sentences <- rest:
-		case <-ctx.Done():
-		}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return "", fmt.Errorf("decoding LLM response: %w", err)
 	}
-
-	return full.String(), nil
+	return result.Text, nil
 }
 
 func sentenceEnd(s string) int {
@@ -998,79 +944,17 @@ func splitSentences(text string) []string {
 }
 
 func (s *session) streamClaudeNoSplit(ctx context.Context, messages []claudeMessage) (string, error) {
-	url := fmt.Sprintf(
-		"https://%s-aiplatform.googleapis.com/v1/projects/%s/locations/%s/publishers/anthropic/models/%s:streamRawPredict",
-		s.gw.cfg.GCPRegion, s.gw.cfg.GCPProjectID, s.gw.cfg.GCPRegion, s.gw.cfg.ClaudeModel,
-	)
-
 	systemPrompt := s.gw.cfg.SystemPrompt
 	if s.gw.actions != nil {
 		systemPrompt = actionSystemPrompt
 	}
 
-	body, _ := json.Marshal(map[string]any{
-		"anthropic_version": "vertex-2023-10-16",
-		"max_tokens":        512,
-		"system":            systemPrompt,
-		"messages":          messages,
-		"stream":            true,
-	})
-
-	if s.gw.gcpCreds == nil {
-		return "", fmt.Errorf("gcp credentials not configured")
-	}
-	tok, err := s.gw.gcpCreds.TokenSource.Token()
-	if err != nil {
-		return "", fmt.Errorf("gcp token: %w", err)
+	var userMsg strings.Builder
+	for _, m := range messages {
+		userMsg.WriteString(m.Role + ": " + m.Content + "\n")
 	}
 
-	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+tok.AccessToken)
-
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		raw, _ := io.ReadAll(resp.Body)
-		return "", fmt.Errorf("claude %d: %s", resp.StatusCode, string(raw))
-	}
-
-	var full strings.Builder
-	scanner := bufio.NewScanner(resp.Body)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if !strings.HasPrefix(line, "data: ") {
-			continue
-		}
-		data := strings.TrimPrefix(line, "data: ")
-
-		var evt struct {
-			Type  string `json:"type"`
-			Delta struct {
-				Type string `json:"type"`
-				Text string `json:"text"`
-			} `json:"delta"`
-		}
-		if json.Unmarshal([]byte(data), &evt) != nil {
-			continue
-		}
-		if evt.Type == "message_stop" {
-			break
-		}
-		if evt.Type != "content_block_delta" || evt.Delta.Type != "text_delta" {
-			continue
-		}
-		full.WriteString(evt.Delta.Text)
-	}
-
-	return full.String(), nil
+	return s.callLLM(ctx, systemPrompt, userMsg.String(), 512)
 }
 
 // -------------------------------------------------------------------

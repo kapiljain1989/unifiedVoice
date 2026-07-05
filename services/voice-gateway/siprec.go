@@ -694,29 +694,37 @@ func (s *siprecSession) coachWorker(ctx context.Context) {
 }
 
 func (s *siprecSession) streamCoachWithRAG(ctx context.Context, history []claudeMessage, ragContext string) (*Suggestion, error) {
-	if s.gw.gcpCreds == nil && s.gw.cfg.AnthropicAPIKey == "" {
-		return &Suggestion{Category: "none"}, nil
-	}
-
 	systemPrompt := coachSystemPrompt
 	if ragContext != "" {
 		systemPrompt = ragContext + "\n\nUsing the knowledge base context above, " + coachSystemPrompt
 	}
 
-	// Build the user message from history
 	var userMsg string
 	for _, m := range history {
 		userMsg += m.Role + ": " + m.Content + "\n"
 	}
 
-	text, err := s.callClaude(ctx, systemPrompt, userMsg, 256)
+	text, err := s.callLLM(ctx, systemPrompt, userMsg, 256)
 	if err != nil {
 		return nil, err
 	}
 
+	cleaned := strings.TrimSpace(text)
+	cleaned = strings.TrimPrefix(cleaned, "```json")
+	cleaned = strings.TrimPrefix(cleaned, "```")
+	cleaned = strings.TrimSpace(cleaned)
+	if idx := strings.LastIndex(cleaned, "}"); idx >= 0 {
+		cleaned = cleaned[:idx+1]
+	}
+
 	var sugg Suggestion
-	if err := json.Unmarshal([]byte(text), &sugg); err != nil {
-		return &Suggestion{Text: text, Category: "answer", Confidence: 0.7}, nil
+	if err := json.Unmarshal([]byte(cleaned), &sugg); err != nil {
+		if idx := strings.Index(cleaned, "{"); idx >= 0 {
+			json.Unmarshal([]byte(cleaned[idx:]), &sugg)
+		}
+		if sugg.Text == "" && sugg.Category == "" {
+			return &Suggestion{Text: text, Category: "answer", Confidence: 0.7}, nil
+		}
 	}
 	return &sugg, nil
 }
@@ -725,15 +733,11 @@ func (s *siprecSession) streamCoachWithRAG(ctx context.Context, history []claude
 // Post-call summary + CRM webhook
 // -------------------------------------------------------------------
 
-const summarySystemPrompt = `Generate a structured JSON summary of this customer-agent phone call.
+const summarySystemPrompt = `You are a call summarizer. Analyze the phone call transcript and respond with ONLY a JSON object. No markdown, no backticks, no explanation — just the raw JSON.
 
-Output format:
-{
-  "summary": "2-3 sentence summary of the call",
-  "action_items": ["list of follow-up items"],
-  "commitments_made": ["promises the agent made to the customer"],
-  "sentiment": "positive|neutral|negative"
-}`
+{"summary":"2-3 sentence summary","action_items":["follow-up items"],"commitments_made":["agent promises"],"sentiment":"positive|neutral|negative"}
+
+If the transcript is empty, garbled, or too short to analyze, still return valid JSON with your best assessment. The sentiment field must be exactly one of: positive, neutral, or negative.`
 
 func (s *siprecSession) onCallEnd() {
 	// Reset agent status — safe to call even if WebRTC hangup already did it
@@ -781,10 +785,18 @@ func (s *siprecSession) onCallEnd() {
 		Commitments []string `json:"commitments_made"`
 		Sentiment   string   `json:"sentiment"`
 	}
-	if err := json.Unmarshal([]byte(summaryText), &parsed); err != nil {
-		// Claude may return text with JSON embedded — try to extract
-		if idx := strings.Index(summaryText, "{"); idx >= 0 {
-			json.Unmarshal([]byte(summaryText[idx:]), &parsed)
+
+	cleanedSummary := strings.TrimSpace(summaryText)
+	cleanedSummary = strings.TrimPrefix(cleanedSummary, "```json")
+	cleanedSummary = strings.TrimPrefix(cleanedSummary, "```")
+	cleanedSummary = strings.TrimSpace(cleanedSummary)
+	if idx := strings.LastIndex(cleanedSummary, "}"); idx >= 0 {
+		cleanedSummary = cleanedSummary[:idx+1]
+	}
+
+	if err := json.Unmarshal([]byte(cleanedSummary), &parsed); err != nil {
+		if idx := strings.Index(cleanedSummary, "{"); idx >= 0 {
+			json.Unmarshal([]byte(cleanedSummary[idx:]), &parsed)
 		}
 		if parsed.Summary == "" {
 			parsed.Summary = summaryText
@@ -863,7 +875,7 @@ func (s *siprecSession) onCallEnd() {
 			Transcript:   transcriptJSON,
 			Suggestions:  suggsJSON,
 			VoiceSentiment: vsJSON,
-			LLMModel:     s.gw.cfg.ClaudeModel,
+			LLMModel:     "agent-engine",
 		}
 
 		saveCtx, saveCancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -895,116 +907,51 @@ func callIDToUUID(callID string) string {
 }
 
 func (s *siprecSession) generateSummary(ctx context.Context, transcript string) (string, error) {
-	return s.callClaude(ctx, summarySystemPrompt, transcript, 512)
+	return s.callLLM(ctx, summarySystemPrompt, transcript, 512)
 }
 
-func (s *siprecSession) callClaude(ctx context.Context, systemPrompt, userMsg string, maxTokens int) (string, error) {
-	// Direct Anthropic API (preferred for simplicity)
-	if s.gw.cfg.AnthropicAPIKey != "" {
-		return s.callClaudeDirectAPI(ctx, systemPrompt, userMsg, maxTokens)
-	}
-	// Vertex AI fallback
-	if s.gw.gcpCreds != nil {
-		return s.callClaudeVertexAI(ctx, systemPrompt, userMsg, maxTokens)
-	}
-	return `{"summary":"LLM not configured — set ANTHROPIC_API_KEY","action_items":[],"commitments_made":[],"sentiment":"neutral"}`, nil
-}
-
-func (s *siprecSession) callClaudeDirectAPI(ctx context.Context, systemPrompt, userMsg string, maxTokens int) (string, error) {
-	model := s.gw.cfg.ClaudeModel
-	// Strip Vertex AI model suffix for direct API
-	if idx := strings.Index(model, "@"); idx > 0 {
-		model = model[:idx]
+func (s *siprecSession) callLLM(ctx context.Context, systemPrompt, userMsg string, maxTokens int) (string, error) {
+	agentEngineURL := s.gw.cfg.AgentEngineURL
+	if agentEngineURL == "" {
+		return `{"summary":"LLM not configured — agent-engine URL not set","action_items":[],"commitments_made":[],"sentiment":"neutral"}`, nil
 	}
 
-	body, _ := json.Marshal(map[string]any{
-		"model":      model,
-		"max_tokens": maxTokens,
-		"system":     systemPrompt,
-		"messages": []claudeMessage{
-			{Role: "user", Content: userMsg},
+	tenantID := envOr("DEFAULT_TENANT_ID", "default")
+
+	payload, _ := json.Marshal(map[string]any{
+		"tenant_id": tenantID,
+		"messages": []map[string]string{
+			{"role": "system", "content": systemPrompt},
+			{"role": "user", "content": userMsg},
 		},
+		"max_tokens":  maxTokens,
+		"temperature": 0.3,
 	})
 
-	req, err := http.NewRequestWithContext(ctx, "POST", "https://api.anthropic.com/v1/messages", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, "POST", agentEngineURL+"/internal/v1/llm/complete", bytes.NewReader(payload))
 	if err != nil {
 		return "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("x-api-key", s.gw.cfg.AnthropicAPIKey)
-	req.Header.Set("anthropic-version", "2023-06-01")
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("agent-engine LLM call failed: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(resp.Body)
-		return "", fmt.Errorf("anthropic %d: %s", resp.StatusCode, b)
+		return "", fmt.Errorf("agent-engine LLM %d: %s", resp.StatusCode, b)
 	}
 
-	var claudeResp struct {
-		Content []struct {
-			Text string `json:"text"`
-		} `json:"content"`
+	var result struct {
+		Text string `json:"text"`
 	}
-	json.NewDecoder(resp.Body).Decode(&claudeResp)
-	if len(claudeResp.Content) == 0 {
-		return "", fmt.Errorf("empty response")
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return "", fmt.Errorf("decoding LLM response: %w", err)
 	}
-	return claudeResp.Content[0].Text, nil
-}
-
-func (s *siprecSession) callClaudeVertexAI(ctx context.Context, systemPrompt, userMsg string, maxTokens int) (string, error) {
-	apiURL := fmt.Sprintf(
-		"https://%s-aiplatform.googleapis.com/v1/projects/%s/locations/%s/publishers/anthropic/models/%s:rawPredict",
-		s.gw.cfg.GCPRegion, s.gw.cfg.GCPProjectID, s.gw.cfg.GCPRegion, s.gw.cfg.ClaudeModel,
-	)
-
-	body, _ := json.Marshal(map[string]any{
-		"anthropic_version": "vertex-2023-10-16",
-		"max_tokens":        maxTokens,
-		"system":            systemPrompt,
-		"messages": []claudeMessage{
-			{Role: "user", Content: userMsg},
-		},
-	})
-
-	tok, err := s.gw.gcpCreds.TokenSource.Token()
-	if err != nil {
-		return "", err
-	}
-
-	req, err := http.NewRequestWithContext(ctx, "POST", apiURL, bytes.NewReader(body))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+tok.AccessToken)
-
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		b, _ := io.ReadAll(resp.Body)
-		return "", fmt.Errorf("claude %d: %s", resp.StatusCode, b)
-	}
-
-	var claudeResp struct {
-		Content []struct {
-			Text string `json:"text"`
-		} `json:"content"`
-	}
-	json.NewDecoder(resp.Body).Decode(&claudeResp)
-	if len(claudeResp.Content) == 0 {
-		return "", fmt.Errorf("empty response")
-	}
-	return claudeResp.Content[0].Text, nil
+	return result.Text, nil
 }
 
 func (s *siprecSession) postWebhook(summary CallSummary) {

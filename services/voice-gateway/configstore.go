@@ -48,9 +48,9 @@ func NewConfigStore(filePath string, defaults *Config) *ConfigStore {
 		filePath: filePath,
 		config: RuntimeConfig{
 			LLM: LLMConfig{
-				Provider:  "anthropic-vertex",
-				Model:     defaults.ClaudeModel,
-				Region:    defaults.GCPRegion,
+				Provider:  "agent-engine",
+				Model:     "default",
+				Region:    "",
 				MaxTokens: 512,
 			},
 			Prompts: PromptConfig{
