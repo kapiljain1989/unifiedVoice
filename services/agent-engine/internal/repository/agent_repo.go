@@ -35,14 +35,25 @@ const getAgentGlobalSQL = `
 
 const deleteAgentSQL = `DELETE FROM agents WHERE agent_id = $1 AND tenant_id = $2`
 
+// PostgresAgentRepo implements AgentRepo using PostgreSQL (pgxpool).
+// It persists agent configurations, metadata, settings, and deployment state.
+// Table: agents (agent_id ULID PRIMARY KEY, tenant_id for isolation).
 type PostgresAgentRepo struct {
 	pool *pgxpool.Pool
 }
 
+// NewPostgresAgentRepo creates a new PostgreSQL-backed agent repository.
+// Example usage in cmd/server/main.go:
+//
+//	pool, _ := pgxpool.New(ctx, dbURL)
+//	agentRepo := repository.NewPostgresAgentRepo(pool)
 func NewPostgresAgentRepo(pool *pgxpool.Pool) *PostgresAgentRepo {
 	return &PostgresAgentRepo{pool: pool}
 }
 
+// Create inserts a new agent record. Serializes Settings as JSONB.
+// agent.AgentID (ULID) and agent.TenantID must be set by the caller.
+// Error: wraps insert errors with context.
 func (r *PostgresAgentRepo) Create(ctx context.Context, agent *domain.Agent) error {
 	settingsJSON, err := json.Marshal(agent.Settings)
 	if err != nil {
@@ -60,6 +71,9 @@ func (r *PostgresAgentRepo) Create(ctx context.Context, agent *domain.Agent) err
 	return nil
 }
 
+// GetByID retrieves an agent by ID within a tenant's scope.
+// Returns nil (no error) if the agent does not exist.
+// Deserializes Settings from JSONB.
 func (r *PostgresAgentRepo) GetByID(ctx context.Context, tenantID, agentID string) (*domain.Agent, error) {
 	var a domain.Agent
 	var settingsJSON []byte
@@ -82,6 +96,9 @@ func (r *PostgresAgentRepo) GetByID(ctx context.Context, tenantID, agentID strin
 	return &a, nil
 }
 
+// GetByIDGlobal retrieves an agent by ID without tenant isolation.
+// Warning: bypasses tenant scoping—use only in system-level operations.
+// Returns nil (no error) if the agent does not exist.
 func (r *PostgresAgentRepo) GetByIDGlobal(ctx context.Context, agentID string) (*domain.Agent, error) {
 	var a domain.Agent
 	var settingsJSON []byte
@@ -104,6 +121,9 @@ func (r *PostgresAgentRepo) GetByIDGlobal(ctx context.Context, agentID string) (
 	return &a, nil
 }
 
+// Update modifies an existing agent record by AgentID and TenantID.
+// Updates name, description, status, deployed_version, endpoint_slug, tags, and settings.
+// Does not modify created_at or created_by.
 func (r *PostgresAgentRepo) Update(ctx context.Context, agent *domain.Agent) error {
 	settingsJSON, err := json.Marshal(agent.Settings)
 	if err != nil {
@@ -121,6 +141,7 @@ func (r *PostgresAgentRepo) Update(ctx context.Context, agent *domain.Agent) err
 	return nil
 }
 
+// Delete removes an agent from a tenant's scope by AgentID and TenantID.
 func (r *PostgresAgentRepo) Delete(ctx context.Context, tenantID, agentID string) error {
 	_, err := r.pool.Exec(ctx, deleteAgentSQL, agentID, tenantID)
 	if err != nil {
@@ -129,6 +150,10 @@ func (r *PostgresAgentRepo) Delete(ctx context.Context, tenantID, agentID string
 	return nil
 }
 
+// ListByTenant retrieves paginated agents for a tenant with optional filtering and sorting.
+// Supports filtering by status and search term (name/description ILIKE).
+// Returns (agents slice, total count, error).
+// If PageSize <= 0, defaults to 20; if Page <= 0, defaults to 1.
 func (r *PostgresAgentRepo) ListByTenant(ctx context.Context, tenantID string, filter AgentFilter) ([]domain.Agent, int, error) {
 	countQuery := "SELECT COUNT(*) FROM agents WHERE tenant_id = $1"
 	args := []interface{}{tenantID}

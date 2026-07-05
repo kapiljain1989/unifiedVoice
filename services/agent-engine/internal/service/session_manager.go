@@ -15,30 +15,60 @@ import (
 	"github.com/unifiedvoice/services/agent-engine/internal/repository"
 )
 
+// SessionManager manages the lifecycle of agent sessions: creation, persistence, recovery, and cleanup.
+// It maintains in-memory session tracking and persists state to PostgreSQL (for durability) and Redis (for fast access).
+// Supports concurrent session limits and idle timeout cleanup.
 type SessionManager interface {
+	// CreateSession creates a new session with concurrent limit enforcement.
+	// Returns the created AgentSession if successful, or an error if the concurrency limit is exceeded.
 	CreateSession(ctx context.Context, agentID string, version int, tenantID, userID string, clientInfo domain.ClientInfo) (*domain.AgentSession, error)
+
+	// EndSession marks a session as ended with the given reason and persists the final state.
+	// Publishes a session_ended lifecycle event for downstream services (billing, analytics).
 	EndSession(ctx context.Context, sessionID string, reason domain.EndReason) error
+
+	// RecoverSession restores a session from Redis state (e.g., after a connection drop).
+	// Used to reconnect a client to an in-progress conversation.
 	RecoverSession(ctx context.Context, sessionID string) (*domain.SessionState, error)
+
+	// SessionCount returns the current number of active (in-memory) sessions.
 	SessionCount() int
+
+	// PersistTurns bulk-inserts conversation turns to the database for auditing.
 	PersistTurns(ctx context.Context, sessionID string, turns []domain.SessionTurn) error
+
+	// UpdateSessionMetrics persists updated session metrics (duration, token usage, etc.) to the database.
 	UpdateSessionMetrics(ctx context.Context, session *domain.AgentSession) error
+
+	// RunCleanup starts a background goroutine that periodically cleans up idle sessions.
+	// Stops when ctx is cancelled.
 	RunCleanup(ctx context.Context, interval time.Duration)
 
+	// GetSessionState retrieves session state from Redis cache (in-memory state, variables, turn count).
 	GetSessionState(ctx context.Context, sessionID string) (*domain.SessionState, error)
+
+	// UpdateSessionState updates Redis session state with a 2-hour TTL.
 	UpdateSessionState(ctx context.Context, state *domain.SessionState) error
+
+	// AppendConversationHistory appends a message to the Redis conversation history list.
 	AppendConversationHistory(ctx context.Context, sessionID string, msg domain.ConversationMessage) error
+
+	// GetConversationHistory retrieves all messages in the Redis conversation history.
 	GetConversationHistory(ctx context.Context, sessionID string) ([]domain.ConversationMessage, error)
+
+	// DeleteSessionState cleans up Redis session state and conversation history.
 	DeleteSessionState(ctx context.Context, sessionID string) error
 }
 
+// SessionMetrics aggregates performance and usage metrics for a session.
 type SessionMetrics struct {
-	TurnCount        int
-	TotalDurationMs  int64
-	STTDurationMs    int64
-	LLMTokensUsed    int
-	TTSCharacters    int
-	ToolCallsCount   int
-	AvgTurnLatencyMs int
+	TurnCount        int   // Number of user turns
+	TotalDurationMs  int64 // Total session duration in milliseconds
+	STTDurationMs    int64 // Total time spent on speech-to-text
+	LLMTokensUsed    int   // Total LLM tokens used (input + output)
+	TTSCharacters    int   // Total characters synthesized to speech
+	ToolCallsCount   int   // Number of tool calls made
+	AvgTurnLatencyMs int   // Average latency per turn
 }
 
 type sessionManager struct {
@@ -51,6 +81,8 @@ type sessionManager struct {
 	logger            *zap.Logger
 }
 
+// NewSessionManager creates a session manager with the given storage and event producer.
+// maxConcurrent limits the number of simultaneously active sessions to prevent resource exhaustion.
 func NewSessionManager(
 	sessionRepo repository.SessionRepo,
 	redisCache RedisCache,

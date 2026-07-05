@@ -10,14 +10,71 @@ import (
 	"github.com/unifiedvoice/services/agent-engine/internal/service"
 )
 
+// RAGFlowHandler exposes REST endpoints for managing RAGFlow knowledge bases.
+// RAGFlow provides retrieval-augmented generation: upload documents, parse them
+// into searchable chunks, and retrieve relevant context during agent conversations.
+//
+// All endpoints require JWT auth and a `?credential_id=...` query parameter that
+// identifies which RAGFlow credential (API key + server URL) to use. This allows
+// tenants to connect to different RAGFlow instances.
+//
+// Resource hierarchy:
+//
+//	Datasets
+//	  └── Documents (uploaded files: PDF, DOCX, TXT, etc.)
+//	        └── Chunks (parsed text segments, the retrieval unit)
+//	Chat Assistants (RAGFlow chat configs linked to datasets)
+//
+// Typical workflow:
+//  1. Create a dataset:         POST /v1/ragflow/datasets?credential_id=CRED
+//  2. Upload documents to it:   POST /v1/ragflow/datasets/DS_ID/documents?credential_id=CRED
+//  3. Parse the documents:      POST /v1/ragflow/datasets/DS_ID/documents/parse?credential_id=CRED
+//  4. Use in agent graph:       Add a "ragflow" node referencing the dataset_id
 type RAGFlowHandler struct {
 	ragflowSvc service.RAGFlowManagementService
 }
 
+// NewRAGFlowHandler creates a RAGFlow management handler.
+//
+// Example (from cmd/server/main.go):
+//
+//	ragflowHandler := handler.NewRAGFlowHandler(ragflowMgmtSvc)
+//	ragflowHandler.RegisterRoutes(router, jwtValidator)
 func NewRAGFlowHandler(ragflowSvc service.RAGFlowManagementService) *RAGFlowHandler {
 	return &RAGFlowHandler{ragflowSvc: ragflowSvc}
 }
 
+// RegisterRoutes mounts all RAGFlow management endpoints with JWT middleware.
+//
+// Dataset routes:
+//
+//	POST   /v1/ragflow/datasets                         — Create dataset
+//	GET    /v1/ragflow/datasets                         — List datasets
+//	PUT    /v1/ragflow/datasets/:dataset_id             — Update dataset
+//	DELETE /v1/ragflow/datasets                         — Delete datasets (bulk)
+//
+// Document routes:
+//
+//	POST   /v1/ragflow/datasets/:dataset_id/documents          — Upload files (multipart)
+//	GET    /v1/ragflow/datasets/:dataset_id/documents           — List documents
+//	DELETE /v1/ragflow/datasets/:dataset_id/documents           — Delete documents (bulk)
+//	POST   /v1/ragflow/datasets/:dataset_id/documents/parse     — Start document parsing
+//	DELETE /v1/ragflow/datasets/:dataset_id/documents/parse     — Stop parsing
+//
+// Chat assistant routes:
+//
+//	POST   /v1/ragflow/chats              — Create chat assistant
+//	GET    /v1/ragflow/chats              — List chat assistants
+//	PUT    /v1/ragflow/chats/:chat_id     — Update chat assistant
+//	DELETE /v1/ragflow/chats              — Delete chat assistants (bulk)
+//
+// Chunk routes:
+//
+//	GET    /v1/ragflow/datasets/:dataset_id/fields                                    — Dataset fields
+//	GET    /v1/ragflow/datasets/:dataset_id/documents/:document_id/chunks             — List chunks
+//	POST   /v1/ragflow/datasets/:dataset_id/documents/:document_id/chunks             — Add chunk
+//	PATCH  /v1/ragflow/datasets/:dataset_id/documents/:document_id/chunks/:chunk_id   — Update chunk
+//	DELETE /v1/ragflow/datasets/:dataset_id/documents/:document_id/chunks             — Delete chunks (bulk)
 func (h *RAGFlowHandler) RegisterRoutes(r *gin.Engine, validator auth.TokenValidator) {
 	v1 := r.Group("/v1/ragflow")
 	v1.Use(auth.GinMiddleware(validator))
@@ -46,6 +103,11 @@ func (h *RAGFlowHandler) RegisterRoutes(r *gin.Engine, validator auth.TokenValid
 	}
 }
 
+// extractContext pulls tenant ID from JWT and credential_id from the query string.
+// Every RAGFlow endpoint requires both — the credential resolves which RAGFlow
+// server and API key to use.
+//
+// Example URL: GET /v1/ragflow/datasets?credential_id=01J4CRED...
 func (h *RAGFlowHandler) extractContext(c *gin.Context) (tenantID, credentialID string, err error) {
 	uc, ok := auth.FromGinContext(c)
 	if !ok {
@@ -59,7 +121,30 @@ func (h *RAGFlowHandler) extractContext(c *gin.Context) (tenantID, credentialID 
 }
 
 // --- Datasets ---
+// Datasets are top-level knowledge base containers in RAGFlow. Each dataset holds
+// documents that are parsed into chunks for retrieval during agent conversations.
 
+// CreateDataset creates a new knowledge base dataset in RAGFlow.
+//
+//	POST /v1/ragflow/datasets?credential_id=CRED_ID
+//
+// Request body (CreateDatasetRequest):
+//
+//	{
+//	  "name": "Product FAQ",
+//	  "description": "Customer-facing product documentation",
+//	  "language": "English",
+//	  "chunk_method": "naive"
+//	}
+//
+// Returns 201 with the created dataset object.
+//
+// Example curl:
+//
+//	curl -X POST "http://localhost:8097/v1/ragflow/datasets?credential_id=01J4C..." \
+//	  -H "Authorization: Bearer $TOKEN" \
+//	  -H "Content-Type: application/json" \
+//	  -d '{"name":"Product FAQ","language":"English"}'
 func (h *RAGFlowHandler) CreateDataset(c *gin.Context) {
 	tenantID, credID, err := h.extractContext(c)
 	if err != nil {
@@ -79,6 +164,16 @@ func (h *RAGFlowHandler) CreateDataset(c *gin.Context) {
 	httputil.Created(c, dataset)
 }
 
+// ListDatasets returns all datasets accessible via the given credential.
+//
+//	GET /v1/ragflow/datasets?credential_id=CRED_ID
+//
+// Returns 200 with an array of dataset objects.
+//
+// Example curl:
+//
+//	curl "http://localhost:8097/v1/ragflow/datasets?credential_id=01J4C..." \
+//	  -H "Authorization: Bearer $TOKEN"
 func (h *RAGFlowHandler) ListDatasets(c *gin.Context) {
 	tenantID, credID, err := h.extractContext(c)
 	if err != nil {
@@ -93,6 +188,16 @@ func (h *RAGFlowHandler) ListDatasets(c *gin.Context) {
 	httputil.OK(c, datasets)
 }
 
+// UpdateDataset modifies a dataset's name, description, or configuration.
+//
+//	PUT /v1/ragflow/datasets/:dataset_id?credential_id=CRED_ID
+//
+// Example curl:
+//
+//	curl -X PUT "http://localhost:8097/v1/ragflow/datasets/DS123?credential_id=01J4C..." \
+//	  -H "Authorization: Bearer $TOKEN" \
+//	  -H "Content-Type: application/json" \
+//	  -d '{"name":"Updated FAQ"}'
 func (h *RAGFlowHandler) UpdateDataset(c *gin.Context) {
 	tenantID, credID, err := h.extractContext(c)
 	if err != nil {
@@ -113,6 +218,21 @@ func (h *RAGFlowHandler) UpdateDataset(c *gin.Context) {
 	httputil.OK(c, dataset)
 }
 
+// DeleteDatasets removes one or more datasets by ID. This also deletes all
+// documents and chunks within the datasets.
+//
+//	DELETE /v1/ragflow/datasets?credential_id=CRED_ID
+//
+// Request body:
+//
+//	{"ids": ["DS123", "DS456"]}
+//
+// Example curl:
+//
+//	curl -X DELETE "http://localhost:8097/v1/ragflow/datasets?credential_id=01J4C..." \
+//	  -H "Authorization: Bearer $TOKEN" \
+//	  -H "Content-Type: application/json" \
+//	  -d '{"ids":["DS123"]}'
 func (h *RAGFlowHandler) DeleteDatasets(c *gin.Context) {
 	tenantID, credID, err := h.extractContext(c)
 	if err != nil {
@@ -134,7 +254,25 @@ func (h *RAGFlowHandler) DeleteDatasets(c *gin.Context) {
 }
 
 // --- Documents ---
+// Documents are files uploaded to a dataset. After upload, they must be parsed
+// to generate searchable chunks. Supported formats: PDF, DOCX, TXT, MD, HTML, etc.
 
+// UploadDocuments uploads one or more files to a dataset via multipart form.
+//
+//	POST /v1/ragflow/datasets/:dataset_id/documents?credential_id=CRED_ID
+//
+// The files are sent as multipart form fields named "file". Multiple files
+// can be uploaded in a single request.
+//
+// Example curl (upload two files):
+//
+//	curl -X POST "http://localhost:8097/v1/ragflow/datasets/DS123/documents?credential_id=01J4C..." \
+//	  -H "Authorization: Bearer $TOKEN" \
+//	  -F "file=@product-guide.pdf" \
+//	  -F "file=@faq.docx"
+//
+// Returns 201 with an array of created document objects.
+// After upload, call StartParsing to extract chunks from the documents.
 func (h *RAGFlowHandler) UploadDocuments(c *gin.Context) {
 	tenantID, credID, err := h.extractContext(c)
 	if err != nil {
@@ -174,6 +312,16 @@ func (h *RAGFlowHandler) UploadDocuments(c *gin.Context) {
 	httputil.Created(c, docs)
 }
 
+// ListDocuments returns all documents in a dataset.
+//
+//	GET /v1/ragflow/datasets/:dataset_id/documents?credential_id=CRED_ID
+//
+// Each document includes parse status (e.g. "pending", "parsing", "completed").
+//
+// Example curl:
+//
+//	curl "http://localhost:8097/v1/ragflow/datasets/DS123/documents?credential_id=01J4C..." \
+//	  -H "Authorization: Bearer $TOKEN"
 func (h *RAGFlowHandler) ListDocuments(c *gin.Context) {
 	tenantID, credID, err := h.extractContext(c)
 	if err != nil {
@@ -189,6 +337,21 @@ func (h *RAGFlowHandler) ListDocuments(c *gin.Context) {
 	httputil.OK(c, docs)
 }
 
+// DeleteDocuments removes one or more documents from a dataset by ID.
+// Also deletes all chunks generated from these documents.
+//
+//	DELETE /v1/ragflow/datasets/:dataset_id/documents?credential_id=CRED_ID
+//
+// Request body:
+//
+//	{"ids": ["DOC123", "DOC456"]}
+//
+// Example curl:
+//
+//	curl -X DELETE "http://localhost:8097/v1/ragflow/datasets/DS123/documents?credential_id=01J4C..." \
+//	  -H "Authorization: Bearer $TOKEN" \
+//	  -H "Content-Type: application/json" \
+//	  -d '{"ids":["DOC123"]}'
 func (h *RAGFlowHandler) DeleteDocuments(c *gin.Context) {
 	tenantID, credID, err := h.extractContext(c)
 	if err != nil {
@@ -210,6 +373,25 @@ func (h *RAGFlowHandler) DeleteDocuments(c *gin.Context) {
 	httputil.OK(c, gin.H{"deleted": true})
 }
 
+// StartParsing triggers asynchronous parsing for the specified documents.
+// Parsing extracts text content and splits it into chunks for retrieval.
+// Documents must be parsed before they can be searched by agent ragflow nodes.
+//
+//	POST /v1/ragflow/datasets/:dataset_id/documents/parse?credential_id=CRED_ID
+//
+// Request body:
+//
+//	{"document_ids": ["DOC123", "DOC456"]}
+//
+// Returns 200 with {"parsing": true}. Parsing runs asynchronously in RAGFlow;
+// check document status via ListDocuments to monitor progress.
+//
+// Example curl:
+//
+//	curl -X POST "http://localhost:8097/v1/ragflow/datasets/DS123/documents/parse?credential_id=01J4C..." \
+//	  -H "Authorization: Bearer $TOKEN" \
+//	  -H "Content-Type: application/json" \
+//	  -d '{"document_ids":["DOC123"]}'
 func (h *RAGFlowHandler) StartParsing(c *gin.Context) {
 	tenantID, credID, err := h.extractContext(c)
 	if err != nil {
@@ -231,6 +413,20 @@ func (h *RAGFlowHandler) StartParsing(c *gin.Context) {
 	httputil.OK(c, gin.H{"parsing": true})
 }
 
+// StopParsing cancels an in-progress parse for the specified documents.
+//
+//	DELETE /v1/ragflow/datasets/:dataset_id/documents/parse?credential_id=CRED_ID
+//
+// Request body:
+//
+//	{"document_ids": ["DOC123"]}
+//
+// Example curl:
+//
+//	curl -X DELETE "http://localhost:8097/v1/ragflow/datasets/DS123/documents/parse?credential_id=01J4C..." \
+//	  -H "Authorization: Bearer $TOKEN" \
+//	  -H "Content-Type: application/json" \
+//	  -d '{"document_ids":["DOC123"]}'
 func (h *RAGFlowHandler) StopParsing(c *gin.Context) {
 	tenantID, credID, err := h.extractContext(c)
 	if err != nil {
@@ -253,7 +449,30 @@ func (h *RAGFlowHandler) StopParsing(c *gin.Context) {
 }
 
 // --- Chat Assistants ---
+// Chat assistants are RAGFlow's conversation configurations that link datasets
+// to retrieval parameters (top_k, similarity threshold, reranking model, etc.).
 
+// CreateChat creates a new RAGFlow chat assistant linked to one or more datasets.
+//
+//	POST /v1/ragflow/chats?credential_id=CRED_ID
+//
+// Request body (CreateChatRequest):
+//
+//	{
+//	  "name": "Support Assistant",
+//	  "dataset_ids": ["DS123"],
+//	  "llm": {"model_name": "gpt-4o"},
+//	  "prompt": {"system": "You are a helpful support agent."}
+//	}
+//
+// Returns 201 with the created chat assistant object.
+//
+// Example curl:
+//
+//	curl -X POST "http://localhost:8097/v1/ragflow/chats?credential_id=01J4C..." \
+//	  -H "Authorization: Bearer $TOKEN" \
+//	  -H "Content-Type: application/json" \
+//	  -d '{"name":"Support Assistant","dataset_ids":["DS123"]}'
 func (h *RAGFlowHandler) CreateChat(c *gin.Context) {
 	tenantID, credID, err := h.extractContext(c)
 	if err != nil {
@@ -273,6 +492,14 @@ func (h *RAGFlowHandler) CreateChat(c *gin.Context) {
 	httputil.Created(c, chat)
 }
 
+// ListChats returns all chat assistants for the given credential.
+//
+//	GET /v1/ragflow/chats?credential_id=CRED_ID
+//
+// Example curl:
+//
+//	curl "http://localhost:8097/v1/ragflow/chats?credential_id=01J4C..." \
+//	  -H "Authorization: Bearer $TOKEN"
 func (h *RAGFlowHandler) ListChats(c *gin.Context) {
 	tenantID, credID, err := h.extractContext(c)
 	if err != nil {
@@ -287,6 +514,16 @@ func (h *RAGFlowHandler) ListChats(c *gin.Context) {
 	httputil.OK(c, chats)
 }
 
+// UpdateChat modifies a chat assistant's configuration.
+//
+//	PUT /v1/ragflow/chats/:chat_id?credential_id=CRED_ID
+//
+// Example curl (update linked datasets):
+//
+//	curl -X PUT "http://localhost:8097/v1/ragflow/chats/CHAT123?credential_id=01J4C..." \
+//	  -H "Authorization: Bearer $TOKEN" \
+//	  -H "Content-Type: application/json" \
+//	  -d '{"dataset_ids":["DS123","DS456"]}'
 func (h *RAGFlowHandler) UpdateChat(c *gin.Context) {
 	tenantID, credID, err := h.extractContext(c)
 	if err != nil {
@@ -307,6 +544,20 @@ func (h *RAGFlowHandler) UpdateChat(c *gin.Context) {
 	httputil.OK(c, chat)
 }
 
+// DeleteChats removes one or more chat assistants by ID.
+//
+//	DELETE /v1/ragflow/chats?credential_id=CRED_ID
+//
+// Request body:
+//
+//	{"ids": ["CHAT123"]}
+//
+// Example curl:
+//
+//	curl -X DELETE "http://localhost:8097/v1/ragflow/chats?credential_id=01J4C..." \
+//	  -H "Authorization: Bearer $TOKEN" \
+//	  -H "Content-Type: application/json" \
+//	  -d '{"ids":["CHAT123"]}'
 func (h *RAGFlowHandler) DeleteChats(c *gin.Context) {
 	tenantID, credID, err := h.extractContext(c)
 	if err != nil {
@@ -328,7 +579,22 @@ func (h *RAGFlowHandler) DeleteChats(c *gin.Context) {
 }
 
 // --- Chunks ---
+// Chunks are the atomic retrieval units in RAGFlow. They're generated by parsing
+// documents, but can also be manually added or edited. During agent execution,
+// a ragflow node queries chunks by similarity to the user's question and injects
+// the top results into the LLM context.
 
+// GetDatasetFields returns the available metadata fields for a dataset.
+// These fields can be used for filtering during retrieval.
+//
+//	GET /v1/ragflow/datasets/:dataset_id/fields?credential_id=CRED_ID
+//
+// Returns 200 with {"fields": ["title", "source", "page_number", ...]}.
+//
+// Example curl:
+//
+//	curl "http://localhost:8097/v1/ragflow/datasets/DS123/fields?credential_id=01J4C..." \
+//	  -H "Authorization: Bearer $TOKEN"
 func (h *RAGFlowHandler) GetDatasetFields(c *gin.Context) {
 	tenantID, credID, err := h.extractContext(c)
 	if err != nil {
@@ -347,6 +613,16 @@ func (h *RAGFlowHandler) GetDatasetFields(c *gin.Context) {
 	httputil.OK(c, gin.H{"fields": fields})
 }
 
+// ListChunks returns all chunks for a specific document.
+//
+//	GET /v1/ragflow/datasets/:dataset_id/documents/:document_id/chunks?credential_id=CRED_ID
+//
+// Each chunk includes its text content, metadata, and embedding status.
+//
+// Example curl:
+//
+//	curl "http://localhost:8097/v1/ragflow/datasets/DS123/documents/DOC456/chunks?credential_id=01J4C..." \
+//	  -H "Authorization: Bearer $TOKEN"
 func (h *RAGFlowHandler) ListChunks(c *gin.Context) {
 	tenantID, credID, err := h.extractContext(c)
 	if err != nil {
@@ -363,6 +639,23 @@ func (h *RAGFlowHandler) ListChunks(c *gin.Context) {
 	httputil.OK(c, chunks)
 }
 
+// AddChunk manually adds a text chunk to a document. Useful for injecting
+// curated knowledge that isn't part of the original document.
+//
+//	POST /v1/ragflow/datasets/:dataset_id/documents/:document_id/chunks?credential_id=CRED_ID
+//
+// Request body:
+//
+//	{"content": "Our return policy allows returns within 30 days of purchase."}
+//
+// Returns 201 with the created chunk object.
+//
+// Example curl:
+//
+//	curl -X POST "http://localhost:8097/v1/ragflow/datasets/DS123/documents/DOC456/chunks?credential_id=01J4C..." \
+//	  -H "Authorization: Bearer $TOKEN" \
+//	  -H "Content-Type: application/json" \
+//	  -d '{"content":"Our return policy allows returns within 30 days."}'
 func (h *RAGFlowHandler) AddChunk(c *gin.Context) {
 	tenantID, credID, err := h.extractContext(c)
 	if err != nil {
@@ -386,6 +679,16 @@ func (h *RAGFlowHandler) AddChunk(c *gin.Context) {
 	httputil.Created(c, chunk)
 }
 
+// UpdateChunk modifies a chunk's content or metadata.
+//
+//	PATCH /v1/ragflow/datasets/:dataset_id/documents/:document_id/chunks/:chunk_id?credential_id=CRED_ID
+//
+// Example curl:
+//
+//	curl -X PATCH "http://localhost:8097/v1/ragflow/datasets/DS123/documents/DOC456/chunks/CHK789?credential_id=01J4C..." \
+//	  -H "Authorization: Bearer $TOKEN" \
+//	  -H "Content-Type: application/json" \
+//	  -d '{"content":"Updated: Returns accepted within 60 days."}'
 func (h *RAGFlowHandler) UpdateChunk(c *gin.Context) {
 	tenantID, credID, err := h.extractContext(c)
 	if err != nil {
@@ -407,6 +710,20 @@ func (h *RAGFlowHandler) UpdateChunk(c *gin.Context) {
 	httputil.OK(c, gin.H{"updated": true})
 }
 
+// DeleteChunks removes one or more chunks from a document by ID.
+//
+//	DELETE /v1/ragflow/datasets/:dataset_id/documents/:document_id/chunks?credential_id=CRED_ID
+//
+// Request body:
+//
+//	{"ids": ["CHK789"]}
+//
+// Example curl:
+//
+//	curl -X DELETE "http://localhost:8097/v1/ragflow/datasets/DS123/documents/DOC456/chunks?credential_id=01J4C..." \
+//	  -H "Authorization: Bearer $TOKEN" \
+//	  -H "Content-Type: application/json" \
+//	  -d '{"ids":["CHK789"]}'
 func (h *RAGFlowHandler) DeleteChunks(c *gin.Context) {
 	tenantID, credID, err := h.extractContext(c)
 	if err != nil {

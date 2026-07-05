@@ -413,7 +413,7 @@ func (s *SIPServer) handleInvite(req *sip.Request, tx sip.ServerTransaction) {
 			}
 
 			bridge := NewAIAgentBridge(s.gw, s, callID, destValue, tenantID,
-				listener, sess, copilot.callerNumber, dialedNumber)
+				listener, sess, copilot.callerNumber, dialedNumber, copilot.pcmCaller)
 			if err := bridge.Start(ctx); err != nil {
 				slog.Error("AI agent bridge failed", "err", err, "call_id", callID)
 			}
@@ -738,12 +738,19 @@ func parseMultipartBody(body, contentType string) (sdpPart, xmlPart string) {
 }
 
 func getLocalIP() string {
-	// Prefer explicit external IP from env (required for Docker/NAT)
 	if ext := os.Getenv("EXTERNAL_IP"); ext != "" {
 		return ext
 	}
 	if ext := os.Getenv("EXT_IP"); ext != "" {
 		return ext
+	}
+	// UDP dial to determine the outbound-facing IP (works in Docker/Kind/NAT)
+	conn, err := net.Dial("udp", "8.8.8.8:80")
+	if err == nil {
+		defer conn.Close()
+		if addr, ok := conn.LocalAddr().(*net.UDPAddr); ok {
+			return addr.IP.String()
+		}
 	}
 	addrs, err := net.InterfaceAddrs()
 	if err != nil {

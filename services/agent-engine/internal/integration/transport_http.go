@@ -10,6 +10,18 @@ import (
 	"time"
 )
 
+// StreamableHTTPTransport implements the Transport interface for MCP over HTTP.
+//
+// It sends JSON-RPC messages via HTTP POST and receives responses via the same channel.
+// The transport maintains a session ID (if provided by the server) to track conversations.
+//
+// Example usage:
+//
+//	transport := NewStreamableHTTPTransport("https://mcp.example.com/api/mcp")
+//	client := NewMCPClient(transport, "http://mcp.example.com")
+//	if err := client.Initialize(ctx); err != nil {
+//		return err
+//	}
 type StreamableHTTPTransport struct {
 	baseURL    string
 	httpClient *http.Client
@@ -18,6 +30,10 @@ type StreamableHTTPTransport struct {
 	mu         sync.Mutex
 }
 
+// NewStreamableHTTPTransport creates a new HTTP transport for MCP.
+//
+// baseURL is the endpoint that accepts MCP JSON-RPC messages.
+// The transport uses a 30-second HTTP timeout and a buffered response channel.
 func NewStreamableHTTPTransport(baseURL string) *StreamableHTTPTransport {
 	return &StreamableHTTPTransport{
 		baseURL:    baseURL,
@@ -26,6 +42,12 @@ func NewStreamableHTTPTransport(baseURL string) *StreamableHTTPTransport {
 	}
 }
 
+// Send sends a JSON-RPC message to the MCP server via HTTP POST.
+//
+// If the server returns a session ID header, it is stored for subsequent requests.
+// The response is buffered on the response channel for later retrieval via Receive.
+//
+// Returns an error if the HTTP request fails or the server returns a 4xx/5xx status.
 func (t *StreamableHTTPTransport) Send(ctx context.Context, msg []byte) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.baseURL, bytes.NewReader(msg))
 	if err != nil {
@@ -73,6 +95,10 @@ func (t *StreamableHTTPTransport) Send(ctx context.Context, msg []byte) error {
 	return nil
 }
 
+// Receive waits for a response message that was previously buffered by Send.
+//
+// Blocks until a message is available or the context is cancelled.
+// Returns an error if the connection is closed.
 func (t *StreamableHTTPTransport) Receive(ctx context.Context) ([]byte, error) {
 	select {
 	case msg, ok := <-t.responseCh:
@@ -85,6 +111,7 @@ func (t *StreamableHTTPTransport) Receive(ctx context.Context) ([]byte, error) {
 	}
 }
 
+// Close closes the response channel and prevents further receives.
 func (t *StreamableHTTPTransport) Close() error {
 	close(t.responseCh)
 	return nil

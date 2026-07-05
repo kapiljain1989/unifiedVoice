@@ -15,24 +15,34 @@ import (
 	"github.com/unifiedvoice/pkg/observability"
 )
 
+// asteriskProvider implements TelephonyProvider using Asterisk Ari (Asterisk REST Interface).
+// It communicates with Asterisk via HTTP REST API for call control and media handling.
 type asteriskProvider struct {
-	ariURL     string
-	username   string
-	password   string
+	ariURL     string // Asterisk ARI base URL (e.g., http://localhost:8088)
+	username   string // ARI authentication username
+	password   string // ARI authentication password
 	httpClient *http.Client
 	logger     *zap.Logger
 	mu         sync.Mutex
-	channels   map[string]*asteriskChannel
+	channels   map[string]*asteriskChannel // Tracks active channels by ID
 }
 
+// asteriskChannel tracks state for an active Asterisk channel.
 type asteriskChannel struct {
-	channelID string
-	bridgeID  string
-	status    string
-	dtmfCh    chan string
-	dtmfBuf   strings.Builder
+	channelID string       // Asterisk channel ID
+	bridgeID  string       // Bridge ID if in a conference
+	status    string       // Channel status (answered, ringing, etc.)
+	dtmfCh    chan string  // Buffered channel for DTMF digits
+	dtmfBuf   strings.Builder // Buffer for accumulated DTMF
 }
 
+// NewAsteriskProvider creates a new Asterisk ARI telephony provider.
+// If ariURL is empty, defaults to "http://localhost:8088".
+// username and password are used for ARI HTTP basic authentication.
+//
+// Example:
+//
+//	provider := NewAsteriskProvider("http://localhost:8088", "asterisk", "asterisk")
 func NewAsteriskProvider(ariURL, username, password string) TelephonyProvider {
 	if ariURL == "" {
 		ariURL = "http://localhost:8088"
@@ -47,6 +57,7 @@ func NewAsteriskProvider(ariURL, username, password string) TelephonyProvider {
 	}
 }
 
+// AnswerCall answers an incoming call via Asterisk ARI.
 func (p *asteriskProvider) AnswerCall(ctx context.Context, callID string) error {
 	_, err := p.ariRequest(ctx, http.MethodPost, fmt.Sprintf("/ari/channels/%s/answer", callID), nil)
 	if err != nil {
@@ -63,6 +74,7 @@ func (p *asteriskProvider) AnswerCall(ctx context.Context, callID string) error 
 	return nil
 }
 
+// RejectCall rejects an incoming call with an optional decline reason.
 func (p *asteriskProvider) RejectCall(ctx context.Context, callID string, reason string) error {
 	reasonCode := "decline"
 	if reason != "" {
@@ -72,6 +84,7 @@ func (p *asteriskProvider) RejectCall(ctx context.Context, callID string, reason
 	return err
 }
 
+// EndCall terminates an active call and cleans up channel state.
 func (p *asteriskProvider) EndCall(ctx context.Context, callID string) error {
 	_, err := p.ariRequest(ctx, http.MethodDelete, fmt.Sprintf("/ari/channels/%s", callID), nil)
 	p.mu.Lock()
@@ -80,10 +93,13 @@ func (p *asteriskProvider) EndCall(ctx context.Context, callID string) error {
 	return err
 }
 
+// AudioStream is not directly supported for Asterisk.
+// Asterisk uses AudioSocket protocol for external media control.
 func (p *asteriskProvider) AudioStream(_ context.Context, _ string) (AudioSource, error) {
 	return nil, fmt.Errorf("asterisk audio streams are established via AudioSocket/ExternalMedia, not this method")
 }
 
+// HoldCall places a call on hold, optionally playing music from a URL.
 func (p *asteriskProvider) HoldCall(ctx context.Context, callID string, musicURL string) error {
 	if musicURL != "" {
 		_, err := p.ariRequest(ctx, http.MethodPost,
@@ -95,24 +111,28 @@ func (p *asteriskProvider) HoldCall(ctx context.Context, callID string, musicURL
 	return err
 }
 
+// ResumeCall resumes a call that was placed on hold.
 func (p *asteriskProvider) ResumeCall(ctx context.Context, callID string) error {
 	_, err := p.ariRequest(ctx, http.MethodDelete,
 		fmt.Sprintf("/ari/channels/%s/hold", callID), nil)
 	return err
 }
 
+// MuteCall mutes the inbound audio stream (from the caller).
 func (p *asteriskProvider) MuteCall(ctx context.Context, callID string) error {
 	_, err := p.ariRequest(ctx, http.MethodPost,
 		fmt.Sprintf("/ari/channels/%s/mute?direction=in", callID), nil)
 	return err
 }
 
+// UnmuteCall unmutes the inbound audio stream.
 func (p *asteriskProvider) UnmuteCall(ctx context.Context, callID string) error {
 	_, err := p.ariRequest(ctx, http.MethodDelete,
 		fmt.Sprintf("/ari/channels/%s/mute?direction=in", callID), nil)
 	return err
 }
 
+// CollectDTMF waits for DTMF digits from a call with a timeout.
 func (p *asteriskProvider) CollectDTMF(ctx context.Context, callID string, maxDigits int, timeout time.Duration, finishKey string) (string, error) {
 	if finishKey == "" {
 		finishKey = "#"
@@ -145,12 +165,14 @@ func (p *asteriskProvider) CollectDTMF(ctx context.Context, callID string, maxDi
 	return collected.String(), nil
 }
 
+// SendDTMF sends DTMF digits to a call.
 func (p *asteriskProvider) SendDTMF(ctx context.Context, callID string, digits string) error {
 	_, err := p.ariRequest(ctx, http.MethodPost,
 		fmt.Sprintf("/ari/channels/%s/dtmf?dtmf=%s", callID, digits), nil)
 	return err
 }
 
+// BlindTransfer transfers a call to a target without waiting for answer.
 func (p *asteriskProvider) BlindTransfer(ctx context.Context, callID, target, _ string) error {
 	body := fmt.Sprintf(`{"endpoint":"SIP/%s"}`, target)
 	_, err := p.ariRequest(ctx, http.MethodPost,
@@ -159,6 +181,8 @@ func (p *asteriskProvider) BlindTransfer(ctx context.Context, callID, target, _ 
 	return err
 }
 
+// AttendedTransfer initiates an attended transfer to a target.
+// Caller waits for target to answer before completing the transfer.
 func (p *asteriskProvider) AttendedTransfer(ctx context.Context, callID, target, callerID, _ string) error {
 	origBody := fmt.Sprintf(`{"endpoint":"SIP/%s","callerId":"%s","app":"unifiedvoice"}`, target, callerID)
 	resp, err := p.ariRequest(ctx, http.MethodPost, "/ari/channels", strings.NewReader(origBody))
@@ -187,6 +211,8 @@ func (p *asteriskProvider) AttendedTransfer(ctx context.Context, callID, target,
 	return err
 }
 
+// MakeCall originates a new outbound call from 'from' to 'to'.
+// Returns the Asterisk channel ID for the call.
 func (p *asteriskProvider) MakeCall(ctx context.Context, from, to string, opts OutboundOpts) (string, error) {
 	body := fmt.Sprintf(`{"endpoint":"SIP/%s","callerId":"%s","app":"unifiedvoice"}`, to, from)
 	resp, err := p.ariRequest(ctx, http.MethodPost, "/ari/channels", strings.NewReader(body))
@@ -212,6 +238,8 @@ func (p *asteriskProvider) MakeCall(ctx context.Context, from, to string, opts O
 	return result.ID, nil
 }
 
+// CreateConference creates a new mixing bridge (conference) in Asterisk.
+// Returns the bridge ID.
 func (p *asteriskProvider) CreateConference(ctx context.Context, opts ConferenceOpts) (string, error) {
 	body := `{"type":"mixing","name":"conference"}`
 	resp, err := p.ariRequest(ctx, http.MethodPost, "/ari/bridges", strings.NewReader(body))
@@ -228,18 +256,22 @@ func (p *asteriskProvider) CreateConference(ctx context.Context, opts Conference
 	return bridge.ID, nil
 }
 
+// AddToConference adds a call to an existing conference bridge.
 func (p *asteriskProvider) AddToConference(ctx context.Context, confID, callID string) error {
 	_, err := p.ariRequest(ctx, http.MethodPost,
 		fmt.Sprintf("/ari/bridges/%s/addChannel?channel=%s", confID, callID), nil)
 	return err
 }
 
+// RemoveFromConference removes a call from a conference bridge.
 func (p *asteriskProvider) RemoveFromConference(ctx context.Context, confID, callID string) error {
 	_, err := p.ariRequest(ctx, http.MethodPost,
 		fmt.Sprintf("/ari/bridges/%s/removeChannel?channel=%s", confID, callID), nil)
 	return err
 }
 
+// StartRecording begins recording a call.
+// Returns the recording name/ID.
 func (p *asteriskProvider) StartRecording(ctx context.Context, callID string) (string, error) {
 	body := fmt.Sprintf(`{"name":"%s","format":"wav","maxDurationSeconds":3600}`, callID)
 	resp, err := p.ariRequest(ctx, http.MethodPost,
@@ -256,12 +288,14 @@ func (p *asteriskProvider) StartRecording(ctx context.Context, callID string) (s
 	return result.Name, nil
 }
 
+// StopRecording stops an active recording.
 func (p *asteriskProvider) StopRecording(ctx context.Context, _, recordingID string) error {
 	_, err := p.ariRequest(ctx, http.MethodPost,
 		fmt.Sprintf("/ari/recordings/live/%s/stop", recordingID), nil)
 	return err
 }
 
+// HandleDTMFEvent processes an incoming DTMF event from Asterisk.
 func (p *asteriskProvider) HandleDTMFEvent(channelID, digit string) {
 	p.mu.Lock()
 	ch, ok := p.channels[channelID]
@@ -274,6 +308,7 @@ func (p *asteriskProvider) HandleDTMFEvent(channelID, digit string) {
 	}
 }
 
+// ariRequest performs an HTTP request to Asterisk ARI with authentication.
 func (p *asteriskProvider) ariRequest(ctx context.Context, method, path string, body io.Reader) ([]byte, error) {
 	reqURL := p.ariURL + path
 	if !strings.Contains(reqURL, "?") {

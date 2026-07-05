@@ -13,6 +13,14 @@ import (
 	"github.com/unifiedvoice/services/agent-engine/internal/service"
 )
 
+// HTTPHandler provides the main REST API for agent management, versioning,
+// credentials, sessions, analytics, and templates. All endpoints require JWT
+// authentication and are tenant-scoped.
+//
+// This is the primary handler — it covers everything except WebSocket sessions
+// (WSHandler), SIP/Twilio webhooks (SIPCallHandler), RAGFlow management
+// (RAGFlowHandler), database queries (DatabaseHandler), campaigns
+// (CampaignHandler), and internal APIs (InternalHandler).
 type HTTPHandler struct {
 	agentSvc     service.AgentService
 	credSvc      service.CredentialService
@@ -20,6 +28,12 @@ type HTTPHandler struct {
 	templateRepo repository.TemplateRepo
 }
 
+// NewHTTPHandler creates the main HTTP handler.
+//
+// Example (from cmd/server/main.go):
+//
+//	httpHandler := handler.NewHTTPHandler(agentSvc, credSvc, sessionRepo, templateRepo)
+//	httpHandler.RegisterRoutes(router, jwtValidator)
 func NewHTTPHandler(
 	agentSvc service.AgentService,
 	credSvc service.CredentialService,
@@ -34,6 +48,48 @@ func NewHTTPHandler(
 	}
 }
 
+// RegisterRoutes mounts all agent-engine REST endpoints under /v1 with JWT middleware.
+//
+// Agent CRUD:
+//
+//	POST   /v1/agents                           — Create agent
+//	GET    /v1/agents                           — List agents (paginated, filterable)
+//	GET    /v1/agents/:agent_id                 — Get agent details
+//	PUT    /v1/agents/:agent_id                 — Update agent
+//	DELETE /v1/agents/:agent_id                 — Delete agent
+//
+// Agent lifecycle:
+//
+//	POST   /v1/agents/:agent_id/deploy          — Deploy a version
+//	POST   /v1/agents/:agent_id/pause           — Pause a deployed agent
+//	POST   /v1/agents/:agent_id/clone           — Clone agent (creates a copy)
+//	POST   /v1/agents/:agent_id/validate        — Validate graph definition
+//
+// Versioning:
+//
+//	POST   /v1/agents/:agent_id/versions        — Save a new graph version
+//	GET    /v1/agents/:agent_id/versions        — List all versions
+//	POST   /v1/agents/:agent_id/rollback        — Rollback to a previous version
+//
+// Analytics & sessions:
+//
+//	GET    /v1/agents/:agent_id/analytics       — Aggregated session metrics
+//	GET    /v1/agents/:agent_id/sessions        — List sessions (paginated)
+//	GET    /v1/sessions/:session_id             — Session details
+//	GET    /v1/sessions/:session_id/turns       — Conversation turns in a session
+//
+// Credentials:
+//
+//	POST   /v1/credentials                      — Create credential (encrypted at rest)
+//	GET    /v1/credentials                      — List credentials
+//	GET    /v1/credentials/:credential_id       — Get credential
+//	PUT    /v1/credentials/:credential_id       — Update credential
+//	DELETE /v1/credentials/:credential_id       — Delete credential
+//	POST   /v1/credentials/:credential_id/test  — Test connection
+//
+// Templates:
+//
+//	GET    /v1/templates                        — List active agent templates
 func (h *HTTPHandler) RegisterRoutes(r *gin.Engine, validator auth.TokenValidator, middlewares ...gin.HandlerFunc) {
 	v1 := r.Group("/v1")
 	v1.Use(auth.GinMiddleware(validator))
@@ -71,7 +127,30 @@ func (h *HTTPHandler) RegisterRoutes(r *gin.Engine, validator auth.TokenValidato
 }
 
 // --- Agent CRUD ---
+// Agents are the top-level resource: a named voice/chat bot with a graph definition,
+// settings, and deployment status. Agents are tenant-scoped and versioned.
 
+// CreateAgent creates a new agent in draft status.
+//
+//	POST /v1/agents
+//
+// Request body (CreateAgentRequest):
+//
+//	{
+//	  "name": "Support Bot",
+//	  "description": "Handles customer inquiries",
+//	  "graph_data": { "nodes": [...], "edges": [...] },
+//	  "settings": { "greeting_text": "Hello!", "idle_timeout_s": 300 }
+//	}
+//
+// Returns 201 with the created Agent object.
+//
+// Example curl:
+//
+//	curl -X POST http://localhost:8097/v1/agents \
+//	  -H "Authorization: Bearer $TOKEN" \
+//	  -H "Content-Type: application/json" \
+//	  -d '{"name":"Support Bot","description":"Handles inquiries"}'
 func (h *HTTPHandler) CreateAgent(c *gin.Context) {
 	uc, ok := auth.FromGinContext(c)
 	if !ok {
@@ -94,6 +173,24 @@ func (h *HTTPHandler) CreateAgent(c *gin.Context) {
 	httputil.Created(c, agent)
 }
 
+// ListAgents returns paginated agents for the tenant with optional filtering.
+//
+//	GET /v1/agents?status=deployed&search=support&sort_by=created_at&sort_order=desc&page=1&page_size=20
+//
+// Query parameters:
+//   - status:     filter by agent status (draft, deployed, paused, archived)
+//   - search:     full-text search on agent name/description
+//   - sort_by:    sort field (default: "created_at")
+//   - sort_order: "asc" or "desc" (default: "desc")
+//   - page:       page number (default: 1)
+//   - page_size:  results per page (default: 20)
+//
+// Returns 200 with paginated agent array and pagination metadata.
+//
+// Example curl:
+//
+//	curl "http://localhost:8097/v1/agents?status=deployed&page=1&page_size=10" \
+//	  -H "Authorization: Bearer $TOKEN"
 func (h *HTTPHandler) ListAgents(c *gin.Context) {
 	uc, ok := auth.FromGinContext(c)
 	if !ok {
@@ -131,6 +228,16 @@ func (h *HTTPHandler) ListAgents(c *gin.Context) {
 	httputil.SuccessWithPagination(c, agents, pagination)
 }
 
+// GetAgent returns a single agent by ID.
+//
+//	GET /v1/agents/:agent_id
+//
+// Returns 200 with the Agent object, or 404 if not found.
+//
+// Example curl:
+//
+//	curl http://localhost:8097/v1/agents/01J4AGENT... \
+//	  -H "Authorization: Bearer $TOKEN"
 func (h *HTTPHandler) GetAgent(c *gin.Context) {
 	uc, ok := auth.FromGinContext(c)
 	if !ok {
@@ -151,6 +258,16 @@ func (h *HTTPHandler) GetAgent(c *gin.Context) {
 	httputil.OK(c, agent)
 }
 
+// UpdateAgent modifies an agent's name, description, graph, or settings.
+//
+//	PUT /v1/agents/:agent_id
+//
+// Example curl (update name and graph):
+//
+//	curl -X PUT http://localhost:8097/v1/agents/01J4AGENT... \
+//	  -H "Authorization: Bearer $TOKEN" \
+//	  -H "Content-Type: application/json" \
+//	  -d '{"name":"Updated Bot","graph_data":{"nodes":[...],"edges":[...]}}'
 func (h *HTTPHandler) UpdateAgent(c *gin.Context) {
 	uc, ok := auth.FromGinContext(c)
 	if !ok {
@@ -173,6 +290,16 @@ func (h *HTTPHandler) UpdateAgent(c *gin.Context) {
 	httputil.OK(c, agent)
 }
 
+// DeleteAgent permanently removes an agent and all its versions.
+//
+//	DELETE /v1/agents/:agent_id
+//
+// Returns 200 with {"agent_id": "...", "deleted": true}.
+//
+// Example curl:
+//
+//	curl -X DELETE http://localhost:8097/v1/agents/01J4AGENT... \
+//	  -H "Authorization: Bearer $TOKEN"
 func (h *HTTPHandler) DeleteAgent(c *gin.Context) {
 	uc, ok := auth.FromGinContext(c)
 	if !ok {
@@ -190,11 +317,33 @@ func (h *HTTPHandler) DeleteAgent(c *gin.Context) {
 }
 
 // --- Agent Lifecycle ---
+// Agents follow a status lifecycle: draft → deployed → paused → deployed.
+// Only deployed or draft agents can accept WebSocket connections.
 
+// DeployRequest specifies which version to deploy.
+//
+// Example: {"version": 3}
 type DeployRequest struct {
 	Version int `json:"version" binding:"required,min=1"`
 }
 
+// DeployAgent activates a specific version so it can accept connections.
+// Sets agent status to "deployed" and records the deployed version number.
+//
+//	POST /v1/agents/:agent_id/deploy
+//
+// Request body:
+//
+//	{"version": 3}
+//
+// Returns 200 with the updated Agent (status=deployed, deployed_version=3).
+//
+// Example curl:
+//
+//	curl -X POST http://localhost:8097/v1/agents/01J4AGENT.../deploy \
+//	  -H "Authorization: Bearer $TOKEN" \
+//	  -H "Content-Type: application/json" \
+//	  -d '{"version": 3}'
 func (h *HTTPHandler) DeployAgent(c *gin.Context) {
 	uc, ok := auth.FromGinContext(c)
 	if !ok {
@@ -217,6 +366,17 @@ func (h *HTTPHandler) DeployAgent(c *gin.Context) {
 	httputil.OK(c, agent)
 }
 
+// PauseAgent stops an agent from accepting new connections. Existing sessions
+// continue until they end naturally. Sets status to "paused".
+//
+//	POST /v1/agents/:agent_id/pause
+//
+// Returns 200 with the updated Agent (status=paused).
+//
+// Example curl:
+//
+//	curl -X POST http://localhost:8097/v1/agents/01J4AGENT.../pause \
+//	  -H "Authorization: Bearer $TOKEN"
 func (h *HTTPHandler) PauseAgent(c *gin.Context) {
 	uc, ok := auth.FromGinContext(c)
 	if !ok {
@@ -233,6 +393,17 @@ func (h *HTTPHandler) PauseAgent(c *gin.Context) {
 	httputil.OK(c, agent)
 }
 
+// CloneAgent creates a copy of an agent with a new ID. The clone includes the
+// latest graph definition and settings but starts in draft status.
+//
+//	POST /v1/agents/:agent_id/clone
+//
+// Returns 201 with the new Agent (name="Copy of <original>", status=draft).
+//
+// Example curl:
+//
+//	curl -X POST http://localhost:8097/v1/agents/01J4AGENT.../clone \
+//	  -H "Authorization: Bearer $TOKEN"
 func (h *HTTPHandler) CloneAgent(c *gin.Context) {
 	uc, ok := auth.FromGinContext(c)
 	if !ok {
@@ -249,15 +420,40 @@ func (h *HTTPHandler) CloneAgent(c *gin.Context) {
 	httputil.Created(c, agent)
 }
 
+// ValidateRequest wraps a graph definition for validation.
+//
+// Example: {"graph_data": {"nodes": [...], "edges": [...]}}
 type ValidateRequest struct {
 	GraphData domain.GraphDefinition `json:"graph_data" binding:"required"`
 }
 
+// ValidationResult contains the validation outcome.
+//
+// Example (valid):   {"is_valid": true, "errors": []}
+// Example (invalid): {"is_valid": false, "errors": [{"node_id": "n1", "message": "missing LLM credential"}]}
 type ValidationResult struct {
 	IsValid bool                    `json:"is_valid"`
 	Errors  []domain.ValidationError `json:"errors"`
 }
 
+// ValidateGraph checks a graph definition for structural and configuration
+// errors without deploying it. Validates node connections, required fields,
+// credential references, and graph reachability.
+//
+//	POST /v1/agents/:agent_id/validate
+//
+// Request body:
+//
+//	{"graph_data": {"nodes": [...], "edges": [...]}}
+//
+// Returns 200 with {"is_valid": true/false, "errors": [...]}.
+//
+// Example curl:
+//
+//	curl -X POST http://localhost:8097/v1/agents/01J4AGENT.../validate \
+//	  -H "Authorization: Bearer $TOKEN" \
+//	  -H "Content-Type: application/json" \
+//	  -d '{"graph_data":{"nodes":[...],"edges":[...]}}'
 func (h *HTTPHandler) ValidateGraph(c *gin.Context) {
 	_, ok := auth.FromGinContext(c)
 	if !ok {
@@ -279,7 +475,30 @@ func (h *HTTPHandler) ValidateGraph(c *gin.Context) {
 }
 
 // --- Versions ---
+// Each save creates an immutable version (auto-incrementing number). Versions
+// contain the full graph definition and validation state. Deploying or rolling
+// back points the agent at a specific version number.
 
+// SaveVersion saves the current graph definition as a new immutable version.
+// Version numbers auto-increment (1, 2, 3, ...).
+//
+//	POST /v1/agents/:agent_id/versions
+//
+// Request body (SaveVersionRequest):
+//
+//	{
+//	  "graph_data": {"nodes": [...], "edges": [...]},
+//	  "description": "Added RAGFlow node for product lookup"
+//	}
+//
+// Returns 201 with the created AgentVersion (includes version number and validation result).
+//
+// Example curl:
+//
+//	curl -X POST http://localhost:8097/v1/agents/01J4AGENT.../versions \
+//	  -H "Authorization: Bearer $TOKEN" \
+//	  -H "Content-Type: application/json" \
+//	  -d '{"graph_data":{"nodes":[...],"edges":[...]},"description":"v3 with RAGFlow"}'
 func (h *HTTPHandler) SaveVersion(c *gin.Context) {
 	uc, ok := auth.FromGinContext(c)
 	if !ok {
@@ -302,6 +521,14 @@ func (h *HTTPHandler) SaveVersion(c *gin.Context) {
 	httputil.Created(c, version)
 }
 
+// ListVersions returns all saved versions for an agent, ordered by version number.
+//
+//	GET /v1/agents/:agent_id/versions
+//
+// Example curl:
+//
+//	curl http://localhost:8097/v1/agents/01J4AGENT.../versions \
+//	  -H "Authorization: Bearer $TOKEN"
 func (h *HTTPHandler) ListVersions(c *gin.Context) {
 	uc, ok := auth.FromGinContext(c)
 	if !ok {
@@ -318,10 +545,30 @@ func (h *HTTPHandler) ListVersions(c *gin.Context) {
 	httputil.OK(c, versions)
 }
 
+// RollbackRequest specifies the target version to revert to.
+//
+// Example: {"version": 2}
 type RollbackRequest struct {
 	Version int `json:"version" binding:"required,min=1"`
 }
 
+// RollbackVersion deploys a previously saved version. Creates no new version —
+// it points the agent's deployed_version at an existing version number.
+//
+//	POST /v1/agents/:agent_id/rollback
+//
+// Request body:
+//
+//	{"version": 2}
+//
+// Returns 200 with the updated Agent (deployed_version=2).
+//
+// Example curl:
+//
+//	curl -X POST http://localhost:8097/v1/agents/01J4AGENT.../rollback \
+//	  -H "Authorization: Bearer $TOKEN" \
+//	  -H "Content-Type: application/json" \
+//	  -d '{"version": 2}'
 func (h *HTTPHandler) RollbackVersion(c *gin.Context) {
 	uc, ok := auth.FromGinContext(c)
 	if !ok {
@@ -346,6 +593,19 @@ func (h *HTTPHandler) RollbackVersion(c *gin.Context) {
 
 // --- Analytics ---
 
+// GetAgentAnalytics returns aggregated session metrics for an agent within a date range.
+// Includes total sessions, average duration, turn counts, token usage, and latency stats.
+//
+//	GET /v1/agents/:agent_id/analytics?from=2024-01-01&to=2024-12-31
+//
+// Query parameters:
+//   - from: start date (default: "2000-01-01")
+//   - to:   end date (default: "2100-01-01")
+//
+// Example curl:
+//
+//	curl "http://localhost:8097/v1/agents/01J4AGENT.../analytics?from=2024-06-01&to=2024-07-01" \
+//	  -H "Authorization: Bearer $TOKEN"
 func (h *HTTPHandler) GetAgentAnalytics(c *gin.Context) {
 	_, ok := auth.FromGinContext(c)
 	if !ok {
@@ -366,7 +626,24 @@ func (h *HTTPHandler) GetAgentAnalytics(c *gin.Context) {
 }
 
 // --- Sessions ---
+// Sessions represent individual conversations between a user and an agent.
+// Each session contains multiple turns (user input → agent response cycles).
 
+// ListSessions returns paginated sessions for an agent with optional filtering.
+//
+//	GET /v1/agents/:agent_id/sessions?status=active&sort_by=started_at&sort_order=desc&page=1&page_size=20
+//
+// Query parameters:
+//   - status:     filter by session status (active, completed, error)
+//   - sort_by:    sort field (default: "started_at")
+//   - sort_order: "asc" or "desc" (default: "desc")
+//   - page:       page number (default: 1)
+//   - page_size:  results per page (default: 20)
+//
+// Example curl:
+//
+//	curl "http://localhost:8097/v1/agents/01J4AGENT.../sessions?status=completed&page=1" \
+//	  -H "Authorization: Bearer $TOKEN"
 func (h *HTTPHandler) ListSessions(c *gin.Context) {
 	_, ok := auth.FromGinContext(c)
 	if !ok {
@@ -401,6 +678,17 @@ func (h *HTTPHandler) ListSessions(c *gin.Context) {
 	httputil.SuccessWithPagination(c, sessions, pagination)
 }
 
+// GetSession returns details for a single session, including duration, turn count,
+// token usage, and end reason.
+//
+//	GET /v1/sessions/:session_id
+//
+// Returns 200 with the AgentSession object, or 404 if not found.
+//
+// Example curl:
+//
+//	curl http://localhost:8097/v1/sessions/01J5SESS... \
+//	  -H "Authorization: Bearer $TOKEN"
 func (h *HTTPHandler) GetSession(c *gin.Context) {
 	_, ok := auth.FromGinContext(c)
 	if !ok {
@@ -421,6 +709,31 @@ func (h *HTTPHandler) GetSession(c *gin.Context) {
 	httputil.OK(c, session)
 }
 
+// GetSessionTurns returns the conversation history for a session. Each turn
+// includes user text, agent response, STT/LLM/TTS latencies, and tool calls.
+//
+//	GET /v1/sessions/:session_id/turns
+//
+// Returns 200 with an array of SessionTurn objects.
+//
+// Example curl:
+//
+//	curl http://localhost:8097/v1/sessions/01J5SESS.../turns \
+//	  -H "Authorization: Bearer $TOKEN"
+//
+// Example response:
+//
+//	[
+//	  {
+//	    "turn_number": 1,
+//	    "user_text": "What's my order status?",
+//	    "agent_text": "Let me look that up for you...",
+//	    "stt_latency_ms": 120,
+//	    "llm_latency_ms": 340,
+//	    "tts_latency_ms": 85,
+//	    "tool_calls": [{"name": "lookup_order", "duration_ms": 200}]
+//	  }
+//	]
 func (h *HTTPHandler) GetSessionTurns(c *gin.Context) {
 	_, ok := auth.FromGinContext(c)
 	if !ok {
@@ -438,7 +751,37 @@ func (h *HTTPHandler) GetSessionTurns(c *gin.Context) {
 }
 
 // --- Credentials ---
+// Credentials store encrypted API keys and connection details for external
+// services (LLM, TTS, STT, database, telephony, RAGFlow, MCP). They are
+// referenced by node configurations in the agent graph and resolved at
+// graph compilation time. Credential values are AES-256 encrypted at rest.
 
+// CreateCredential stores a new encrypted credential.
+//
+//	POST /v1/credentials
+//
+// Request body (CreateCredentialRequest):
+//
+//	{
+//	  "name": "OpenAI Production",
+//	  "type": "llm",
+//	  "config": {
+//	    "provider": "openai",
+//	    "api_key": "sk-...",
+//	    "model": "gpt-4o"
+//	  }
+//	}
+//
+// Supported types: "llm", "tts", "stt", "database", "telephony", "ragflow", "mcp"
+//
+// Returns 201 with the created credential (api_key is masked in response).
+//
+// Example curl:
+//
+//	curl -X POST http://localhost:8097/v1/credentials \
+//	  -H "Authorization: Bearer $TOKEN" \
+//	  -H "Content-Type: application/json" \
+//	  -d '{"name":"OpenAI","type":"llm","config":{"provider":"openai","api_key":"sk-..."}}'
 func (h *HTTPHandler) CreateCredential(c *gin.Context) {
 	uc, ok := auth.FromGinContext(c)
 	if !ok {
@@ -461,6 +804,15 @@ func (h *HTTPHandler) CreateCredential(c *gin.Context) {
 	httputil.Created(c, cred)
 }
 
+// ListCredentials returns all credentials for the tenant. Sensitive fields
+// (api_key, password) are masked in the response.
+//
+//	GET /v1/credentials
+//
+// Example curl:
+//
+//	curl http://localhost:8097/v1/credentials \
+//	  -H "Authorization: Bearer $TOKEN"
 func (h *HTTPHandler) ListCredentials(c *gin.Context) {
 	uc, ok := auth.FromGinContext(c)
 	if !ok {
@@ -477,6 +829,14 @@ func (h *HTTPHandler) ListCredentials(c *gin.Context) {
 	httputil.OK(c, creds)
 }
 
+// GetCredential returns a single credential by ID (sensitive fields masked).
+//
+//	GET /v1/credentials/:credential_id
+//
+// Example curl:
+//
+//	curl http://localhost:8097/v1/credentials/01J4CRED... \
+//	  -H "Authorization: Bearer $TOKEN"
 func (h *HTTPHandler) GetCredential(c *gin.Context) {
 	uc, ok := auth.FromGinContext(c)
 	if !ok {
@@ -497,6 +857,17 @@ func (h *HTTPHandler) GetCredential(c *gin.Context) {
 	httputil.OK(c, cred)
 }
 
+// UpdateCredential modifies a credential's name or config. To rotate an API key,
+// update the config field with the new key.
+//
+//	PUT /v1/credentials/:credential_id
+//
+// Example curl (rotate API key):
+//
+//	curl -X PUT http://localhost:8097/v1/credentials/01J4CRED... \
+//	  -H "Authorization: Bearer $TOKEN" \
+//	  -H "Content-Type: application/json" \
+//	  -d '{"config":{"provider":"openai","api_key":"sk-new-key...","model":"gpt-4o"}}'
 func (h *HTTPHandler) UpdateCredential(c *gin.Context) {
 	uc, ok := auth.FromGinContext(c)
 	if !ok {
@@ -519,6 +890,17 @@ func (h *HTTPHandler) UpdateCredential(c *gin.Context) {
 	httputil.OK(c, cred)
 }
 
+// DeleteCredential removes a credential. Agents referencing this credential
+// will fail to compile until updated with a replacement.
+//
+//	DELETE /v1/credentials/:credential_id
+//
+// Returns 200 with {"credential_id": "...", "deleted": true}.
+//
+// Example curl:
+//
+//	curl -X DELETE http://localhost:8097/v1/credentials/01J4CRED... \
+//	  -H "Authorization: Bearer $TOKEN"
 func (h *HTTPHandler) DeleteCredential(c *gin.Context) {
 	uc, ok := auth.FromGinContext(c)
 	if !ok {
@@ -535,6 +917,18 @@ func (h *HTTPHandler) DeleteCredential(c *gin.Context) {
 	httputil.OK(c, gin.H{"credential_id": credentialID, "deleted": true})
 }
 
+// TestConnection verifies that a credential can connect to its external service.
+// For LLM credentials, sends a simple completion; for database, opens a connection;
+// for RAGFlow, calls the health endpoint.
+//
+//	POST /v1/credentials/:credential_id/test
+//
+// Returns 200 with test result (success/failure and latency).
+//
+// Example curl:
+//
+//	curl -X POST http://localhost:8097/v1/credentials/01J4CRED.../test \
+//	  -H "Authorization: Bearer $TOKEN"
 func (h *HTTPHandler) TestConnection(c *gin.Context) {
 	uc, ok := auth.FromGinContext(c)
 	if !ok {
@@ -552,7 +946,33 @@ func (h *HTTPHandler) TestConnection(c *gin.Context) {
 }
 
 // --- Templates ---
+// Templates are pre-built agent graph definitions that serve as starting points.
+// They are global (not tenant-scoped) and seeded via database migrations.
 
+// ListTemplates returns all active agent templates. Used by the frontend's
+// template picker to let users create agents from pre-configured graphs.
+//
+//	GET /v1/templates
+//
+// Returns 200 with an array of AgentTemplate objects (always returns [] if none exist).
+//
+// Example curl:
+//
+//	curl http://localhost:8097/v1/templates \
+//	  -H "Authorization: Bearer $TOKEN"
+//
+// Example response:
+//
+//	[
+//	  {
+//	    "id": "01J...",
+//	    "name": "IVR Voice Agent",
+//	    "description": "Interactive voice response with DTMF menu",
+//	    "category": "telephony",
+//	    "graph_data": {"nodes": [...], "edges": [...]},
+//	    "is_active": true
+//	  }
+//	]
 func (h *HTTPHandler) ListTemplates(c *gin.Context) {
 	_, ok := auth.FromGinContext(c)
 	if !ok {

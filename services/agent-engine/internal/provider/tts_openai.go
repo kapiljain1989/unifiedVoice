@@ -14,6 +14,9 @@ import (
 	"github.com/unifiedvoice/pkg/observability"
 )
 
+// OpenAITTSProvider implements TTSStreamingProvider for OpenAI TTS.
+// Supports text-to-speech synthesis with multiple voices and speeds.
+// Returns audio in PCM format suitable for real-time playback.
 type OpenAITTSProvider struct {
 	apiKey  string
 	baseURL string
@@ -22,6 +25,14 @@ type OpenAITTSProvider struct {
 	logger  *zap.Logger
 }
 
+// NewOpenAITTSProvider creates a new OpenAI TTS provider.
+// If baseURL is empty, defaults to "https://api.openai.com".
+// If model is empty, defaults to "tts-1" (fast, lower quality).
+// For higher quality, use "tts-1-hd".
+//
+// Example:
+//
+//	provider := NewOpenAITTSProvider("sk-...", "https://api.openai.com", "tts-1-hd")
 func NewOpenAITTSProvider(apiKey, baseURL, model string) TTSStreamingProvider {
 	if baseURL == "" {
 		baseURL = "https://api.openai.com"
@@ -46,6 +57,9 @@ type openAITTSRequest struct {
 	Speed          float64 `json:"speed,omitempty"`
 }
 
+// Synthesize converts text to speech and streams PCM audio data.
+// Supported voices: "alloy", "echo", "fable", "onyx", "nova", "shimmer".
+// Returns a channel of PCM audio chunks that closes when synthesis is complete.
 func (p *OpenAITTSProvider) Synthesize(ctx context.Context, text string, config TTSConfig) (<-chan []byte, error) {
 	voice := config.Voice
 	if voice == "" {
@@ -93,6 +107,7 @@ func (p *OpenAITTSProvider) Synthesize(ctx context.Context, text string, config 
 	return out, nil
 }
 
+// streamAudio reads PCM audio from the OpenAI response and sends chunks via a channel.
 func (p *OpenAITTSProvider) streamAudio(ctx context.Context, body io.ReadCloser, out chan<- []byte) {
 	defer close(out)
 	defer body.Close()

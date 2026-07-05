@@ -11,7 +11,10 @@ import (
 	"github.com/unifiedvoice/services/agent-engine/internal/repository"
 )
 
+// RAGFlowProvisioningService automatically creates RAGFlow users and credentials when a tenant user logs in.
+// On first access, creates a RAGFlow user account and stores the API token as a tenant credential.
 type RAGFlowProvisioningService interface {
+	// ProvisionUser creates a RAGFlow user account if it doesn't exist, then creates a credential for the tenant.
 	ProvisionUser(ctx context.Context, tenantID, userID, email, fullName string) error
 }
 
@@ -22,6 +25,8 @@ type ragflowProvisioningService struct {
 	logger          *zap.Logger
 }
 
+// NewRAGFlowProvisioningService creates a RAGFlow provisioning service.
+// ragflowUserRepo manages RAGFlow user records, credSvc stores tenant credentials, ragflowBaseURL is the RAGFlow API endpoint.
 func NewRAGFlowProvisioningService(
 	ragflowUserRepo repository.RAGFlowUserRepo,
 	credSvc CredentialService,

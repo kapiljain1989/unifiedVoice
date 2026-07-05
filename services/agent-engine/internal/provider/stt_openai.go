@@ -19,29 +19,46 @@ import (
 	"github.com/unifiedvoice/pkg/observability"
 )
 
+// openAISTTHandle maintains state for an active speech-to-text streaming session.
+// It buffers audio chunks and detects speech to trigger transcription.
 type openAISTTHandle struct {
-	id              string
-	buf             *bytes.Buffer
-	mu              sync.Mutex
-	startedAt       time.Time
-	sampleRate      int
-	language        string
-	hasSpeech       bool
-	silentChunks    int
-	lastChunkSpeech bool
+	id              string       // Unique stream ID
+	buf             *bytes.Buffer // Audio buffer
+	mu              sync.Mutex    // Protects buf and state
+	startedAt       time.Time     // Stream start time
+	sampleRate      int           // Audio sample rate in Hz
+	language        string        // Language code (e.g., "en", "es")
+	hasSpeech       bool          // Whether speech has been detected
+	silentChunks    int           // Count of consecutive silent chunks
+	lastChunkSpeech bool          // Whether the last chunk contained speech
 }
 
+// ID returns the unique identifier for this STT stream.
 func (h *openAISTTHandle) ID() string { return h.id }
 
+// OpenAISTTProvider implements STTStreamingProvider for OpenAI Whisper and compatible APIs.
+// It supports both cloud (api.openai.com) and local Whisper deployments.
+// Audio is buffered and transcribed when silence is detected.
 type OpenAISTTProvider struct {
 	apiKey  string
 	baseURL string
 	model   string
 	client  *http.Client
 	logger  *zap.Logger
-	counter atomic.Int64
+	counter atomic.Int64 // For generating unique stream IDs
 }
 
+// NewOpenAISTTProvider creates a new OpenAI Whisper STT provider.
+// If baseURL is empty, defaults to "https://api.openai.com".
+// If model is empty, defaults to "whisper-1".
+// apiKey can be empty for local services.
+//
+// Example:
+//
+//	// Cloud Whisper
+//	provider := NewOpenAISTTProvider("sk-...", "https://api.openai.com", "whisper-1")
+//	// Local Whisper
+//	provider := NewOpenAISTTProvider("", "http://localhost:8000", "whisper-1")
 func NewOpenAISTTProvider(apiKey, baseURL, model string) STTStreamingProvider {
 	if baseURL == "" {
 		baseURL = "https://api.openai.com"
@@ -58,6 +75,8 @@ func NewOpenAISTTProvider(apiKey, baseURL, model string) STTStreamingProvider {
 	}
 }
 
+// StartStream initializes a new speech-to-text streaming session with language and sample rate.
+// Returns a handle to be used with SendAudio and EndStream.
 func (p *OpenAISTTProvider) StartStream(_ context.Context, language string, sampleRate int) (STTStreamHandle, error) {
 	id := fmt.Sprintf("stt-%d", p.counter.Add(1))
 	return &openAISTTHandle{
@@ -69,6 +88,9 @@ func (p *OpenAISTTProvider) StartStream(_ context.Context, language string, samp
 	}, nil
 }
 
+// SendAudio processes an audio chunk and returns partial/final transcription results.
+// Returns partial when speech is detected, final when silence threshold is reached or buffer is full.
+// Uses speech detection (RMS-based) and silence threshold of 15 chunks to trigger transcription.
 func (p *OpenAISTTProvider) SendAudio(ctx context.Context, handle STTStreamHandle, chunk []byte) (*STTPartialResult, *STTFinalResult, error) {
 	h, ok := handle.(*openAISTTHandle)
 	if !ok {
@@ -122,6 +144,8 @@ func (p *OpenAISTTProvider) SendAudio(ctx context.Context, handle STTStreamHandl
 	return nil, nil, nil
 }
 
+// detectSpeech determines if audio chunk contains speech using RMS (root mean square) energy.
+// Returns true if RMS > 500000, indicating speech-like audio.
 func detectSpeech(chunk []byte) bool {
 	if len(chunk) < 2 {
 		return false
@@ -136,6 +160,8 @@ func detectSpeech(chunk []byte) bool {
 	return rms > 500000
 }
 
+// EndStream finalizes the stream and returns any remaining buffered audio as a transcription.
+// Call this when you have no more audio to send.
 func (p *OpenAISTTProvider) EndStream(ctx context.Context, handle STTStreamHandle) (*STTFinalResult, error) {
 	h, ok := handle.(*openAISTTHandle)
 	if !ok {
@@ -159,6 +185,7 @@ func (p *OpenAISTTProvider) EndStream(ctx context.Context, handle STTStreamHandl
 	return result, nil
 }
 
+// Close releases resources associated with the stream handle.
 func (p *OpenAISTTProvider) Close(handle STTStreamHandle) error {
 	h, ok := handle.(*openAISTTHandle)
 	if !ok {
@@ -170,6 +197,8 @@ func (p *OpenAISTTProvider) Close(handle STTStreamHandle) error {
 	return nil
 }
 
+// transcribe sends audio to the Whisper API and returns the transcribed text.
+// Converts PCM to WAV format before sending.
 func (p *OpenAISTTProvider) transcribe(ctx context.Context, audioData []byte, language string) (*STTFinalResult, error) {
 	wavData := pcmToWAV(audioData, 16000, 1, 16)
 
@@ -226,6 +255,7 @@ func (p *OpenAISTTProvider) transcribe(ctx context.Context, audioData []byte, la
 	}, nil
 }
 
+// pcmToWAV converts raw PCM audio data to WAV format with the given parameters.
 func pcmToWAV(pcm []byte, sampleRate, channels, bitsPerSample int) []byte {
 	dataSize := len(pcm)
 	byteRate := sampleRate * channels * bitsPerSample / 8

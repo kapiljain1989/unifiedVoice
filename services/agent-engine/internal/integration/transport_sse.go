@@ -11,6 +11,21 @@ import (
 	"time"
 )
 
+// SSETransport implements the Transport interface for MCP using Server-Sent Events (SSE).
+//
+// It establishes a bidirectional connection using an SSE stream for receiving messages
+// and HTTP POST for sending. The server provides the send endpoint via the first SSE event.
+//
+// Example usage:
+//
+//	transport, err := NewSSETransport("https://mcp.example.com/api/mcp")
+//	if err != nil {
+//		return err
+//	}
+//	client := NewMCPClient(transport, "sse://mcp.example.com")
+//	if err := client.Initialize(ctx); err != nil {
+//		return err
+//	}
 type SSETransport struct {
 	baseURL    string
 	httpClient *http.Client
@@ -20,6 +35,13 @@ type SSETransport struct {
 	mu         sync.Mutex
 }
 
+// NewSSETransport creates a new SSE transport for MCP.
+//
+// It connects to baseURL+"/sse" and waits for the first event to determine
+// the send endpoint. If no event is received within 10 seconds, an error is returned.
+//
+// The HTTP client has no timeout to allow long-lived SSE connections.
+// The transport spawns a background goroutine to read SSE events.
 func NewSSETransport(baseURL string) (*SSETransport, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 
@@ -66,6 +88,8 @@ func NewSSETransport(baseURL string) (*SSETransport, error) {
 	return t, nil
 }
 
+// readSSE is a background goroutine that parses Server-Sent Events from the response stream.
+// It extracts the "data: " lines and sends them to the event channel.
 func (t *SSETransport) readSSE(ctx context.Context, resp *http.Response) {
 	defer resp.Body.Close()
 	scanner := bufio.NewScanner(resp.Body)
@@ -89,6 +113,10 @@ func (t *SSETransport) readSSE(ctx context.Context, resp *http.Response) {
 	}
 }
 
+// Send sends a JSON-RPC message to the send endpoint via HTTP POST.
+//
+// The send endpoint is provided by the server via the first SSE event.
+// Returns an error if the endpoint has not been established or the HTTP request fails.
 func (t *SSETransport) Send(ctx context.Context, msg []byte) error {
 	t.mu.Lock()
 	url := t.sendURL
@@ -117,6 +145,10 @@ func (t *SSETransport) Send(ctx context.Context, msg []byte) error {
 	return nil
 }
 
+// Receive waits for a message from the SSE stream.
+//
+// Blocks until a message is available or the context is cancelled.
+// Returns an error if the SSE connection is closed.
 func (t *SSETransport) Receive(ctx context.Context) ([]byte, error) {
 	select {
 	case msg, ok := <-t.eventCh:
@@ -129,6 +161,7 @@ func (t *SSETransport) Receive(ctx context.Context) ([]byte, error) {
 	}
 }
 
+// Close cancels the context, which stops the SSE reader goroutine and closes the connection.
 func (t *SSETransport) Close() error {
 	t.cancel()
 	return nil

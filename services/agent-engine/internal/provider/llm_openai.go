@@ -16,6 +16,9 @@ import (
 	"github.com/unifiedvoice/pkg/observability"
 )
 
+// OpenAILLMProvider implements LLMStreamingProvider for OpenAI-compatible APIs.
+// It supports gpt-4, gpt-4-turbo, gpt-3.5-turbo and other OpenAI models,
+// as well as Anthropic's OpenAI-compatible endpoint.
 type OpenAILLMProvider struct {
 	apiKey  string
 	baseURL string
@@ -23,6 +26,13 @@ type OpenAILLMProvider struct {
 	logger  *zap.Logger
 }
 
+// NewOpenAILLMProvider creates a new OpenAI-compatible LLM provider.
+// If baseURL is empty, defaults to "https://api.openai.com".
+// apiKey can be empty for authenticated local services.
+//
+// Example:
+//
+//	provider := NewOpenAILLMProvider("sk-...", "https://api.openai.com")
 func NewOpenAILLMProvider(apiKey, baseURL string) LLMStreamingProvider {
 	if baseURL == "" {
 		baseURL = "https://api.openai.com"
@@ -83,6 +93,9 @@ type openAIFunctionDelta struct {
 	Arguments string `json:"arguments,omitempty"`
 }
 
+// StreamCompletion sends a streaming completion request to the OpenAI API and returns a channel of LLMChunks.
+// Supports tool (function) calling and includes token usage in the final chunk.
+// The returned channel is closed after LLMChunkDone or LLMChunkError is sent.
 func (p *OpenAILLMProvider) StreamCompletion(ctx context.Context, messages []LLMMessage, tools []LLMToolDefinition, config LLMConfig) (<-chan LLMChunk, error) {
 	chatMessages := make([]openAIChatMessage, len(messages))
 	for i, m := range messages {
@@ -136,6 +149,8 @@ func (p *OpenAILLMProvider) StreamCompletion(ctx context.Context, messages []LLM
 	return out, nil
 }
 
+// readSSE parses Server-Sent Events from the OpenAI streaming response and sends LLMChunks.
+// Handles text deltas, tool calls, and token usage statistics.
 func (p *OpenAILLMProvider) readSSE(ctx context.Context, body io.ReadCloser, out chan<- LLMChunk) {
 	defer close(out)
 	defer body.Close()

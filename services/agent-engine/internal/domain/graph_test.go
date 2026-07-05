@@ -24,7 +24,7 @@ func TestValidate_ValidGraph(t *testing.T) {
 	}
 }
 
-func TestValidate_MissingVoiceTrigger(t *testing.T) {
+func TestValidate_MissingTrigger(t *testing.T) {
 	g := GraphDefinition{
 		Nodes: []GraphNode{
 			{ID: "n1", Type: NodeSTT},
@@ -35,16 +35,16 @@ func TestValidate_MissingVoiceTrigger(t *testing.T) {
 	errs := g.Validate()
 	found := false
 	for _, e := range errs {
-		if e.Message == "graph must have at least one Voice Trigger node" {
+		if e.Message == "graph must have at least one trigger node (Start, Voice Trigger, SIP Gateway, or Text)" {
 			found = true
 		}
 	}
 	if !found {
-		t.Error("expected missing Voice Trigger error")
+		t.Errorf("expected missing trigger error, got %v", errs)
 	}
 }
 
-func TestValidate_MultipleVoiceTriggers(t *testing.T) {
+func TestValidate_MultipleTriggers(t *testing.T) {
 	g := GraphDefinition{
 		Nodes: []GraphNode{
 			{ID: "n1", Type: NodeVoiceTrigger},
@@ -57,12 +57,12 @@ func TestValidate_MultipleVoiceTriggers(t *testing.T) {
 	errs := g.Validate()
 	found := false
 	for _, e := range errs {
-		if e.Message == "graph must have exactly one Voice Trigger node" {
+		if e.Message == "graph must have exactly one trigger node" {
 			found = true
 		}
 	}
 	if !found {
-		t.Error("expected exactly-one Voice Trigger error")
+		t.Errorf("expected exactly-one trigger error, got %v", errs)
 	}
 }
 
@@ -83,8 +83,28 @@ func TestValidate_MissingRequiredNodes(t *testing.T) {
 	if !messages["graph must have at least one LLM Brain node"] {
 		t.Error("expected missing LLM error")
 	}
-	if !messages["graph must have at least one TTS node"] {
-		t.Error("expected missing TTS error")
+}
+
+func TestValidate_NoTTSRequired(t *testing.T) {
+	g := GraphDefinition{
+		Nodes: []GraphNode{
+			{ID: "n1", Type: NodeVoiceTrigger},
+			{ID: "n2", Type: NodeSTT},
+			{ID: "n3", Type: NodeLLMBrain},
+		},
+		Edges: []GraphEdge{
+			{ID: "e1", Source: "n1", Target: "n2", Type: EdgeAudio},
+			{ID: "e2", Source: "n2", Target: "n3", Type: EdgeText},
+		},
+	}
+	errs := g.Validate()
+	for _, e := range errs {
+		if e.Message == "graph must have at least one TTS node" {
+			t.Error("TTS should not be required")
+		}
+	}
+	if len(errs) != 0 {
+		t.Errorf("expected no errors for graph without TTS, got %v", errs)
 	}
 }
 

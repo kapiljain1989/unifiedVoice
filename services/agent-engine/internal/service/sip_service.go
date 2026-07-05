@@ -12,30 +12,46 @@ import (
 	"github.com/unifiedvoice/services/agent-engine/internal/repository"
 )
 
+// SIPService manages inbound phone number routing to agents.
+// A SIP route binds a phone number to an agent and credential pair for incoming calls.
 type SIPService interface {
+	// CreateRoute creates a new inbound SIP route (phone number -> agent + credential).
+	// Phone numbers must be unique across all routes; returns an error if already assigned.
 	CreateRoute(ctx context.Context, tenantID, userID string, req CreateRouteRequest) (*domain.SIPRoute, error)
+
+	// GetRoute retrieves a SIP route by ID within a tenant.
 	GetRoute(ctx context.Context, tenantID, routeID string) (*domain.SIPRoute, error)
+
+	// GetRouteByPhone looks up a route globally by phone number (for inbound call handling).
 	GetRouteByPhone(ctx context.Context, phoneNumber string) (*domain.SIPRoute, error)
+
+	// ListRoutes returns all routes for a tenant.
 	ListRoutes(ctx context.Context, tenantID string) ([]domain.SIPRoute, error)
+
+	// UpdateRoute modifies a route's configuration (agent, credentials, activation status, etc.).
 	UpdateRoute(ctx context.Context, tenantID, routeID string, req UpdateRouteRequest) (*domain.SIPRoute, error)
+
+	// DeleteRoute removes a route, freeing the phone number for re-assignment.
 	DeleteRoute(ctx context.Context, tenantID, routeID string) error
 }
 
+// CreateRouteRequest is the payload for creating a SIP route.
 type CreateRouteRequest struct {
-	CredentialID  string `json:"credential_id" binding:"required"`
-	AgentID       string `json:"agent_id" binding:"required"`
-	PhoneNumber   string `json:"phone_number" binding:"required"`
-	Description   string `json:"description"`
-	MaxConcurrent int    `json:"max_concurrent"`
+	CredentialID  string `json:"credential_id" binding:"required"` // Telephony credential ID for SIP registration
+	AgentID       string `json:"agent_id" binding:"required"`      // Agent to execute on incoming calls
+	PhoneNumber   string `json:"phone_number" binding:"required"`  // E.164 phone number (e.g., +14155551234)
+	Description   string `json:"description"`                      // User-friendly description
+	MaxConcurrent int    `json:"max_concurrent"`                   // Max simultaneous calls on this number (default 10)
 }
 
+// UpdateRouteRequest is the payload for updating a SIP route (all fields optional).
 type UpdateRouteRequest struct {
-	CredentialID  *string `json:"credential_id,omitempty"`
-	AgentID       *string `json:"agent_id,omitempty"`
-	PhoneNumber   *string `json:"phone_number,omitempty"`
-	Description   *string `json:"description,omitempty"`
-	Active        *bool   `json:"active,omitempty"`
-	MaxConcurrent *int    `json:"max_concurrent,omitempty"`
+	CredentialID  *string `json:"credential_id,omitempty"`  // Telephony credential ID
+	AgentID       *string `json:"agent_id,omitempty"`       // Agent to execute
+	PhoneNumber   *string `json:"phone_number,omitempty"`   // Phone number (cannot conflict with other routes)
+	Description   *string `json:"description,omitempty"`    // Description
+	Active        *bool   `json:"active,omitempty"`         // Activation status (pause receiving calls)
+	MaxConcurrent *int    `json:"max_concurrent,omitempty"` // Max concurrent calls
 }
 
 type sipService struct {
@@ -43,6 +59,7 @@ type sipService struct {
 	logger    *zap.Logger
 }
 
+// NewSIPService creates a SIP service with the given repository.
 func NewSIPService(routeRepo repository.SIPRouteRepo) SIPService {
 	return &sipService{
 		routeRepo: routeRepo,

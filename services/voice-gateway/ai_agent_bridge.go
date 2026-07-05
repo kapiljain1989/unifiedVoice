@@ -31,20 +31,25 @@ type AIAgentBridge struct {
 	sessionID   string
 	wsConn      *websocket.Conn
 	rtpListener *RTPListener
+	pcmIn       <-chan []byte
 	sipSession  *siprecRTPSession
 	sipServer   *SIPServer
 	gw          *gateway
 	cancel      context.CancelFunc
 	log         *slog.Logger
 
-	mu            sync.Mutex
+	mu             sync.Mutex
 	ttsSuppressSTT bool
-	closed        bool
+	closed         bool
 
 	callerNumber string
 	calledNumber string
 	startTime    time.Time
 	transcript   []transcriptEntry
+
+	binaryFrames int
+	binaryBytes  int64
+	pcmForwarded int
 }
 
 type transcriptEntry struct {
@@ -71,13 +76,14 @@ type agentEngineEvent struct {
 
 func NewAIAgentBridge(gw *gateway, sipServer *SIPServer, callID, agentID, tenantID string,
 	rtpListener *RTPListener, sipSession *siprecRTPSession,
-	callerNumber, calledNumber string) *AIAgentBridge {
+	callerNumber, calledNumber string, pcmIn <-chan []byte) *AIAgentBridge {
 
 	return &AIAgentBridge{
 		callID:       callID,
 		agentID:      agentID,
 		tenantID:     tenantID,
 		rtpListener:  rtpListener,
+		pcmIn:        pcmIn,
 		sipSession:   sipSession,
 		sipServer:    sipServer,
 		gw:           gw,
@@ -140,25 +146,27 @@ func (b *AIAgentBridge) connectToAgentEngine(ctx context.Context) error {
 	return nil
 }
 
-// rtpToAgent reads PCM from the RTP listener and forwards to agent-engine.
-// RTP listener already decodes G.711→PCM 16kHz via ResampleG711toL16.
+// rtpToAgent reads PCM from the shared pcmIn channel (fed by sipserver's
+// ReceiveAndDecode) and forwards to agent-engine via WebSocket.
 func (b *AIAgentBridge) rtpToAgent(ctx context.Context) {
-	pcmCh := make(chan []byte, 50)
-
-	go b.rtpListener.ReceiveAndDecode(ctx, pcmCh, "caller", b.callID, nil)
-
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case pcm, ok := <-pcmCh:
+		case pcm, ok := <-b.pcmIn:
 			if !ok {
 				return
 			}
 
 			b.mu.Lock()
 			suppress := b.ttsSuppressSTT
+			b.pcmForwarded++
+			first := b.pcmForwarded == 1
 			b.mu.Unlock()
+
+			if first {
+				b.log.Info("first PCM chunk forwarded to agent-engine", "bytes", len(pcm))
+			}
 
 			if suppress {
 				continue
@@ -200,9 +208,23 @@ func (b *AIAgentBridge) agentToRTP(ctx context.Context) {
 		}
 
 		if messageType == websocket.BinaryMessage {
-			// TTS audio from agent-engine: PCM Int16 16kHz → RTP
+			b.mu.Lock()
+			b.binaryFrames++
+			b.binaryBytes += int64(len(message))
+			frameNum := b.binaryFrames
+			b.mu.Unlock()
+
+			if frameNum == 1 {
+				b.log.Info("first binary frame from agent-engine",
+					"bytes", len(message), "remote_rtp", b.rtpListener.RemoteAddrStr())
+			}
+
 			if err := b.rtpListener.SendPCM(message); err != nil {
-				b.log.Debug("rtp send", "err", err)
+				if frameNum <= 3 {
+					b.log.Warn("rtp send failed", "err", err, "frame", frameNum)
+				}
+			} else if frameNum == 1 {
+				b.log.Info("first RTP packet sent to caller")
 			}
 
 		} else if messageType == websocket.TextMessage {
@@ -308,7 +330,9 @@ func (b *AIAgentBridge) Close(reason string) {
 	transcript := b.transcript
 	b.mu.Unlock()
 
-	b.log.Info("closing AI agent bridge", "reason", reason, "duration", time.Since(b.startTime))
+	b.log.Info("closing AI agent bridge", "reason", reason, "duration", time.Since(b.startTime),
+		"binary_frames_received", b.binaryFrames, "binary_bytes", b.binaryBytes,
+		"pcm_forwarded", b.pcmForwarded)
 
 	// Send end_session to agent-engine
 	if b.wsConn != nil {

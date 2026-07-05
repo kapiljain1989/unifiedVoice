@@ -63,14 +63,27 @@ const getFeedbackStatsSQL = `
 	LEFT JOIN query_feedback f ON f.query_history_id = h.id
 	WHERE h.tenant_id = $1 AND h.credential_id = $2`
 
+// QueryHistoryRepo implements QueryHistoryRepoInterface using PostgreSQL (pgxpool).
+// It records historical database query executions and user feedback for ML model improvement.
+// Supports text-to-SQL training data extraction and feedback statistics.
+// Tables: query_history (id ULID PRIMARY KEY, tenant_id for isolation),
+// query_feedback (id ULID PRIMARY KEY, query_history_id foreign key).
 type QueryHistoryRepo struct {
 	pool *pgxpool.Pool
 }
 
+// NewQueryHistoryRepo creates a new PostgreSQL-backed query history repository.
+// Example usage in cmd/server/main.go:
+//
+//	pool, _ := pgxpool.New(ctx, dbURL)
+//	queryHistoryRepo := repository.NewQueryHistoryRepo(pool)
 func NewQueryHistoryRepo(pool *pgxpool.Pool) *QueryHistoryRepo {
 	return &QueryHistoryRepo{pool: pool}
 }
 
+// Record inserts a new query execution history entry.
+// h.ID (ULID), h.TenantID, h.CredentialID, h.GeneratedSQL, and h.Status must be set by the caller.
+// Optional fields (NaturalQuery, ErrorMessage, SavedQueryID) are stored as nullable.
 func (r *QueryHistoryRepo) Record(ctx context.Context, h *domain.QueryHistory) error {
 	var savedQueryID *string
 	if h.SavedQueryID != "" {
@@ -96,6 +109,9 @@ func (r *QueryHistoryRepo) Record(ctx context.Context, h *domain.QueryHistory) e
 	return nil
 }
 
+// GetByID retrieves a query history entry by ID within a tenant's scope.
+// Includes associated feedback (rating, comment) if present.
+// Returns nil (no error) if the entry does not exist.
 func (r *QueryHistoryRepo) GetByID(ctx context.Context, tenantID, id string) (*domain.QueryHistory, error) {
 	h, err := scanHistoryRow(r.pool.QueryRow(ctx, getQueryHistoryByIDSQL, id, tenantID))
 	if err != nil {
@@ -107,6 +123,11 @@ func (r *QueryHistoryRepo) GetByID(ctx context.Context, tenantID, id string) (*d
 	return h, nil
 }
 
+// List retrieves recent query history entries for a tenant and credential, up to a limit.
+// Results are sorted by created_at descending (newest first).
+// Includes associated feedback for each entry.
+// If limit <= 0, defaults to 50.
+// Returns empty slice (not nil) if no entries exist.
 func (r *QueryHistoryRepo) List(ctx context.Context, tenantID, credentialID string, limit int) ([]domain.QueryHistory, error) {
 	if limit <= 0 {
 		limit = 50
@@ -156,11 +177,17 @@ func (r *QueryHistoryRepo) List(ctx context.Context, tenantID, credentialID stri
 	return history, nil
 }
 
+// PositiveExample represents a natural language to SQL query pair with positive user feedback.
+// Used for text-to-SQL model fine-tuning.
 type PositiveExample struct {
-	NaturalQuery string
-	GeneratedSQL string
+	NaturalQuery string // Natural language query as input to the model
+	GeneratedSQL string // SQL query marked as correct by user feedback
 }
 
+// GetPositiveExamples retrieves successful text-to-SQL query pairs (source='text_to_sql' and rating='good')
+// for a tenant and credential, limited by count.
+// Used to extract training data for model improvement.
+// Returns empty slice if no positive examples exist.
 func (r *QueryHistoryRepo) GetPositiveExamples(ctx context.Context, tenantID, credentialID string, limit int) ([]PositiveExample, error) {
 	rows, err := r.pool.Query(ctx, getPositiveExamplesSQL, tenantID, credentialID, limit)
 	if err != nil {
@@ -179,6 +206,10 @@ func (r *QueryHistoryRepo) GetPositiveExamples(ctx context.Context, tenantID, cr
 	return examples, nil
 }
 
+// SetFeedback records or updates user feedback (good/bad rating + optional comment) on a query execution.
+// Uses upsert semantics: if feedback already exists for the query, it is updated.
+// feedbackID (ULID) must be unique and set by the caller.
+// rating should be "good" or "bad".
 func (r *QueryHistoryRepo) SetFeedback(ctx context.Context, tenantID, historyID, userID, feedbackID, rating, comment string) error {
 	_, err := r.pool.Exec(ctx, setFeedbackSQL,
 		feedbackID, historyID, tenantID, userID, rating, comment,
@@ -189,6 +220,9 @@ func (r *QueryHistoryRepo) SetFeedback(ctx context.Context, tenantID, historyID,
 	return nil
 }
 
+// GetFeedbackStats computes aggregated feedback statistics for a tenant and credential.
+// Returns total queries, rated queries, good/bad counts, text-to-SQL metrics, and accuracy rate.
+// AccuracyRate is calculated as GoodCount / RatedQueries (0 if no rated queries).
 func (r *QueryHistoryRepo) GetFeedbackStats(ctx context.Context, tenantID, credentialID string) (*domain.FeedbackStats, error) {
 	var stats domain.FeedbackStats
 	err := r.pool.QueryRow(ctx, getFeedbackStatsSQL, tenantID, credentialID).Scan(
@@ -205,6 +239,9 @@ func (r *QueryHistoryRepo) GetFeedbackStats(ctx context.Context, tenantID, crede
 	return &stats, nil
 }
 
+// scanHistoryRow unmarshals a single query history row with optional feedback.
+// Helper method shared by GetByID and List queries.
+// Handles nullable fields: natural_query, error_message, saved_query_id, feedback.
 func scanHistoryRow(row pgx.Row) (*domain.QueryHistory, error) {
 	var h domain.QueryHistory
 	var naturalQuery, errorMsg, savedQueryID *string

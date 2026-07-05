@@ -17,12 +17,15 @@ import (
 	"github.com/unifiedvoice/pkg/observability"
 )
 
+// VertexClaudeConfig holds configuration for Google Vertex AI Claude provider.
 type VertexClaudeConfig struct {
-	ProjectID string `mapstructure:"project_id"`
-	Location  string `mapstructure:"location"`
-	Model     string `mapstructure:"model"`
+	ProjectID string `mapstructure:"project_id"` // GCP project ID (required)
+	Location  string `mapstructure:"location"`   // GCP region (defaults to "us-east5")
+	Model     string `mapstructure:"model"`      // Claude model (defaults to "claude-sonnet-4-5")
 }
 
+// VertexClaudeLLMProvider implements LLMStreamingProvider for Google Vertex AI Claude models.
+// It uses service account credentials from the environment (GOOGLE_APPLICATION_CREDENTIALS).
 type VertexClaudeLLMProvider struct {
 	projectID string
 	location  string
@@ -31,6 +34,17 @@ type VertexClaudeLLMProvider struct {
 	logger    *zap.Logger
 }
 
+// NewVertexClaudeLLMProvider creates a new Vertex AI Claude provider.
+// Requires a valid GCP project ID. Location defaults to "us-east5", model to "claude-sonnet-4-5".
+// GCP credentials are loaded from GOOGLE_APPLICATION_CREDENTIALS environment variable.
+//
+// Example:
+//
+//	provider, err := NewVertexClaudeLLMProvider(VertexClaudeConfig{
+//		ProjectID: "my-gcp-project",
+//		Location:  "us-east5",
+//		Model:     "claude-sonnet-4-5",
+//	})
 func NewVertexClaudeLLMProvider(cfg VertexClaudeConfig) (LLMStreamingProvider, error) {
 	if cfg.ProjectID == "" {
 		return nil, fmt.Errorf("vertex project_id is required")
@@ -100,6 +114,10 @@ type vertexClaudeSSEEvent struct {
 	} `json:"usage,omitempty"`
 }
 
+// StreamCompletion sends a streaming completion request to Vertex AI Claude and returns a channel of LLMChunks.
+// Converts OpenAI-style messages to Anthropic/Claude format.
+// Supports tool use and includes token usage in the final chunk.
+// The returned channel is closed after LLMChunkDone or LLMChunkError is sent.
 func (p *VertexClaudeLLMProvider) StreamCompletion(ctx context.Context, messages []LLMMessage, tools []LLMToolDefinition, config LLMConfig) (<-chan LLMChunk, error) {
 	model := config.Model
 	if model == "" {
@@ -222,6 +240,7 @@ func (p *VertexClaudeLLMProvider) StreamCompletion(ctx context.Context, messages
 	return out, nil
 }
 
+// getAccessToken retrieves a GCP access token using service account credentials.
 func (p *VertexClaudeLLMProvider) getAccessToken(ctx context.Context) (string, error) {
 	creds, err := google.FindDefaultCredentials(ctx, "https://www.googleapis.com/auth/cloud-platform")
 	if err != nil {
@@ -234,6 +253,8 @@ func (p *VertexClaudeLLMProvider) getAccessToken(ctx context.Context) (string, e
 	return token.AccessToken, nil
 }
 
+// readSSE parses Server-Sent Events from Vertex AI Claude streaming response and sends LLMChunks.
+// Handles text deltas, tool use (tool_use), and token usage statistics.
 func (p *VertexClaudeLLMProvider) readSSE(ctx context.Context, body io.ReadCloser, out chan<- LLMChunk) {
 	defer close(out)
 	defer body.Close()

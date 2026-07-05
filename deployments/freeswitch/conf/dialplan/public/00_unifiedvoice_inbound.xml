@@ -1,0 +1,12 @@
+<include>
+  <!--
+    Inbound PSTN calls → route to the registered voice gateway user.
+    Match any DID and transfer to the default context where the
+    voice gateway is registered.
+  -->
+  <extension name="unifiedvoice_inbound">
+    <condition field="destination_number" expression="^(100[1-4])$">
+      <action application="transfer" data="$1 XML default"/>
+    </condition>
+  </extension>
+</include>

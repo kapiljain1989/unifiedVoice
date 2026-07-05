@@ -119,6 +119,15 @@ export interface DIDRoute {
   status: string;
 }
 
+export interface TrunkRegistration {
+  trunk_id: string;
+  name: string;
+  username: string;
+  address: string;
+  port: number;
+  status: "registered" | "inactive";
+}
+
 export interface CallRecord {
   id: string;
   call_id: string;

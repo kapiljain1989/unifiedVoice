@@ -36,14 +36,26 @@ const updateDatabaseQuerySQL = `
 const deleteDatabaseQuerySQL = `
 	DELETE FROM database_queries WHERE id = $1 AND tenant_id = $2`
 
+// DatabaseQueryRepo implements DatabaseQueryRepoInterface using PostgreSQL (pgxpool).
+// It persists saved SQL query templates that agents can execute against databases
+// via DatabaseQuery tool nodes. Queries support parameterization.
+// Table: database_queries (id ULID PRIMARY KEY, tenant_id for isolation).
 type DatabaseQueryRepo struct {
 	pool *pgxpool.Pool
 }
 
+// NewDatabaseQueryRepo creates a new PostgreSQL-backed database query repository.
+// Example usage in cmd/server/main.go:
+//
+//	pool, _ := pgxpool.New(ctx, dbURL)
+//	dbQueryRepo := repository.NewDatabaseQueryRepo(pool)
 func NewDatabaseQueryRepo(pool *pgxpool.Pool) *DatabaseQueryRepo {
 	return &DatabaseQueryRepo{pool: pool}
 }
 
+// Create inserts a new saved database query template.
+// q.ID (ULID), q.TenantID, q.CredentialID, and q.SQLTemplate must be set by the caller.
+// Parameters field stores parameterized placeholders (e.g., :param1, :param2).
 func (r *DatabaseQueryRepo) Create(ctx context.Context, q *domain.DatabaseQuery) error {
 	_, err := r.pool.Exec(ctx, createDatabaseQuerySQL,
 		q.ID, q.TenantID, q.CredentialID, q.Name, q.Description,
@@ -55,6 +67,8 @@ func (r *DatabaseQueryRepo) Create(ctx context.Context, q *domain.DatabaseQuery)
 	return nil
 }
 
+// GetByID retrieves a saved query by ID within a tenant's scope.
+// Returns nil (no error) if the query does not exist.
 func (r *DatabaseQueryRepo) GetByID(ctx context.Context, tenantID, id string) (*domain.DatabaseQuery, error) {
 	var q domain.DatabaseQuery
 	err := r.pool.QueryRow(ctx, getDatabaseQuerySQL, id, tenantID).Scan(
@@ -70,6 +84,8 @@ func (r *DatabaseQueryRepo) GetByID(ctx context.Context, tenantID, id string) (*
 	return &q, nil
 }
 
+// List retrieves all saved queries for a tenant and credential, sorted by created_at descending.
+// Returns empty slice (not nil) if no queries exist.
 func (r *DatabaseQueryRepo) List(ctx context.Context, tenantID, credentialID string) ([]domain.DatabaseQuery, error) {
 	rows, err := r.pool.Query(ctx, listDatabaseQueriesSQL, tenantID, credentialID)
 	if err != nil {
@@ -94,6 +110,8 @@ func (r *DatabaseQueryRepo) List(ctx context.Context, tenantID, credentialID str
 	return queries, nil
 }
 
+// Update modifies an existing database query by ID and TenantID.
+// Updates name, description, sql_template, and parameters.
 func (r *DatabaseQueryRepo) Update(ctx context.Context, q *domain.DatabaseQuery) error {
 	_, err := r.pool.Exec(ctx, updateDatabaseQuerySQL,
 		q.Name, q.Description, q.SQLTemplate, q.Parameters,
@@ -105,6 +123,7 @@ func (r *DatabaseQueryRepo) Update(ctx context.Context, q *domain.DatabaseQuery)
 	return nil
 }
 
+// Delete removes a database query from a tenant's scope by ID and TenantID.
 func (r *DatabaseQueryRepo) Delete(ctx context.Context, tenantID, id string) error {
 	_, err := r.pool.Exec(ctx, deleteDatabaseQuerySQL, id, tenantID)
 	if err != nil {

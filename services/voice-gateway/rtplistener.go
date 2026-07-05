@@ -174,7 +174,7 @@ func (r *RTPListener) SendPCM(pcm16k []byte) error {
 	// Build RTP packet
 	r.sendMu.Lock()
 	r.sendSeq++
-	r.sendTS += 160 // 20ms at 8kHz = 160 samples
+	r.sendTS += uint32(len(ulaw))
 	pkt := rtp.Packet{
 		Header: rtp.Header{
 			Version:        2,

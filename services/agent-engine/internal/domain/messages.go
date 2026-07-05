@@ -1,100 +1,300 @@
 package domain
 
+// InboundMessage is the base type for WebSocket messages sent from the client to the agent engine.
+// The Type field determines how the message is routed and deserialized into a specific message type.
 type InboundMessage struct {
+	// Type indicates the message category (e.g., "control_end_session", "control_pause_audio").
 	Type string `json:"type"`
 }
 
+// ControlEndSession signals the agent to terminate the session.
+// Sent by the client to gracefully end the conversation.
+//
+// Example JSON:
+//
+//	{"type": "control_end_session"}
 type ControlEndSession struct {
+	// Type identifies this message as a session termination command.
 	Type string `json:"type"`
 }
 
+// ControlPauseAudio signals the agent to pause audio output.
+// The agent will pause speaking but remain in the session.
+//
+// Example JSON:
+//
+//	{"type": "control_pause_audio"}
 type ControlPauseAudio struct {
+	// Type identifies this message as an audio pause command.
 	Type string `json:"type"`
 }
 
+// ControlResumeAudio signals the agent to resume audio output after a pause.
+// The agent will continue speaking from where it left off.
+//
+// Example JSON:
+//
+//	{"type": "control_resume_audio"}
 type ControlResumeAudio struct {
+	// Type identifies this message as an audio resume command.
 	Type string `json:"type"`
 }
 
+// ControlUpdateVars updates session variables during an active session.
+// Allows the client to inject or modify variables that the agent can use.
+//
+// Example JSON:
+//
+//	{
+//	  "type": "control_update_vars",
+//	  "variables": {
+//	    "user_name": "Alice",
+//	    "user_account_id": "12345"
+//	  }
+//	}
 type ControlUpdateVars struct {
-	Type      string                 `json:"type"`
+	// Type identifies this message as a variable update command.
+	Type string `json:"type"`
+	// Variables is a map of variable names to their new values.
 	Variables map[string]interface{} `json:"variables"`
 }
 
+// OutSessionStarted announces the start of a new agent session.
+// Sent by the agent to the client when a session is successfully established.
+//
+// Example JSON:
+//
+//	{
+//	  "type": "out_session_started",
+//	  "session_id": "session_abc123",
+//	  "agent_name": "Support Agent",
+//	  "version": 2
+//	}
 type OutSessionStarted struct {
-	Type      string `json:"type"`
+	// Type identifies this message as a session start notification.
+	Type string `json:"type"`
+	// SessionID is the unique identifier for this session.
 	SessionID string `json:"session_id"`
+	// AgentName is the name of the agent.
 	AgentName string `json:"agent_name"`
-	Version   int    `json:"version"`
+	// Version is the deployed version of the agent.
+	Version int `json:"version"`
 }
 
+// OutSessionRecovered announces that a disconnected session has been recovered.
+// Sent when the client reconnects and the session is restored.
+//
+// Example JSON:
+//
+//	{
+//	  "type": "out_session_recovered",
+//	  "last_turn": 3
+//	}
 type OutSessionRecovered struct {
-	Type     string `json:"type"`
-	LastTurn int    `json:"last_turn"`
+	// Type identifies this message as a session recovery notification.
+	Type string `json:"type"`
+	// LastTurn is the turn number of the last completed interaction.
+	LastTurn int `json:"last_turn"`
 }
 
+// OutSessionExpired announces that the session has expired and is no longer available.
+// Sent when the session exceeds idle timeout or maximum duration.
+//
+// Example JSON:
+//
+//	{"type": "out_session_expired"}
 type OutSessionExpired struct {
+	// Type identifies this message as a session expiration notification.
 	Type string `json:"type"`
 }
 
+// OutPartialSTT delivers interim speech-to-text results during user input.
+// Sent as the user is speaking, before final transcription is complete.
+//
+// Example JSON:
+//
+//	{
+//	  "type": "out_partial_stt",
+//	  "text": "Can I book an appointment for"
+//	}
 type OutPartialSTT struct {
+	// Type identifies this message as a partial STT result.
 	Type string `json:"type"`
+	// Text is the interim transcribed text.
 	Text string `json:"text"`
 }
 
+// OutFinalSTT delivers the final, confirmed speech-to-text result.
+// Sent when the STT engine finishes processing the user's utterance.
+//
+// Example JSON:
+//
+//	{
+//	  "type": "out_final_stt",
+//	  "text": "Can I book an appointment for tomorrow?"
+//	}
 type OutFinalSTT struct {
+	// Type identifies this message as a final STT result.
 	Type string `json:"type"`
+	// Text is the final, confirmed transcribed text.
 	Text string `json:"text"`
 }
 
+// OutLLMToken delivers individual tokens from the LLM as they are generated.
+// Sent for streaming LLM responses to enable real-time display to the client.
+//
+// Example JSON:
+//
+//	{
+//	  "type": "out_llm_token",
+//	  "token": "Sure,"
+//	}
 type OutLLMToken struct {
-	Type  string `json:"type"`
+	// Type identifies this message as an LLM token.
+	Type string `json:"type"`
+	// Token is a single token generated by the LLM.
 	Token string `json:"token"`
 }
 
+// OutToolCallStart announces the beginning of a tool call invocation.
+// Sent when the LLM decides to use an external tool.
+//
+// Example JSON:
+//
+//	{
+//	  "type": "out_tool_call_start",
+//	  "tool_name": "schedule_appointment",
+//	  "call_id": "tool_call_001"
+//	}
 type OutToolCallStart struct {
-	Type     string `json:"type"`
+	// Type identifies this message as a tool call start notification.
+	Type string `json:"type"`
+	// ToolName is the name of the tool being invoked.
 	ToolName string `json:"tool_name"`
-	CallID   string `json:"call_id"`
+	// CallID is a unique identifier for this tool call.
+	CallID string `json:"call_id"`
 }
 
+// OutToolCallEnd announces the completion of a tool call.
+// Sent when the tool returns a result (success or failure).
+//
+// Example JSON:
+//
+//	{
+//	  "type": "out_tool_call_end",
+//	  "call_id": "tool_call_001",
+//	  "duration_ms": 1250,
+//	  "status": "success"
+//	}
 type OutToolCallEnd struct {
-	Type       string `json:"type"`
-	CallID     string `json:"call_id"`
-	DurationMs int    `json:"duration_ms"`
-	Status     string `json:"status"`
+	// Type identifies this message as a tool call end notification.
+	Type string `json:"type"`
+	// CallID matches the CallID from the corresponding OutToolCallStart.
+	CallID string `json:"call_id"`
+	// DurationMs is the execution time of the tool call in milliseconds.
+	DurationMs int `json:"duration_ms"`
+	// Status indicates the result (e.g., "success", "error", "timeout").
+	Status string `json:"status"`
 }
 
+// OutTTSStart announces the beginning of text-to-speech generation.
+// Sent when the TTS engine starts processing the agent's response.
+//
+// Example JSON:
+//
+//	{"type": "out_tts_start"}
 type OutTTSStart struct {
+	// Type identifies this message as a TTS start notification.
 	Type string `json:"type"`
 }
 
+// OutTTSEnd announces the completion of text-to-speech generation.
+// Sent when the TTS engine finishes and the audio is ready for playback.
+//
+// Example JSON:
+//
+//	{"type": "out_tts_end"}
 type OutTTSEnd struct {
+	// Type identifies this message as a TTS end notification.
 	Type string `json:"type"`
 }
 
+// OutTTSStop announces that TTS output has been interrupted.
+// Sent when the user interrupts the agent's speech, canceling TTS playback.
+//
+// Example JSON:
+//
+//	{"type": "out_tts_stop"}
 type OutTTSStop struct {
+	// Type identifies this message as a TTS stop notification.
 	Type string `json:"type"`
 }
 
+// OutTraceEvent provides detailed execution tracing information.
+// Sent for each node execution event, enabling debugging and performance monitoring.
+//
+// Example JSON:
+//
+//	{
+//	  "type": "out_trace_event",
+//	  "node_id": "llm_1",
+//	  "node_type": "llmBrain",
+//	  "event": "started",
+//	  "duration_ms": null,
+//	  "timestamp": 1688486400000
+//	}
 type OutTraceEvent struct {
-	Type       string `json:"type"`
-	NodeID     string `json:"node_id"`
-	NodeType   string `json:"node_type"`
-	Event      string `json:"event"`
-	DurationMs *int   `json:"duration_ms,omitempty"`
-	Timestamp  int64  `json:"timestamp"`
+	// Type identifies this message as a trace event.
+	Type string `json:"type"`
+	// NodeID is the ID of the node being traced.
+	NodeID string `json:"node_id"`
+	// NodeType is the type of the node (e.g., "stt", "llmBrain", "tts").
+	NodeType string `json:"node_type"`
+	// Event describes the trace event (e.g., "started", "completed", "error").
+	Event string `json:"event"`
+	// DurationMs is the execution duration in milliseconds (nil until completion).
+	DurationMs *int `json:"duration_ms,omitempty"`
+	// Timestamp is the Unix millisecond timestamp of the event.
+	Timestamp int64 `json:"timestamp"`
 }
 
+// OutSessionEnd announces the termination of an agent session.
+// Sent when the conversation is finished, including session statistics.
+//
+// Example JSON:
+//
+//	{
+//	  "type": "out_session_end",
+//	  "turn_count": 5,
+//	  "duration_ms": 45000,
+//	  "end_reason": "agent_hangup"
+//	}
 type OutSessionEnd struct {
-	Type       string `json:"type"`
-	TurnCount  int    `json:"turn_count"`
-	DurationMs int64  `json:"duration_ms"`
-	EndReason  string `json:"end_reason"`
+	// Type identifies this message as a session end notification.
+	Type string `json:"type"`
+	// TurnCount is the total number of user/agent interaction turns.
+	TurnCount int `json:"turn_count"`
+	// DurationMs is the total session duration in milliseconds.
+	DurationMs int64 `json:"duration_ms"`
+	// EndReason indicates why the session ended (e.g., "user_hangup", "idle_timeout", "error").
+	EndReason string `json:"end_reason"`
 }
 
+// OutError communicates an error condition to the client.
+// Sent when an unrecoverable error occurs during session execution.
+//
+// Example JSON:
+//
+//	{
+//	  "type": "out_error",
+//	  "code": "INVALID_AUDIO",
+//	  "message": "Failed to process audio input"
+//	}
 type OutError struct {
-	Type    string `json:"type"`
-	Code    string `json:"code"`
+	// Type identifies this message as an error notification.
+	Type string `json:"type"`
+	// Code is a machine-readable error code (e.g., "INVALID_AUDIO", "LLM_ERROR").
+	Code string `json:"code"`
+	// Message is a human-readable error description.
 	Message string `json:"message"`
 }

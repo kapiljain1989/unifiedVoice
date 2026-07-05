@@ -55,14 +55,28 @@ const findActiveSessionsSQL = `
 	FROM agent_sessions
 	WHERE status IN ('connecting', 'active')`
 
+// PostgresSessionRepo implements SessionRepo using PostgreSQL (pgxpool).
+// It persists agent session data, including conversation turns, metrics, and analytics.
+// Sessions represent individual user interactions with an agent.
+// Tables: agent_sessions (session_id ULID PRIMARY KEY, tenant_id for isolation),
+// agent_session_turns (turn_id ULID PRIMARY KEY, session_id foreign key).
 type PostgresSessionRepo struct {
 	pool *pgxpool.Pool
 }
 
+// NewPostgresSessionRepo creates a new PostgreSQL-backed session repository.
+// Example usage in cmd/server/main.go:
+//
+//	pool, _ := pgxpool.New(ctx, dbURL)
+//	sessionRepo := repository.NewPostgresSessionRepo(pool)
 func NewPostgresSessionRepo(pool *pgxpool.Pool) *PostgresSessionRepo {
 	return &PostgresSessionRepo{pool: pool}
 }
 
+// Create inserts a new agent session record.
+// Serializes ClientInfo as JSONB.
+// session.SessionID (ULID), session.TenantID, session.AgentID, and session.AgentVersion
+// must be set by the caller.
 func (r *PostgresSessionRepo) Create(ctx context.Context, session *domain.AgentSession) error {
 	clientInfoJSON, err := json.Marshal(session.ClientInfo)
 	if err != nil {
@@ -79,6 +93,9 @@ func (r *PostgresSessionRepo) Create(ctx context.Context, session *domain.AgentS
 	return nil
 }
 
+// Update modifies an existing session record by SessionID.
+// Updates status, end_reason, turn_count, metrics (duration, latency, tokens, etc.),
+// error_message, and ended_at timestamp.
 func (r *PostgresSessionRepo) Update(ctx context.Context, session *domain.AgentSession) error {
 	_, err := r.pool.Exec(ctx, updateSessionSQL,
 		session.Status, session.EndReason, session.TurnCount, session.TotalDurationMs,
@@ -92,10 +109,17 @@ func (r *PostgresSessionRepo) Update(ctx context.Context, session *domain.AgentS
 	return nil
 }
 
+// GetByID retrieves a session by its unique ID (globally scoped, no tenant check).
+// Returns nil (no error) if the session does not exist.
+// Deserializes ClientInfo from JSONB.
 func (r *PostgresSessionRepo) GetByID(ctx context.Context, sessionID string) (*domain.AgentSession, error) {
 	return r.scanSession(r.pool.QueryRow(ctx, getSessionSQL, sessionID))
 }
 
+// ListByAgent retrieves paginated sessions for an agent with optional filtering and sorting.
+// Supports filtering by status.
+// Returns (sessions slice, total count, error).
+// If PageSize <= 0, defaults to 20; if Page <= 0, defaults to 1.
 func (r *PostgresSessionRepo) ListByAgent(ctx context.Context, agentID string, filter SessionFilter) ([]domain.AgentSession, int, error) {
 	countQuery := "SELECT COUNT(*) FROM agent_sessions WHERE agent_id = $1"
 	args := []interface{}{agentID}
@@ -170,6 +194,9 @@ func (r *PostgresSessionRepo) ListByAgent(ctx context.Context, agentID string, f
 	return sessions, total, nil
 }
 
+// GetTurnsBySession retrieves all conversation turns for a session in turn_number order.
+// Returns empty slice if no turns exist.
+// Deserializes ToolCalls from JSONB.
 func (r *PostgresSessionRepo) GetTurnsBySession(ctx context.Context, sessionID string) ([]domain.SessionTurn, error) {
 	rows, err := r.pool.Query(ctx, getTurnsBySessionSQL, sessionID)
 	if err != nil {
@@ -201,6 +228,9 @@ func (r *PostgresSessionRepo) GetTurnsBySession(ctx context.Context, sessionID s
 	return turns, nil
 }
 
+// BulkInsertTurns performs a batch insert of multiple conversation turns for efficiency.
+// Uses pgx.Batch to insert all turns in a single round-trip.
+// Serializes ToolCalls as JSONB for each turn.
 func (r *PostgresSessionRepo) BulkInsertTurns(ctx context.Context, turns []domain.SessionTurn) error {
 	batch := &pgx.Batch{}
 	for _, t := range turns {
@@ -225,6 +255,9 @@ func (r *PostgresSessionRepo) BulkInsertTurns(ctx context.Context, turns []domai
 	return nil
 }
 
+// FindActiveSessions retrieves all sessions with status 'connecting' or 'active'.
+// Used to recover and reconnect sessions after a pod restart.
+// Returns empty slice if no active sessions exist.
 func (r *PostgresSessionRepo) FindActiveSessions(ctx context.Context) ([]domain.AgentSession, error) {
 	rows, err := r.pool.Query(ctx, findActiveSessionsSQL)
 	if err != nil {
@@ -244,6 +277,10 @@ func (r *PostgresSessionRepo) FindActiveSessions(ctx context.Context) ([]domain.
 	return sessions, nil
 }
 
+// GetAnalytics computes session-level analytics for an agent within a time range.
+// Calculates: total sessions, active sessions, average duration/latency, error rate,
+// total turns, average turns per session, and sessions grouped by day.
+// from and to are ISO 8601 timestamps (e.g., "2024-01-01T00:00:00Z").
 func (r *PostgresSessionRepo) GetAnalytics(ctx context.Context, agentID string, from, to string) (*domain.AgentAnalytics, error) {
 	analytics := &domain.AgentAnalytics{}
 
@@ -302,6 +339,8 @@ func (r *PostgresSessionRepo) GetAnalytics(ctx context.Context, agentID string, 
 	return analytics, nil
 }
 
+// scanSession unmarshals a single session row from a pgx.Row.
+// Helper method shared by single-row queries.
 func (r *PostgresSessionRepo) scanSession(row pgx.Row) (*domain.AgentSession, error) {
 	var s domain.AgentSession
 	var clientInfoJSON []byte
@@ -326,6 +365,8 @@ func (r *PostgresSessionRepo) scanSession(row pgx.Row) (*domain.AgentSession, er
 	return &s, nil
 }
 
+// scanSessionRow unmarshals a single session row from pgx.Rows.
+// Helper method shared by multi-row queries.
 func (r *PostgresSessionRepo) scanSessionRow(rows pgx.Rows) (*domain.AgentSession, error) {
 	var s domain.AgentSession
 	var clientInfoJSON []byte

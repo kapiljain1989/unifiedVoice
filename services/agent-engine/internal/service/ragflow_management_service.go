@@ -12,23 +12,29 @@ import (
 	"github.com/unifiedvoice/services/agent-engine/internal/integration"
 )
 
+// RAGFlowManagementService manages knowledge base operations on RAGFlow: datasets, documents, chat assistants, and chunks.
+// All methods are tenant-aware and credential-gated (each tenant has their own RAGFlow credentials).
 type RAGFlowManagementService interface {
+	// Dataset management
 	CreateDataset(ctx context.Context, tenantID, credentialID string, req integration.CreateDatasetRequest) (*integration.DatasetDetail, error)
 	ListDatasets(ctx context.Context, tenantID, credentialID string) ([]integration.DatasetDetail, error)
 	UpdateDataset(ctx context.Context, tenantID, credentialID, datasetID string, req integration.UpdateDatasetRequest) (*integration.DatasetDetail, error)
 	DeleteDatasets(ctx context.Context, tenantID, credentialID string, ids []string) error
 
+	// Document management
 	UploadDocuments(ctx context.Context, tenantID, credentialID, datasetID string, files []integration.UploadFile) ([]integration.Document, error)
 	ListDocuments(ctx context.Context, tenantID, credentialID, datasetID string) ([]integration.Document, error)
 	DeleteDocuments(ctx context.Context, tenantID, credentialID, datasetID string, docIDs []string) error
 	StartParsing(ctx context.Context, tenantID, credentialID, datasetID string, docIDs []string) error
 	StopParsing(ctx context.Context, tenantID, credentialID, datasetID string, docIDs []string) error
 
+	// Chat assistant management
 	CreateChat(ctx context.Context, tenantID, credentialID string, req integration.CreateChatRequest) (*integration.ChatAssistant, error)
 	ListChats(ctx context.Context, tenantID, credentialID string) ([]integration.ChatAssistant, error)
 	UpdateChat(ctx context.Context, tenantID, credentialID, chatID string, req integration.UpdateChatRequest) (*integration.ChatAssistant, error)
 	DeleteChats(ctx context.Context, tenantID, credentialID string, ids []string) error
 
+	// Chunk management (fine-grained document content)
 	GetDatasetFields(ctx context.Context, tenantID, credentialID, datasetID string) ([]string, error)
 	ListChunks(ctx context.Context, tenantID, credentialID, datasetID, docID string) ([]integration.Chunk, error)
 	AddChunk(ctx context.Context, tenantID, credentialID, datasetID, docID, content string) (*integration.Chunk, error)
@@ -41,6 +47,8 @@ type ragflowManagementService struct {
 	logger  *zap.Logger
 }
 
+// NewRAGFlowManagementService creates a RAGFlow management service.
+// credSvc resolves RAGFlow credentials from encrypted storage.
 func NewRAGFlowManagementService(credSvc CredentialService) RAGFlowManagementService {
 	return &ragflowManagementService{
 		credSvc: credSvc,
@@ -48,6 +56,8 @@ func NewRAGFlowManagementService(credSvc CredentialService) RAGFlowManagementSer
 	}
 }
 
+// resolveClient creates a RAGFlow API client from a stored credential.
+// Validates that the credential is actually a RAGFlow credential (not another type).
 func (s *ragflowManagementService) resolveClient(ctx context.Context, tenantID, credentialID string) (*integration.RAGFlowClient, error) {
 	cred, decrypted, err := s.credSvc.GetDecrypted(ctx, tenantID, credentialID)
 	if err != nil {
@@ -176,6 +186,9 @@ func (s *ragflowManagementService) DeleteChats(ctx context.Context, tenantID, cr
 	return client.DeleteChats(ctx, ids)
 }
 
+// GetDatasetFields extracts field names from the first chunk of the first document.
+// Supports YAML key-value format, pipe-delimited markdown tables, and CSV headers.
+// Used by the UI to enable output field mapping when creating RAG nodes.
 func (s *ragflowManagementService) GetDatasetFields(ctx context.Context, tenantID, credentialID, datasetID string) ([]string, error) {
 	client, err := s.resolveClient(ctx, tenantID, credentialID)
 	if err != nil {
@@ -202,6 +215,7 @@ func (s *ragflowManagementService) GetDatasetFields(ctx context.Context, tenantI
 	return extractFieldNames(chunks[0].Content), nil
 }
 
+// extractFieldNames parses field names from RAG chunk content in YAML, markdown table, or CSV format.
 func extractFieldNames(content string) []string {
 	var fields []string
 	lines := strings.Split(strings.TrimSpace(content), "\n")

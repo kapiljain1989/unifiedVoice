@@ -40,14 +40,27 @@ const updateCredentialSQL = `
 const deleteCredentialSQL = `
 	DELETE FROM agent_credentials WHERE credential_id = $1 AND tenant_id = $2`
 
+// PostgresCredentialRepo implements CredentialRepo using PostgreSQL (pgxpool).
+// It persists third-party credentials (API keys, database connection strings, etc.)
+// that agents use to access external services. Credentials are encrypted at rest
+// and tenant-scoped.
+// Table: agent_credentials (credential_id ULID PRIMARY KEY, tenant_id for isolation).
 type PostgresCredentialRepo struct {
 	pool *pgxpool.Pool
 }
 
+// NewPostgresCredentialRepo creates a new PostgreSQL-backed credential repository.
+// Example usage in cmd/server/main.go:
+//
+//	pool, _ := pgxpool.New(ctx, dbURL)
+//	credentialRepo := repository.NewPostgresCredentialRepo(pool)
 func NewPostgresCredentialRepo(pool *pgxpool.Pool) *PostgresCredentialRepo {
 	return &PostgresCredentialRepo{pool: pool}
 }
 
+// Create inserts a new credential record for a tenant.
+// Serializes ConnectionConfig as JSONB.
+// cred.CredentialID (ULID), cred.TenantID, and cred.EncryptedData must be set by the caller.
 func (r *PostgresCredentialRepo) Create(ctx context.Context, cred *domain.AgentCredential) error {
 	connConfigJSON, err := json.Marshal(cred.ConnectionConfig)
 	if err != nil {
@@ -64,6 +77,9 @@ func (r *PostgresCredentialRepo) Create(ctx context.Context, cred *domain.AgentC
 	return nil
 }
 
+// GetByID retrieves a credential by ID within a tenant's scope.
+// Returns nil (no error) if the credential does not exist.
+// Deserializes ConnectionConfig from JSONB.
 func (r *PostgresCredentialRepo) GetByID(ctx context.Context, tenantID, credentialID string) (*domain.AgentCredential, error) {
 	var c domain.AgentCredential
 	var connConfigJSON []byte
@@ -87,6 +103,8 @@ func (r *PostgresCredentialRepo) GetByID(ctx context.Context, tenantID, credenti
 	return &c, nil
 }
 
+// ListByTenant retrieves all credentials for a tenant, sorted by created_at descending.
+// Returns empty slice if no credentials exist.
 func (r *PostgresCredentialRepo) ListByTenant(ctx context.Context, tenantID string) ([]domain.AgentCredential, error) {
 	rows, err := r.pool.Query(ctx, listCredentialsByTenantSQL, tenantID)
 	if err != nil {
@@ -117,6 +135,9 @@ func (r *PostgresCredentialRepo) ListByTenant(ctx context.Context, tenantID stri
 	return credentials, nil
 }
 
+// Update modifies an existing credential record by CredentialID and TenantID.
+// Updates name, credential_type, provider, encrypted_data, connection_config,
+// status, and last_verified_at.
 func (r *PostgresCredentialRepo) Update(ctx context.Context, cred *domain.AgentCredential) error {
 	connConfigJSON, err := json.Marshal(cred.ConnectionConfig)
 	if err != nil {
@@ -134,6 +155,7 @@ func (r *PostgresCredentialRepo) Update(ctx context.Context, cred *domain.AgentC
 	return nil
 }
 
+// Delete removes a credential from a tenant's scope by CredentialID and TenantID.
 func (r *PostgresCredentialRepo) Delete(ctx context.Context, tenantID, credentialID string) error {
 	_, err := r.pool.Exec(ctx, deleteCredentialSQL, credentialID, tenantID)
 	if err != nil {

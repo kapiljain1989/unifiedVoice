@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Plus, Trash2, Pencil, Phone, Route, Zap, Loader2 } from "lucide-react";
+import { Plus, Trash2, Pencil, Phone, Route, Zap, Loader2, PhoneCall, Signal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -22,7 +22,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { useTrunks, useDIDRoutes, useTrunkMutations, useDIDRouteMutations } from "@/hooks/use-console";
+import { useTrunks, useDIDRoutes, useTrunkMutations, useDIDRouteMutations, useQueues, useAgentDirectory, useTrunkRegistrations } from "@/hooks/use-console";
+import { useAgents } from "@/hooks/use-agents";
 import { testTrunk } from "@/lib/api/console";
 import type { SIPTrunk, DIDRoute } from "@/lib/api/console-types";
 
@@ -34,34 +35,41 @@ const emptyTrunkForm = {
 };
 
 const emptyRouteForm = {
-  did_number: "", trunk_id: "", destination_type: "queue" as DIDRoute["destination_type"],
-  destination_value: "", match_type: "exact",
+  did_number: "", trunk_id: "", destination_type: "ai_agent" as DIDRoute["destination_type"],
+  destination_value: "", match_type: "exact", priority: "10", enabled: true,
 };
 
 export default function TelephonySettingsPage() {
   const { data: trunks = [], isLoading: trunksLoading } = useTrunks();
   const { data: routes = [], isLoading: routesLoading } = useDIDRoutes();
+  const { data: registrations = [] } = useTrunkRegistrations();
   const trunkMut = useTrunkMutations();
   const routeMut = useDIDRouteMutations();
+  const { data: agentsData } = useAgents({ status: "deployed" });
+  const { data: queues = [] } = useQueues();
+  const { data: agentDirectory = [] } = useAgentDirectory();
+
+  const aiAgents = agentsData?.agents ?? [];
 
   const [showAddTrunk, setShowAddTrunk] = useState(false);
   const [showAddRoute, setShowAddRoute] = useState(false);
   const [trunkForm, setTrunkForm] = useState(emptyTrunkForm);
   const [routeForm, setRouteForm] = useState(emptyRouteForm);
 
-  // Edit state
   const [editTrunk, setEditTrunk] = useState<SIPTrunk | null>(null);
   const [editRoute, setEditRoute] = useState<DIDRoute | null>(null);
   const [editTrunkForm, setEditTrunkForm] = useState(emptyTrunkForm);
   const [editRouteForm, setEditRouteForm] = useState(emptyRouteForm);
 
-  // Test state
   const [testingId, setTestingId] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<Record<string, { reachable: boolean; latency_ms: number; error?: string }>>({});
 
-  // Delete confirmation
   const [deleteTrunkId, setDeleteTrunkId] = useState<string | null>(null);
   const [deleteRouteId, setDeleteRouteId] = useState<string | null>(null);
+
+  function getRegistration(trunkId: string) {
+    return registrations.find((r) => r.trunk_id === trunkId);
+  }
 
   async function handleCreateTrunk() {
     await trunkMut.create.mutateAsync({
@@ -143,6 +151,8 @@ export default function TelephonySettingsPage() {
       trunk_id: routeForm.trunk_id,
       destination_type: routeForm.destination_type,
       destination_value: routeForm.destination_value,
+      priority: parseInt(routeForm.priority) || 10,
+      enabled: routeForm.enabled,
     } as Partial<DIDRoute>);
     setRouteForm(emptyRouteForm);
     setShowAddRoute(false);
@@ -159,6 +169,8 @@ export default function TelephonySettingsPage() {
         trunk_id: editRouteForm.trunk_id,
         destination_type: editRouteForm.destination_type,
         destination_value: editRouteForm.destination_value,
+        priority: parseInt(editRouteForm.priority) || 10,
+        enabled: editRouteForm.enabled,
       } as Partial<DIDRoute>,
     });
     setEditRoute(null);
@@ -166,19 +178,49 @@ export default function TelephonySettingsPage() {
 
   function openEditRoute(r: DIDRoute) {
     setEditRouteForm({
-      did_number: r.did_number, trunk_id: r.trunk_id || "",
+      did_number: r.did_number || r.did_pattern, trunk_id: r.trunk_id || "",
       destination_type: r.destination_type, destination_value: r.destination_value,
-      match_type: "exact",
+      match_type: r.match_type || "exact", priority: String(r.priority || 10),
+      enabled: r.enabled !== false,
     });
     setEditRoute(r);
   }
+
+  const registeredTrunks = trunks.filter((t) => t.register);
 
   return (
     <div className="space-y-8">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Telephony Settings</h1>
-        <p className="text-sm text-muted-foreground">Manage SIP trunks, SIPREC observers, and DID routing</p>
+        <p className="text-sm text-muted-foreground">Manage SIP trunks, registrations, and DID routing</p>
       </div>
+
+      {/* Registered Lines Summary */}
+      {registrations.length > 0 && (
+        <div className="rounded-lg border bg-card p-4">
+          <div className="flex items-center gap-2 mb-3">
+            <Signal className="h-4 w-4 text-muted-foreground" />
+            <h3 className="text-sm font-semibold">Registered Lines</h3>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {registrations.map((r) => (
+              <div
+                key={r.trunk_id}
+                className="flex items-center gap-2 rounded-md border px-3 py-1.5 text-xs"
+              >
+                <span className={`h-2 w-2 rounded-full ${r.status === "registered" ? "bg-emerald-500" : "bg-muted-foreground"}`} />
+                <PhoneCall className="h-3 w-3 text-muted-foreground" />
+                <span className="font-medium">{r.username}</span>
+                <span className="text-muted-foreground">@</span>
+                <span className="font-mono">{r.address}:{r.port}</span>
+                <Badge variant={r.status === "registered" ? "default" : "secondary"} className="text-[10px] px-1.5 py-0">
+                  {r.status}
+                </Badge>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* SIP Trunks */}
       <div className="space-y-4">
@@ -209,55 +251,69 @@ export default function TelephonySettingsPage() {
               <tr className="border-b text-muted-foreground">
                 <th className="px-4 py-3 text-left font-medium">Name</th>
                 <th className="px-4 py-3 text-left font-medium">Address</th>
-                <th className="px-4 py-3 text-left font-medium">Port</th>
                 <th className="px-4 py-3 text-left font-medium">Type</th>
-                <th className="px-4 py-3 text-left font-medium">Transport</th>
-                <th className="px-4 py-3 text-left font-medium">Security</th>
+                <th className="px-4 py-3 text-left font-medium">Registration</th>
                 <th className="px-4 py-3 text-left font-medium">Status</th>
                 <th className="px-4 py-3 text-right font-medium">Actions</th>
               </tr>
             </thead>
             <tbody>
               {trunksLoading ? (
-                <tr><td colSpan={8} className="px-4 py-8 text-center text-muted-foreground">Loading...</td></tr>
+                <tr><td colSpan={6} className="px-4 py-8 text-center text-muted-foreground">Loading...</td></tr>
               ) : trunks.length === 0 ? (
-                <tr><td colSpan={8} className="px-4 py-8 text-center text-muted-foreground">No SIP trunks configured</td></tr>
+                <tr><td colSpan={6} className="px-4 py-8 text-center text-muted-foreground">No SIP trunks configured</td></tr>
               ) : (
-                trunks.map((t) => (
-                  <tr key={t.id} className="border-b last:border-0">
-                    <td className="px-4 py-3 font-medium">{t.name}</td>
-                    <td className="px-4 py-3 font-mono text-xs">{t.address}</td>
-                    <td className="px-4 py-3">{t.port}</td>
-                    <td className="px-4 py-3">
-                      <Badge variant={t.trunk_type === "siprec" ? "secondary" : "outline"}>
-                        {t.trunk_type || "direct"}
-                      </Badge>
-                    </td>
-                    <td className="px-4 py-3 text-xs">{t.transport || "udp"}</td>
-                    <td className="px-4 py-3 text-xs">{t.security_policy}</td>
-                    <td className="px-4 py-3">
-                      <span className={`text-xs font-medium ${t.status === "active" ? "text-emerald-500" : "text-muted-foreground"}`}>
-                        {t.status}
-                      </span>
-                      {testResult[t.id] && (
-                        <span className={`ml-2 text-xs ${testResult[t.id].reachable ? "text-emerald-500" : "text-destructive"}`}>
-                          {testResult[t.id].reachable ? `reachable (${testResult[t.id].latency_ms}ms)` : "unreachable"}
+                trunks.map((t) => {
+                  const reg = getRegistration(t.id);
+                  return (
+                    <tr key={t.id} className="border-b last:border-0">
+                      <td className="px-4 py-3">
+                        <div className="font-medium">{t.name}</div>
+                        <div className="text-[10px] text-muted-foreground">{t.transport?.toUpperCase()} / {t.security_policy}</div>
+                      </td>
+                      <td className="px-4 py-3 font-mono text-xs">{t.address}:{t.port}</td>
+                      <td className="px-4 py-3">
+                        <Badge variant={t.trunk_type === "siprec" ? "secondary" : "outline"}>
+                          {t.trunk_type || "direct"}
+                        </Badge>
+                      </td>
+                      <td className="px-4 py-3">
+                        {t.register ? (
+                          <div className="flex items-center gap-1.5">
+                            <span className={`h-2 w-2 rounded-full ${reg?.status === "registered" ? "bg-emerald-500 animate-pulse" : "bg-amber-500"}`} />
+                            <span className="text-xs font-medium">{t.username || "—"}</span>
+                            <span className="text-[10px] text-muted-foreground">
+                              {reg?.status === "registered" ? "registered" : "pending"}
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-xs text-muted-foreground">—</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3">
+                        <span className={`text-xs font-medium ${t.status === "active" ? "text-emerald-500" : "text-muted-foreground"}`}>
+                          {t.status}
                         </span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-right space-x-1">
-                      <Button variant="ghost" size="sm" onClick={() => handleTestTrunk(t)} disabled={testingId === t.id}>
-                        {testingId === t.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Zap className="h-4 w-4" />}
-                      </Button>
-                      <Button variant="ghost" size="sm" onClick={() => openEditTrunk(t)}>
-                        <Pencil className="h-4 w-4" />
-                      </Button>
-                      <Button variant="ghost" size="sm" onClick={() => setDeleteTrunkId(t.id)} className="text-destructive hover:text-destructive">
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
-                    </td>
-                  </tr>
-                ))
+                        {testResult[t.id] && (
+                          <span className={`ml-2 text-xs ${testResult[t.id].reachable ? "text-emerald-500" : "text-destructive"}`}>
+                            {testResult[t.id].reachable ? `${testResult[t.id].latency_ms}ms` : "unreachable"}
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-right space-x-1">
+                        <Button variant="ghost" size="sm" onClick={() => handleTestTrunk(t)} disabled={testingId === t.id}>
+                          {testingId === t.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Zap className="h-4 w-4" />}
+                        </Button>
+                        <Button variant="ghost" size="sm" onClick={() => openEditTrunk(t)}>
+                          <Pencil className="h-4 w-4" />
+                        </Button>
+                        <Button variant="ghost" size="sm" onClick={() => setDeleteTrunkId(t.id)} className="text-destructive hover:text-destructive">
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -276,56 +332,25 @@ export default function TelephonySettingsPage() {
           </Button>
         </div>
 
-        {showAddRoute && (
-          <div className="rounded-lg border bg-card p-4 space-y-3">
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <Label className="text-xs">DID Pattern</Label>
-                <Input placeholder="+15551234567 or *" value={routeForm.did_number} onChange={(e) => setRouteForm({ ...routeForm, did_number: e.target.value })} />
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs">Match Type</Label>
-                <Select value={routeForm.match_type} onValueChange={(v) => v && setRouteForm({ ...routeForm, match_type: v })}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="exact">Exact</SelectItem>
-                    <SelectItem value="prefix">Prefix</SelectItem>
-                    <SelectItem value="regex">Regex</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs">Trunk</Label>
-                <Select value={routeForm.trunk_id || ""} onValueChange={(v) => v && setRouteForm({ ...routeForm, trunk_id: v })}>
-                  <SelectTrigger><SelectValue placeholder="Select trunk" /></SelectTrigger>
-                  <SelectContent>
-                    {trunks.map((t) => (
-                      <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs">Destination Type</Label>
-                <Select value={routeForm.destination_type} onValueChange={(v) => setRouteForm({ ...routeForm, destination_type: v as DIDRoute["destination_type"] })}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="queue">Queue</SelectItem>
-                    <SelectItem value="agent">Agent</SelectItem>
-                    <SelectItem value="ai_agent">AI Agent</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="col-span-2 space-y-1">
-                <Label className="text-xs">Destination Value</Label>
-                <Input placeholder="Queue name, agent ID, or AI agent ID" value={routeForm.destination_value} onChange={(e) => setRouteForm({ ...routeForm, destination_value: e.target.value })} />
-              </div>
-            </div>
-            <div className="flex gap-2">
-              <Button size="sm" onClick={handleCreateRoute} disabled={!routeForm.did_number || !routeForm.destination_value}>Create</Button>
-              <Button size="sm" variant="ghost" onClick={() => setShowAddRoute(false)}>Cancel</Button>
-            </div>
+        {/* Registered lines hint */}
+        {registeredTrunks.length > 0 && !showAddRoute && routes.length === 0 && (
+          <div className="rounded-md border border-dashed p-3 text-xs text-muted-foreground">
+            You have {registeredTrunks.length} registered trunk{registeredTrunks.length > 1 ? "s" : ""} ({registeredTrunks.map((t) => t.username).join(", ")}). Add DID routes to map incoming calls to AI agents or queues.
           </div>
+        )}
+
+        {showAddRoute && (
+          <RouteFormCard
+            form={routeForm}
+            setForm={setRouteForm}
+            onSubmit={handleCreateRoute}
+            onCancel={() => setShowAddRoute(false)}
+            trunks={trunks}
+            registeredTrunks={registeredTrunks}
+            aiAgents={aiAgents}
+            queues={queues}
+            agentDirectory={agentDirectory}
+          />
         )}
 
         <div className="rounded-lg border bg-card">
@@ -333,36 +358,48 @@ export default function TelephonySettingsPage() {
             <thead>
               <tr className="border-b text-muted-foreground">
                 <th className="px-4 py-3 text-left font-medium">DID Pattern</th>
+                <th className="px-4 py-3 text-left font-medium">Match</th>
                 <th className="px-4 py-3 text-left font-medium">Trunk</th>
                 <th className="px-4 py-3 text-left font-medium">Destination</th>
                 <th className="px-4 py-3 text-left font-medium">Value</th>
-                <th className="px-4 py-3 text-left font-medium">Status</th>
+                <th className="px-4 py-3 text-left font-medium">Priority</th>
+                <th className="px-4 py-3 text-left font-medium">Enabled</th>
                 <th className="px-4 py-3 text-right font-medium">Actions</th>
               </tr>
             </thead>
             <tbody>
               {routesLoading ? (
-                <tr><td colSpan={6} className="px-4 py-8 text-center text-muted-foreground">Loading...</td></tr>
+                <tr><td colSpan={8} className="px-4 py-8 text-center text-muted-foreground">Loading...</td></tr>
               ) : routes.length === 0 ? (
-                <tr><td colSpan={6} className="px-4 py-8 text-center text-muted-foreground">No DID routes configured</td></tr>
+                <tr><td colSpan={8} className="px-4 py-8 text-center text-muted-foreground">No DID routes configured</td></tr>
               ) : (
                 routes.map((r) => (
                   <tr key={r.id} className="border-b last:border-0">
-                    <td className="px-4 py-3 font-mono text-xs">{r.did_pattern || r.did_number}</td>
-                    <td className="px-4 py-3 text-xs">{trunks.find((t) => t.id === r.trunk_id)?.name || r.trunk_id || "any"}</td>
+                    <td className="px-4 py-3 font-mono text-xs font-medium">{r.did_pattern || r.did_number}</td>
+                    <td className="px-4 py-3">
+                      <Badge variant="outline" className="text-[10px]">{r.match_type || "exact"}</Badge>
+                    </td>
+                    <td className="px-4 py-3 text-xs">{trunks.find((t) => t.id === r.trunk_id)?.name || "any"}</td>
                     <td className="px-4 py-3">
                       <Badge variant={
                         r.destination_type === "ai_agent" ? "default" :
                         r.destination_type === "agent" ? "secondary" : "outline"
                       }>
-                        {r.destination_type}
+                        {r.destination_type === "ai_agent" ? "AI Agent" : r.destination_type}
                       </Badge>
                     </td>
-                    <td className="px-4 py-3 text-xs font-mono">{r.destination_value}</td>
+                    <td className="px-4 py-3 text-xs">
+                      <ResolvedDestination
+                        destinationType={r.destination_type}
+                        value={r.destination_value}
+                        aiAgents={aiAgents}
+                        queues={queues}
+                        agentDirectory={agentDirectory}
+                      />
+                    </td>
+                    <td className="px-4 py-3 text-xs text-muted-foreground">{r.priority || 10}</td>
                     <td className="px-4 py-3">
-                      <span className={`text-xs ${r.status === "active" ? "text-emerald-500" : "text-muted-foreground"}`}>
-                        {r.status || "active"}
-                      </span>
+                      <span className={`h-2 w-2 inline-block rounded-full ${r.enabled !== false ? "bg-emerald-500" : "bg-muted-foreground"}`} />
                     </td>
                     <td className="px-4 py-3 text-right space-x-1">
                       <Button variant="ghost" size="sm" onClick={() => openEditRoute(r)}>
@@ -408,30 +445,58 @@ export default function TelephonySettingsPage() {
               <Input value={editRouteForm.did_number} onChange={(e) => setEditRouteForm({ ...editRouteForm, did_number: e.target.value })} />
             </div>
             <div className="space-y-1">
+              <Label className="text-xs">Match Type</Label>
+              <Select value={editRouteForm.match_type} onValueChange={(v) => v && setEditRouteForm({ ...editRouteForm, match_type: v })}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="exact">Exact</SelectItem>
+                  <SelectItem value="prefix">Prefix</SelectItem>
+                  <SelectItem value="regex">Regex</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1">
               <Label className="text-xs">Trunk</Label>
               <Select value={editRouteForm.trunk_id} onValueChange={(v) => v && setEditRouteForm({ ...editRouteForm, trunk_id: v })}>
-                <SelectTrigger><SelectValue placeholder="Select trunk" /></SelectTrigger>
+                <SelectTrigger><SelectValue placeholder="Any trunk" /></SelectTrigger>
                 <SelectContent>
                   {trunks.map((t) => (
-                    <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>
+                    <SelectItem key={t.id} value={t.id}>
+                      {t.name}{t.register ? ` (${t.username})` : ""}
+                    </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </div>
             <div className="space-y-1">
+              <Label className="text-xs">Priority</Label>
+              <Input type="number" value={editRouteForm.priority} onChange={(e) => setEditRouteForm({ ...editRouteForm, priority: e.target.value })} />
+            </div>
+            <div className="space-y-1">
               <Label className="text-xs">Destination Type</Label>
-              <Select value={editRouteForm.destination_type} onValueChange={(v) => setEditRouteForm({ ...editRouteForm, destination_type: v as DIDRoute["destination_type"] })}>
+              <Select value={editRouteForm.destination_type} onValueChange={(v) => setEditRouteForm({ ...editRouteForm, destination_type: v as DIDRoute["destination_type"], destination_value: "" })}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
+                  <SelectItem value="ai_agent">AI Agent</SelectItem>
                   <SelectItem value="queue">Queue</SelectItem>
                   <SelectItem value="agent">Agent</SelectItem>
-                  <SelectItem value="ai_agent">AI Agent</SelectItem>
                 </SelectContent>
               </Select>
             </div>
             <div className="space-y-1">
               <Label className="text-xs">Destination Value</Label>
-              <Input value={editRouteForm.destination_value} onChange={(e) => setEditRouteForm({ ...editRouteForm, destination_value: e.target.value })} />
+              <DestinationValueSelect
+                destinationType={editRouteForm.destination_type}
+                value={editRouteForm.destination_value}
+                onChange={(v) => setEditRouteForm({ ...editRouteForm, destination_value: v })}
+                aiAgents={aiAgents}
+                queues={queues}
+                agentDirectory={agentDirectory}
+              />
+            </div>
+            <div className="col-span-2 flex items-center gap-2 pt-1">
+              <Switch checked={editRouteForm.enabled} onCheckedChange={(v) => setEditRouteForm({ ...editRouteForm, enabled: v })} />
+              <Label className="text-xs">Enabled</Label>
             </div>
           </div>
           <DialogFooter>
@@ -447,7 +512,7 @@ export default function TelephonySettingsPage() {
           <DialogHeader>
             <DialogTitle>Delete SIP Trunk</DialogTitle>
             <DialogDescription>
-              Are you sure you want to delete this trunk? This will also affect any DID routes associated with it.
+              Are you sure? This will also affect any DID routes associated with this trunk.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -477,6 +542,108 @@ export default function TelephonySettingsPage() {
     </div>
   );
 }
+
+/* ── Route Form Card ── */
+
+function RouteFormCard({ form, setForm, onSubmit, onCancel, trunks, registeredTrunks, aiAgents, queues, agentDirectory }: {
+  form: typeof emptyRouteForm;
+  setForm: (f: typeof emptyRouteForm) => void;
+  onSubmit: () => void;
+  onCancel: () => void;
+  trunks: SIPTrunk[];
+  registeredTrunks: SIPTrunk[];
+  aiAgents: { agent_id: string; name: string }[];
+  queues: { name: string }[];
+  agentDirectory: { id: string; name: string }[];
+}) {
+  return (
+    <div className="rounded-lg border bg-card p-4 space-y-3">
+      {/* Quick-add from registered lines */}
+      {registeredTrunks.length > 0 && !form.did_number && (
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="text-xs text-muted-foreground">Registered lines:</span>
+          {registeredTrunks.map((t) => (
+            <Button
+              key={t.id}
+              variant="outline"
+              size="sm"
+              className="h-6 text-xs px-2"
+              onClick={() => setForm({ ...form, did_number: t.username, trunk_id: t.id })}
+            >
+              {t.username}
+            </Button>
+          ))}
+        </div>
+      )}
+      <div className="grid grid-cols-2 gap-3">
+        <div className="space-y-1">
+          <Label className="text-xs">DID Pattern</Label>
+          <Input placeholder="1001, +15551234567, or *" value={form.did_number} onChange={(e) => setForm({ ...form, did_number: e.target.value })} />
+        </div>
+        <div className="space-y-1">
+          <Label className="text-xs">Match Type</Label>
+          <Select value={form.match_type} onValueChange={(v) => v && setForm({ ...form, match_type: v })}>
+            <SelectTrigger><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="exact">Exact</SelectItem>
+              <SelectItem value="prefix">Prefix</SelectItem>
+              <SelectItem value="regex">Regex</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="space-y-1">
+          <Label className="text-xs">Trunk</Label>
+          <Select value={form.trunk_id || ""} onValueChange={(v) => v && setForm({ ...form, trunk_id: v })}>
+            <SelectTrigger><SelectValue placeholder="Any trunk" /></SelectTrigger>
+            <SelectContent>
+              {trunks.map((t) => (
+                <SelectItem key={t.id} value={t.id}>
+                  {t.name}{t.register ? ` (${t.username})` : ""}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="space-y-1">
+          <Label className="text-xs">Priority</Label>
+          <Input type="number" placeholder="10" value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value })} />
+        </div>
+        <div className="space-y-1">
+          <Label className="text-xs">Destination Type</Label>
+          <Select value={form.destination_type} onValueChange={(v) => setForm({ ...form, destination_type: v as DIDRoute["destination_type"], destination_value: "" })}>
+            <SelectTrigger><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="ai_agent">AI Agent</SelectItem>
+              <SelectItem value="queue">Queue</SelectItem>
+              <SelectItem value="agent">Agent</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="space-y-1">
+          <Label className="text-xs">Destination Value</Label>
+          <DestinationValueSelect
+            destinationType={form.destination_type}
+            value={form.destination_value}
+            onChange={(v) => setForm({ ...form, destination_value: v })}
+            aiAgents={aiAgents}
+            queues={queues}
+            agentDirectory={agentDirectory}
+          />
+        </div>
+        <div className="col-span-2 flex items-center gap-2">
+          <Switch checked={form.enabled} onCheckedChange={(v) => setForm({ ...form, enabled: v })} />
+          <Label className="text-xs">Enabled</Label>
+        </div>
+      </div>
+      <div className="flex gap-2">
+        <Button size="sm" onClick={onSubmit} disabled={!form.did_number || !form.destination_value}>Create</Button>
+        <Button size="sm" variant="ghost" onClick={onCancel}>Cancel</Button>
+      </div>
+    </div>
+  );
+}
+
+/* ── Trunk Form ── */
 
 function TrunkFormFields({ form, setForm }: {
   form: typeof emptyTrunkForm;
@@ -528,10 +695,36 @@ function TrunkFormFields({ form, setForm }: {
           </SelectContent>
         </Select>
       </div>
-      <div className="space-y-1">
-        <Label className="text-xs">Username</Label>
-        <Input placeholder="SIP username" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} />
+      <div className="col-span-2 rounded-md border p-3 space-y-3">
+        <div className="flex items-center gap-2">
+          <Switch checked={form.register} onCheckedChange={(v) => setForm({ ...form, register: v })} />
+          <Label className="text-xs font-medium">Register with this trunk</Label>
+        </div>
+        {form.register && (
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <Label className="text-xs">Register As (Line Number)</Label>
+              <Input placeholder="1001" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs">Password</Label>
+              <Input type="password" placeholder="Leave empty for blind registration" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
+            </div>
+          </div>
+        )}
       </div>
+      {!form.register && (
+        <>
+          <div className="space-y-1">
+            <Label className="text-xs">Username</Label>
+            <Input placeholder="SIP username" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs">Password</Label>
+            <Input type="password" placeholder="SIP password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
+          </div>
+        </>
+      )}
       <div className="space-y-1">
         <Label className="text-xs">Caller ID</Label>
         <Input placeholder="Outbound caller ID" value={form.caller_id} onChange={(e) => setForm({ ...form, caller_id: e.target.value })} />
@@ -548,15 +741,7 @@ function TrunkFormFields({ form, setForm }: {
         <Label className="text-xs">Auth User</Label>
         <Input placeholder="Authentication username" value={form.auth_user} onChange={(e) => setForm({ ...form, auth_user: e.target.value })} />
       </div>
-      <div className="space-y-1">
-        <Label className="text-xs">Password</Label>
-        <Input type="password" placeholder="SIP registration password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
-      </div>
       <div className="flex items-center gap-6 col-span-2 pt-2">
-        <div className="flex items-center gap-2">
-          <Switch checked={form.register} onCheckedChange={(v) => setForm({ ...form, register: v })} />
-          <Label className="text-xs">Register</Label>
-        </div>
         <div className="flex items-center gap-2">
           <Switch checked={form.tls_enabled} onCheckedChange={(v) => setForm({ ...form, tls_enabled: v })} />
           <Label className="text-xs">TLS</Label>
@@ -587,4 +772,82 @@ function TrunkFormCard({ form, setForm, onSubmit, onCancel, submitLabel, disable
       </div>
     </div>
   );
+}
+
+/* ── Destination Select ── */
+
+interface DestinationSelectProps {
+  destinationType: string;
+  value: string;
+  onChange: (v: string) => void;
+  aiAgents: { agent_id: string; name: string }[];
+  queues: { name: string }[];
+  agentDirectory: { id: string; name: string }[];
+}
+
+function DestinationValueSelect({ destinationType, value, onChange, aiAgents, queues, agentDirectory }: DestinationSelectProps) {
+  if (destinationType === "ai_agent") {
+    return (
+      <Select value={value} onValueChange={(v) => v && onChange(v)}>
+        <SelectTrigger><SelectValue placeholder="Select AI agent" /></SelectTrigger>
+        <SelectContent>
+          {aiAgents.length === 0 ? (
+            <SelectItem value="_none" disabled>No deployed agents</SelectItem>
+          ) : (
+            aiAgents.map((a) => (
+              <SelectItem key={a.agent_id} value={a.agent_id}>{a.name}</SelectItem>
+            ))
+          )}
+        </SelectContent>
+      </Select>
+    );
+  }
+
+  if (destinationType === "queue") {
+    return (
+      <Select value={value} onValueChange={(v) => v && onChange(v)}>
+        <SelectTrigger><SelectValue placeholder="Select queue" /></SelectTrigger>
+        <SelectContent>
+          {queues.length === 0 ? (
+            <SelectItem value="_none" disabled>No queues available</SelectItem>
+          ) : (
+            queues.map((q) => (
+              <SelectItem key={q.name} value={q.name}>{q.name}</SelectItem>
+            ))
+          )}
+        </SelectContent>
+      </Select>
+    );
+  }
+
+  if (destinationType === "agent") {
+    return (
+      <Select value={value} onValueChange={(v) => v && onChange(v)}>
+        <SelectTrigger><SelectValue placeholder="Select agent" /></SelectTrigger>
+        <SelectContent>
+          {agentDirectory.length === 0 ? (
+            <SelectItem value="_none" disabled>No agents available</SelectItem>
+          ) : (
+            agentDirectory.map((a) => (
+              <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>
+            ))
+          )}
+        </SelectContent>
+      </Select>
+    );
+  }
+
+  return <Input placeholder="Destination value" value={value} onChange={(e) => onChange(e.target.value)} />;
+}
+
+function ResolvedDestination({ destinationType, value, aiAgents, agentDirectory }: Omit<DestinationSelectProps, "onChange">) {
+  if (destinationType === "ai_agent") {
+    const agent = aiAgents.find((a) => a.agent_id === value);
+    return <span className="font-medium">{agent ? agent.name : value}</span>;
+  }
+  if (destinationType === "agent") {
+    const agent = agentDirectory.find((a) => a.id === value);
+    return <span className="font-medium">{agent ? agent.name : value}</span>;
+  }
+  return <span className="font-medium">{value}</span>;
 }

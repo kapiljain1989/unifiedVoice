@@ -1,10 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useCallback } from "react";
 import {
   BaseEdge,
   EdgeLabelRenderer,
   getSmoothStepPath,
+  useReactFlow,
   type EdgeProps,
 } from "@xyflow/react";
 import { X } from "lucide-react";
@@ -43,8 +44,28 @@ function EdgeDeleteButton({
   );
 }
 
-export function AudioEdge(props: EdgeProps) {
+function useEdgeInteraction(id: string) {
   const [hovered, setHovered] = useState(false);
+  const { setEdges } = useReactFlow();
+
+  const onClick = useCallback(
+    (e: React.MouseEvent) => {
+      e.stopPropagation();
+      setEdges((eds) =>
+        eds.map((edge) => ({
+          ...edge,
+          selected: edge.id === id,
+        }))
+      );
+    },
+    [id, setEdges]
+  );
+
+  return { hovered, setHovered, onClick };
+}
+
+export function AudioEdge(props: EdgeProps) {
+  const { hovered, setHovered, onClick } = useEdgeInteraction(props.id);
   const [edgePath, labelX, labelY] = getSmoothStepPath({
     sourceX: props.sourceX,
     sourceY: props.sourceY,
@@ -61,8 +82,10 @@ export function AudioEdge(props: EdgeProps) {
         fill="none"
         stroke="transparent"
         strokeWidth={20}
+        style={{ cursor: "pointer" }}
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
+        onClick={onClick}
       />
       <BaseEdge
         id={props.id}
@@ -76,7 +99,7 @@ export function AudioEdge(props: EdgeProps) {
 }
 
 export function TextEdge(props: EdgeProps) {
-  const [hovered, setHovered] = useState(false);
+  const { hovered, setHovered, onClick } = useEdgeInteraction(props.id);
   const [edgePath, labelX, labelY] = getSmoothStepPath({
     sourceX: props.sourceX,
     sourceY: props.sourceY,
@@ -93,8 +116,10 @@ export function TextEdge(props: EdgeProps) {
         fill="none"
         stroke="transparent"
         strokeWidth={20}
+        style={{ cursor: "pointer" }}
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
+        onClick={onClick}
       />
       <BaseEdge
         id={props.id}
@@ -112,7 +137,7 @@ export function TextEdge(props: EdgeProps) {
 }
 
 export function ToolEdge(props: EdgeProps) {
-  const [hovered, setHovered] = useState(false);
+  const { hovered, setHovered, onClick } = useEdgeInteraction(props.id);
   const [edgePath, labelX, labelY] = getSmoothStepPath({
     sourceX: props.sourceX,
     sourceY: props.sourceY,
@@ -129,8 +154,10 @@ export function ToolEdge(props: EdgeProps) {
         fill="none"
         stroke="transparent"
         strokeWidth={20}
+        style={{ cursor: "pointer" }}
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
+        onClick={onClick}
       />
       <BaseEdge
         id={props.id}

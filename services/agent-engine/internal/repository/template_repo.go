@@ -24,14 +24,26 @@ const getTemplateSQL = `
 	FROM agent_templates
 	WHERE template_id = $1`
 
+// PostgresTemplateRepo implements TemplateRepo using PostgreSQL (pgxpool).
+// It provides read-only access to pre-built agent templates that serve as starter
+// configurations for new agents. Templates are system-wide and shared across tenants.
+// Table: agent_templates (template_id ULID PRIMARY KEY, tenant-agnostic).
 type PostgresTemplateRepo struct {
 	pool *pgxpool.Pool
 }
 
+// NewPostgresTemplateRepo creates a new PostgreSQL-backed template repository.
+// Example usage in cmd/server/main.go:
+//
+//	pool, _ := pgxpool.New(ctx, dbURL)
+//	templateRepo := repository.NewPostgresTemplateRepo(pool)
 func NewPostgresTemplateRepo(pool *pgxpool.Pool) *PostgresTemplateRepo {
 	return &PostgresTemplateRepo{pool: pool}
 }
 
+// ListActive retrieves all active agent templates sorted by sort_order ascending, then name.
+// Returns empty slice if no active templates exist.
+// Deserializes GraphData from JSONB.
 func (r *PostgresTemplateRepo) ListActive(ctx context.Context) ([]domain.AgentTemplate, error) {
 	rows, err := r.pool.Query(ctx, listActiveTemplatesSQL)
 	if err != nil {
@@ -61,6 +73,9 @@ func (r *PostgresTemplateRepo) ListActive(ctx context.Context) ([]domain.AgentTe
 	return templates, nil
 }
 
+// GetByID retrieves a template by ID (without checking is_active status).
+// Returns nil (no error) if the template does not exist.
+// Deserializes GraphData from JSONB.
 func (r *PostgresTemplateRepo) GetByID(ctx context.Context, templateID string) (*domain.AgentTemplate, error) {
 	var t domain.AgentTemplate
 	var graphJSON []byte

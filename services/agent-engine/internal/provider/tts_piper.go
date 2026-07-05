@@ -15,13 +15,24 @@ import (
 	"github.com/unifiedvoice/pkg/observability"
 )
 
+// PiperTTSProvider implements TTSStreamingProvider for Piper, a local open-source TTS engine.
+// Supports multiple voices and automatically resamples audio to 16kHz if needed.
+// Piper runs as a separate service and returns WAV audio that is converted to PCM.
 type PiperTTSProvider struct {
-	baseURL string
-	voice   string
+	baseURL string  // Piper service base URL
+	voice   string  // Voice identifier (e.g., "en_US-lessac-medium")
 	client  *http.Client
 	logger  *zap.Logger
 }
 
+// NewPiperTTSProvider creates a new Piper TTS provider.
+// If baseURL is empty, defaults to "http://piper-tts:5000".
+// If voice is empty, defaults to "en_US-lessac-medium".
+// Voice names follow format: lang_COUNTRY-speaker-quality (e.g., en_US-lessac-medium).
+//
+// Example:
+//
+//	provider := NewPiperTTSProvider("http://piper-tts:5000", "en_US-lessac-medium")
 func NewPiperTTSProvider(baseURL, voice string) TTSStreamingProvider {
 	if baseURL == "" {
 		baseURL = "http://piper-tts:5000"
@@ -37,6 +48,9 @@ func NewPiperTTSProvider(baseURL, voice string) TTSStreamingProvider {
 	}
 }
 
+// Synthesize converts text to speech using Piper and streams PCM audio at 16kHz.
+// The TTSConfig is unused as Piper's voice and audio format are fixed.
+// Returns a channel of PCM audio chunks that closes when synthesis is complete.
 func (p *PiperTTSProvider) Synthesize(ctx context.Context, text string, _ TTSConfig) (<-chan []byte, error) {
 	voice := p.voice
 
@@ -66,6 +80,7 @@ func (p *PiperTTSProvider) Synthesize(ctx context.Context, text string, _ TTSCon
 	return out, nil
 }
 
+// processWAV reads a WAV response from Piper, resamples to 16kHz if needed, and streams PCM audio.
 func (p *PiperTTSProvider) processWAV(ctx context.Context, body io.ReadCloser, out chan<- []byte) {
 	defer close(out)
 	defer body.Close()
@@ -130,6 +145,8 @@ func (p *PiperTTSProvider) processWAV(ctx context.Context, body io.ReadCloser, o
 	}
 }
 
+// resample performs linear interpolation resampling from srcRate to dstRate.
+// Used to convert Piper output to 16kHz if needed.
 func resample(src []int16, srcRate, dstRate int) []int16 {
 	ratio := float64(srcRate) / float64(dstRate)
 	dstLen := int(float64(len(src)) / ratio)

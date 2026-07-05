@@ -10,6 +10,7 @@ import {
   fetchCalls,
   fetchTrunks,
   fetchDIDRoutes,
+  fetchTrunkRegistrations,
   updateAgentStatus,
   holdCall,
   resumeCall,
@@ -93,6 +94,14 @@ export function useDIDRoutes() {
   return useQuery({
     queryKey: ["console", "did-routes"],
     queryFn: fetchDIDRoutes,
+  });
+}
+
+export function useTrunkRegistrations() {
+  return useQuery({
+    queryKey: ["console", "trunk-registrations"],
+    queryFn: fetchTrunkRegistrations,
+    refetchInterval: 10000,
   });
 }
 

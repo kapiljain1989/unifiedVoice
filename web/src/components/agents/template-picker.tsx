@@ -9,6 +9,7 @@ import {
   FileText,
   MessageSquareText,
   Megaphone,
+  Phone,
 } from "lucide-react";
 import { useTemplates } from "@/hooks/use-agents";
 import type { AgentTemplate } from "@/lib/api/types";
@@ -26,6 +27,7 @@ const templateIcons: Record<string, React.ReactNode> = {
   "broadcast-campaign": <Megaphone className="h-5 w-5" />,
   "outbound-campaign": <ClipboardList className="h-5 w-5" />,
   "outbound-survey": <ClipboardList className="h-5 w-5" />,
+  "ivr-system": <Phone className="h-5 w-5" />,
 };
 
 const fallbackIcon = <Mic className="h-5 w-5" />;

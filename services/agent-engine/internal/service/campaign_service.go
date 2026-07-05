@@ -18,6 +18,32 @@ import (
 	"github.com/unifiedvoice/services/agent-engine/internal/integration"
 )
 
+// CampaignService manages batch agent execution campaigns. A campaign runs an
+// agent's deployed graph against a list of records pulled from a RAGFlow
+// knowledge base (e.g. a calling list for outbound dialing, or a batch of
+// text-processing tasks).
+//
+// Campaign lifecycle:
+//
+//	Start → preparing → running → completed
+//	                            → stopped (via Stop)
+//	                            → failed  (preparation error)
+//	Reset clears the run and returns to idle.
+//
+// Two execution modes are supported:
+//   - Text mode: runs the graph engine and streams TTS audio over the campaign
+//     WebSocket. Used for preview/testing in the UI.
+//   - SIP mode: when the graph contains an outbound_dial node, each task
+//     generates TTS audio, then originates a SIP call via the voice-gateway
+//     to play it to the recipient.
+//
+// Usage (from campaign_handler.go):
+//
+//	svc := service.NewCampaignService(agentSvc, graphEngine, credSvc, "http://voice-gateway:8098")
+//	err := svc.Start(ctx, tenantID, agentID, 5) // 5 concurrent workers
+//	status, _ := svc.GetStatus(ctx, agentID)     // poll progress
+//	svc.Stop(ctx, agentID)                       // cancel early
+//	svc.Reset(ctx, agentID)                      // clear for re-run
 type CampaignService interface {
 	Start(ctx context.Context, tenantID, agentID string, concurrency int) error
 	Stop(ctx context.Context, agentID string) error
@@ -27,16 +53,26 @@ type CampaignService interface {
 	List(ctx context.Context) ([]*domain.CampaignRun, error)
 }
 
+// campaignService holds in-memory campaign state keyed by agent ID. Only one
+// campaign per agent can run at a time. The running map is protected by mu;
+// individual CampaignRun fields are protected by the run's own Mu.
 type campaignService struct {
 	agentSvc    AgentService
 	graphEngine GraphExecutionEngine
 	credSvc     CredentialService
-	gatewayURL  string
+	gatewayURL  string // voice-gateway base URL for originating SIP calls
 	mu          sync.Mutex
 	running     map[string]*domain.CampaignRun
 	logger      *zap.Logger
 }
 
+// NewCampaignService creates a campaign service. The gatewayURL is the
+// voice-gateway's HTTP endpoint used for originating outbound SIP calls
+// (e.g. "http://voice-gateway:8098").
+//
+// Example (from cmd/server/main.go):
+//
+//	campaignSvc := service.NewCampaignService(agentSvc, graphEngine, credSvc, cfg.GatewayURL)
 func NewCampaignService(agentSvc AgentService, graphEngine GraphExecutionEngine, credSvc CredentialService, gatewayURL string) CampaignService {
 	return &campaignService{
 		agentSvc:    agentSvc,
@@ -48,6 +84,23 @@ func NewCampaignService(agentSvc AgentService, graphEngine GraphExecutionEngine,
 	}
 }
 
+// Start launches a campaign for the given agent. Concurrency is clamped to
+// [1, 10] workers. Returns an error if a campaign is already running or
+// preparing for this agent.
+//
+// The method returns immediately — preparation (loading the agent, compiling
+// the graph, fetching KB records) and execution happen asynchronously in a
+// background goroutine. Progress is available via GetStatus or the WebSocket
+// stream.
+//
+// Preparation steps (in prepareAndRun):
+//  1. Load the agent's deployed version and compile its graph
+//  2. Find the knowledge base node with fetch_all mode
+//  3. Fetch all KB chunks and map them to session variables via outputMapping
+//  4. Queue the mapped records and spawn worker goroutines
+//
+// If any preparation step fails, the campaign transitions to "failed" status
+// with an error message.
 func (s *campaignService) Start(ctx context.Context, tenantID, agentID string, concurrency int) error {
 	if concurrency < 1 {
 		concurrency = 1
@@ -87,6 +140,23 @@ func (s *campaignService) Start(ctx context.Context, tenantID, agentID string, c
 	return nil
 }
 
+// prepareAndRun is the background goroutine that handles the full campaign
+// lifecycle: preparation → queueing → worker execution → completion.
+//
+// Data flow:
+//
+//	RAGFlow KB → chunks → ParseChunkFields → outputMapping → session variables
+//	                                                          ↓
+//	                                          run.Queue (buffered channel)
+//	                                                          ↓
+//	                                          N worker goroutines (runWorker)
+//	                                          ↓                    ↓
+//	                                   text mode              SIP mode
+//	                                   (TTS audio →           (TTS → WAV →
+//	                                    AudioOut chan)          voice-gateway call)
+//
+// On completion, both AudioOut and EventOut channels are closed, which signals
+// the campaign WebSocket stream handler to disconnect.
 func (s *campaignService) prepareAndRun(ctx context.Context, run *domain.CampaignRun, tenantID, agentID string, concurrency int) {
 	log := s.logger.With(zap.String("agent_id", agentID))
 
@@ -246,6 +316,20 @@ func (s *campaignService) prepareAndRun(ctx context.Context, run *domain.Campaig
 	)
 }
 
+// runWorker is a campaign worker goroutine that pulls tasks from run.Queue and
+// executes them. Each worker processes tasks sequentially; multiple workers run
+// in parallel up to the campaign's concurrency limit.
+//
+// For each task the worker:
+//  1. Pulls a variable map from run.Queue
+//  2. Creates a CampaignTask entry in run.TaskLog (status: in_progress)
+//  3. Executes the graph — either via ExecuteCampaignTask (text mode) or
+//     executeSIPTask (SIP mode with outbound dialing)
+//  4. Updates the task log entry with results, duration, and status
+//  5. Sends a task_end event to run.EventOut
+//
+// The worker exits when the queue is drained (channel closed) or the campaign
+// context is cancelled (via Stop).
 func (s *campaignService) runWorker(ctx context.Context, run *domain.CampaignRun, graph *CompiledGraph, tenantID string, workerID int, isSIP bool, wg *sync.WaitGroup) {
 	defer wg.Done()
 	log := s.logger.With(zap.String("agent_id", run.AgentID), zap.Int("worker", workerID))
@@ -356,6 +440,18 @@ func (s *campaignService) runWorker(ctx context.Context, run *domain.CampaignRun
 	}
 }
 
+// gatewayCallRequest is the JSON payload sent to the voice-gateway's
+// POST /call endpoint to originate an outbound SIP call.
+//
+// Example JSON:
+//
+//	{
+//	  "to": "+15551234567",
+//	  "from": "0000000000",
+//	  "mode": "playback",
+//	  "trunk_id": "trunk_01J4...",
+//	  "audio_data": "<base64-encoded WAV>"
+//	}
 type gatewayCallRequest struct {
 	To        string `json:"to"`
 	From      string `json:"from"`
@@ -364,6 +460,9 @@ type gatewayCallRequest struct {
 	AudioData string `json:"audio_data,omitempty"`
 }
 
+// gatewayCallResponse is the JSON response from the voice-gateway after
+// placing a call. CallStatus values include "answered", "no_answer",
+// "busy", "failed".
 type gatewayCallResponse struct {
 	Status     string `json:"status"`
 	CallID     string `json:"call_id,omitempty"`
@@ -371,6 +470,19 @@ type gatewayCallResponse struct {
 	Error      string `json:"error,omitempty"`
 }
 
+// executeSIPTask handles a single outbound SIP call task:
+//  1. Resolves the phone number from the dial config (static, variable, or
+//     {{template}} interpolation from session variables)
+//  2. Runs the graph to generate TTS audio as a WAV buffer
+//  3. POSTs the base64-encoded WAV to the voice-gateway's /call endpoint
+//  4. Returns the call result (callStatus, callID) or error
+//
+// Phone number resolution order:
+//   - PhoneNumberVariable: looks up the variable name in session vars
+//   - {{variable}} templates: replaces placeholders in the static phone number
+//   - Static PhoneNumber: used as-is if no variable/template is configured
+//
+// Returns "skipped" status if no phone number can be resolved.
 func (s *campaignService) executeSIPTask(ctx context.Context, graph *CompiledGraph, tenantID string, vars domain.SessionVariables, log *zap.Logger) (output, callStatus, phoneNumber, callID, errMsg string) {
 	dialCfg := graph.OutboundDialConfig
 	if dialCfg == nil {
@@ -449,6 +561,9 @@ func (s *campaignService) executeSIPTask(ctx context.Context, graph *CompiledGra
 	return outputText, gwResp.CallStatus, phoneNumber, gwResp.CallID, ""
 }
 
+// Stop cancels a running campaign. Sets the status to "stopped" and cancels
+// the context, which causes worker goroutines to exit after finishing their
+// current task. In-progress tasks complete but no new tasks are dequeued.
 func (s *campaignService) Stop(_ context.Context, agentID string) error {
 	s.mu.Lock()
 	run, ok := s.running[agentID]
@@ -467,6 +582,9 @@ func (s *campaignService) Stop(_ context.Context, agentID string) error {
 	return nil
 }
 
+// Reset removes a campaign from the in-memory running map, clearing its task
+// log and returning it to idle state. Cannot be called while the campaign is
+// running or preparing — it must be stopped or completed first.
 func (s *campaignService) Reset(_ context.Context, agentID string) error {
 	s.mu.Lock()
 	run, ok := s.running[agentID]
@@ -486,6 +604,10 @@ func (s *campaignService) Reset(_ context.Context, agentID string) error {
 	return nil
 }
 
+// GetStatus returns a snapshot of the campaign's current state. If no campaign
+// has been started for this agent, returns an idle CampaignRun with an empty
+// task log. The snapshot is a copy so the caller can safely read it without
+// holding the run's mutex.
 func (s *campaignService) GetStatus(_ context.Context, agentID string) (*domain.CampaignRun, error) {
 	s.mu.Lock()
 	run, ok := s.running[agentID]
@@ -519,12 +641,18 @@ func (s *campaignService) GetStatus(_ context.Context, agentID string) (*domain.
 	return snapshot, nil
 }
 
+// GetRun returns the live CampaignRun reference (not a snapshot). Used by the
+// campaign WebSocket handler to read the AudioOut and EventOut channels for
+// real-time streaming. Returns nil if no campaign exists for this agent.
 func (s *campaignService) GetRun(agentID string) *domain.CampaignRun {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.running[agentID]
 }
 
+// List returns snapshots of all campaigns (running, stopped, completed, failed)
+// across all agents. Each entry is a copy with summary fields only (no task log)
+// to keep the response lightweight.
 func (s *campaignService) List(_ context.Context) ([]*domain.CampaignRun, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -548,6 +676,7 @@ func (s *campaignService) List(_ context.Context) ([]*domain.CampaignRun, error)
 	return result, nil
 }
 
+// truncate shortens a string to max characters for log output readability.
 func truncate(s string, max int) string {
 	if len(s) <= max {
 		return s

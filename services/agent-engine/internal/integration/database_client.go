@@ -21,17 +21,48 @@ const (
 	defaultRowLimit     = 1000
 )
 
+// TableSchema represents the structure of a database table with its columns.
+//
+// This is typically returned by GetSchema to describe the structure of tables
+// in a database for schema introspection purposes.
 type TableSchema struct {
 	Name    string         `json:"name"`
 	Columns []ColumnSchema `json:"columns"`
 }
 
+// ColumnSchema describes a single column in a database table.
 type ColumnSchema struct {
 	Name     string `json:"name"`
 	Type     string `json:"type"`
 	Nullable bool   `json:"nullable"`
 }
 
+// DatabaseClient provides a read-only SQL database interface for text-to-SQL
+// operations in the agent engine. It supports PostgreSQL and MySQL databases
+// and enforces read-only query validation to prevent accidental writes.
+//
+// The client manages connection pooling and enforces statement timeouts.
+// All queries are wrapped with LIMIT to prevent excessive data fetching.
+//
+// Example usage:
+//
+//	cred := domain.DecryptedCredential{
+//		Extra: map[string]string{
+//			"db_type": "postgres",
+//			"host": "localhost",
+//			"port": "5432",
+//			"database": "mydb",
+//			"username": "user",
+//		},
+//		APIKey: "password",
+//	}
+//	client, err := NewDatabaseClient(cred)
+//	if err != nil {
+//		return err
+//	}
+//	defer client.Close()
+//
+//	rows, count, elapsed, err := client.Query(ctx, "SELECT * FROM users WHERE age > 18")
 type DatabaseClient struct {
 	db       *sql.DB
 	dbType   string
@@ -39,6 +70,21 @@ type DatabaseClient struct {
 	rowLimit int
 }
 
+// NewDatabaseClient creates a new DatabaseClient from decrypted credentials.
+//
+// The credential must contain:
+// - Extra["db_type"]: "postgres" or "mysql"
+// - Extra["host"]: database server hostname
+// - Extra["port"]: database server port
+// - Extra["database"]: database name
+// - Extra["username"]: database user
+// - Extra["ssl_mode"]: (postgres only) "disable", "require", etc. Defaults to "disable"
+// - APIKey: database password
+//
+// The client sets up connection pooling with a max of 5 open connections
+// and 2 idle connections, with a 5-minute connection lifetime.
+//
+// Returns an error if the database type is unsupported or connection fails.
 func NewDatabaseClient(cred domain.DecryptedCredential) (*DatabaseClient, error) {
 	dbType := cred.Extra["db_type"]
 	host := cred.Extra["host"]
@@ -85,16 +131,31 @@ func NewDatabaseClient(cred domain.DecryptedCredential) (*DatabaseClient, error)
 	}, nil
 }
 
+// Close closes the database connection pool.
+// It should be called when the client is no longer needed.
 func (c *DatabaseClient) Close() error {
 	return c.db.Close()
 }
 
+// Ping verifies that the database connection is alive and working.
+// It returns an error if the connection cannot be established within 10 seconds.
 func (c *DatabaseClient) Ping(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	return c.db.PingContext(ctx)
 }
 
+// ValidateReadOnly checks that a SQL statement is safe for read-only execution.
+//
+// It rejects any statement that:
+// - Is empty
+// - Begins with write operations (INSERT, UPDATE, DELETE, DROP, ALTER, TRUNCATE, CREATE, etc.)
+// - Is not a SELECT, WITH (CTE), EXPLAIN, SHOW, or DESCRIBE statement
+//
+// This function is used to prevent accidental writes when executing user-provided SQL.
+// It strips SQL comments before validation.
+//
+// Returns an error if the SQL statement is not safe to execute as read-only.
 func ValidateReadOnly(sqlStr string) error {
 	normalized := stripSQLComments(sqlStr)
 	normalized = strings.TrimSpace(normalized)
@@ -127,6 +188,30 @@ func ValidateReadOnly(sqlStr string) error {
 	return nil
 }
 
+// Query executes a read-only SQL query and returns results as rows of maps.
+//
+// The query is validated to ensure it is read-only (SELECT, WITH, EXPLAIN, etc.),
+// executed within a 30-second timeout, and limited to defaultRowLimit rows.
+// All results are returned as map[string]interface{} with column names as keys.
+//
+// For PostgreSQL, a statement-level timeout of 30 seconds is set.
+// Byte slices are converted to strings in the result maps.
+//
+// Returns:
+// - results: slice of row maps
+// - count: number of rows returned
+// - elapsed: query execution time (not including validation)
+// - error: validation, connection, query execution, or scan errors
+//
+// Example:
+//
+//	rows, count, elapsed, err := client.Query(ctx, "SELECT id, name FROM users LIMIT 10")
+//	if err != nil {
+//		log.Fatal(err)
+//	}
+//	for _, row := range rows {
+//		fmt.Printf("ID: %v, Name: %v\n", row["id"], row["name"])
+//	}
 func (c *DatabaseClient) Query(ctx context.Context, sqlStr string) ([]map[string]interface{}, int, time.Duration, error) {
 	if err := ValidateReadOnly(sqlStr); err != nil {
 		return nil, 0, 0, err
@@ -197,6 +282,28 @@ func (c *DatabaseClient) Query(ctx context.Context, sqlStr string) ([]map[string
 	return results, len(results), elapsed, nil
 }
 
+// GetSchema retrieves the schema of all tables in the database.
+//
+// It queries the information_schema (for PostgreSQL) or information_schema (for MySQL)
+// to build a list of all tables and their columns, including column types and nullability.
+//
+// The method completes within 30 seconds.
+//
+// Returns a slice of TableSchema, one per table, with columns in their ordinal position order.
+// For PostgreSQL, it queries the 'public' schema; for MySQL, it queries the current database.
+//
+// Example:
+//
+//	schemas, err := client.GetSchema(ctx)
+//	if err != nil {
+//		log.Fatal(err)
+//	}
+//	for _, table := range schemas {
+//		fmt.Printf("Table: %s\n", table.Name)
+//		for _, col := range table.Columns {
+//			fmt.Printf("  Column: %s (%s, nullable: %v)\n", col.Name, col.Type, col.Nullable)
+//		}
+//	}
 func (c *DatabaseClient) GetSchema(ctx context.Context) ([]TableSchema, error) {
 	queryCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()

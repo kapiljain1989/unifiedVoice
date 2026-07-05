@@ -398,6 +398,13 @@ func main() {
 			}
 			sipSrv.RegisterOutboundRoutes(mux)
 			gw.sipServer = sipSrv
+
+			// Start outbound SIP registration for trunks with register=true
+			if database != nil {
+				registrar := NewSIPRegistrar(database.DB(), sipSrv.client, sipSrv.ua)
+				registrar.Start(sigCtx)
+				registrar.RegisterRoutes(mux)
+			}
 		}
 	}
 

@@ -64,17 +64,26 @@ export function CanvasWorkspace({ readOnly }: CanvasWorkspaceProps = {}) {
     selectNode(null);
   }, [selectNode]);
 
+  const removeEdge = useAgentCanvasStore((s) => s.removeEdge);
+
   const onKeyDown = useCallback(
     (event: React.KeyboardEvent) => {
       const target = event.target as HTMLElement;
       if (target.tagName === "INPUT" || target.tagName === "TEXTAREA") return;
 
-      const { selectedNodeId, undo, redo, pushUndo } = useAgentCanvasStore.getState();
+      const { selectedNodeId, edges, undo, redo, pushUndo } = useAgentCanvasStore.getState();
       const isMod = event.metaKey || event.ctrlKey;
 
       if ((event.key === "Delete" || event.key === "Backspace") && selectedNodeId) {
         event.preventDefault();
         removeNode(selectedNodeId);
+      }
+      if ((event.key === "Delete" || event.key === "Backspace") && !selectedNodeId) {
+        const selectedEdge = edges.find((e) => e.selected);
+        if (selectedEdge) {
+          event.preventDefault();
+          removeEdge(selectedEdge.id);
+        }
       }
       if (isMod && event.key === "z" && !event.shiftKey) {
         event.preventDefault();
@@ -97,7 +106,7 @@ export function CanvasWorkspace({ readOnly }: CanvasWorkspaceProps = {}) {
         }
       }
     },
-    [addNode, removeNode]
+    [addNode, removeNode, removeEdge]
   );
 
   return (

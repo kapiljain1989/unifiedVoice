@@ -8,6 +8,7 @@ import type {
   QueueData,
   SIPTrunk,
   TeamMember,
+  TrunkRegistration,
 } from "./console-types";
 
 const GW = "/gateway";
@@ -154,6 +155,13 @@ export async function deleteTrunk(id: string) {
 
 export async function testTrunk(address: string, port: number, transport?: string): Promise<{ address: string; reachable: boolean; latency_ms: number; error?: string }> {
   const res = await apiClient.post(`${GW}/api/trunks/test`, { address, port, transport });
+  return res.data;
+}
+
+// ── Trunk Registrations ──
+
+export async function fetchTrunkRegistrations(): Promise<TrunkRegistration[]> {
+  const res = await apiClient.get<TrunkRegistration[]>(`${GW}/api/trunks/registrations`);
   return res.data;
 }
 

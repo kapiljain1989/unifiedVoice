@@ -44,14 +44,27 @@ const latestVersionSQL = `
 	ORDER BY version DESC
 	LIMIT 1`
 
+// PostgresVersionRepo implements VersionRepo using PostgreSQL (pgxpool).
+// It persists immutable snapshots of agent graph configurations for versioning,
+// deployment, and rollback.
+// Table: agent_versions (version_id ULID PRIMARY KEY, agent_id + version composite key).
 type PostgresVersionRepo struct {
 	pool *pgxpool.Pool
 }
 
+// NewPostgresVersionRepo creates a new PostgreSQL-backed agent version repository.
+// Example usage in cmd/server/main.go:
+//
+//	pool, _ := pgxpool.New(ctx, dbURL)
+//	versionRepo := repository.NewPostgresVersionRepo(pool)
 func NewPostgresVersionRepo(pool *pgxpool.Pool) *PostgresVersionRepo {
 	return &PostgresVersionRepo{pool: pool}
 }
 
+// Create inserts a new agent version record as an immutable snapshot.
+// Serializes GraphData and ValidationErrors as JSONB.
+// version.VersionID (ULID), version.AgentID, version.TenantID, and version.Version
+// must be set by the caller.
 func (r *PostgresVersionRepo) Create(ctx context.Context, version *domain.AgentVersion) error {
 	graphJSON, err := json.Marshal(version.GraphData)
 	if err != nil {
@@ -74,10 +87,14 @@ func (r *PostgresVersionRepo) Create(ctx context.Context, version *domain.AgentV
 	return nil
 }
 
+// GetByAgentAndVersion retrieves a specific version of an agent by agent ID and version number.
+// Returns nil (no error) if the version does not exist.
 func (r *PostgresVersionRepo) GetByAgentAndVersion(ctx context.Context, agentID string, version int) (*domain.AgentVersion, error) {
 	return r.scanVersion(r.pool.QueryRow(ctx, getVersionSQL, agentID, version))
 }
 
+// ListByAgent retrieves all versions of an agent, sorted by version descending (newest first).
+// Returns empty slice if no versions exist.
 func (r *PostgresVersionRepo) ListByAgent(ctx context.Context, agentID string) ([]domain.AgentVersion, error) {
 	rows, err := r.pool.Query(ctx, listVersionsSQL, agentID)
 	if err != nil {
@@ -97,6 +114,7 @@ func (r *PostgresVersionRepo) ListByAgent(ctx context.Context, agentID string) (
 	return versions, nil
 }
 
+// CountByAgent returns the total number of versions for an agent.
 func (r *PostgresVersionRepo) CountByAgent(ctx context.Context, agentID string) (int, error) {
 	var count int
 	if err := r.pool.QueryRow(ctx, countVersionsSQL, agentID).Scan(&count); err != nil {
@@ -105,10 +123,14 @@ func (r *PostgresVersionRepo) CountByAgent(ctx context.Context, agentID string) 
 	return count, nil
 }
 
+// GetLatestVersion retrieves the most recent version of an agent (highest version number).
+// Returns nil (no error) if no versions exist.
 func (r *PostgresVersionRepo) GetLatestVersion(ctx context.Context, agentID string) (*domain.AgentVersion, error) {
 	return r.scanVersion(r.pool.QueryRow(ctx, latestVersionSQL, agentID))
 }
 
+// scanVersion unmarshals a single version row from a pgx.Row.
+// Helper method shared by single-row queries.
 func (r *PostgresVersionRepo) scanVersion(row pgx.Row) (*domain.AgentVersion, error) {
 	var v domain.AgentVersion
 	var graphJSON, errorsJSON []byte
@@ -135,6 +157,8 @@ func (r *PostgresVersionRepo) scanVersion(row pgx.Row) (*domain.AgentVersion, er
 	return &v, nil
 }
 
+// scanVersionRow unmarshals a single version row from pgx.Rows.
+// Helper method shared by multi-row queries.
 func (r *PostgresVersionRepo) scanVersionRow(rows pgx.Rows) (*domain.AgentVersion, error) {
 	var v domain.AgentVersion
 	var graphJSON, errorsJSON []byte
