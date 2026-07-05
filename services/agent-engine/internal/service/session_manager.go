@@ -188,12 +188,15 @@ func (m *sessionManager) EndSession(ctx context.Context, sessionID string, reaso
 	}
 
 	if m.lifecycleProducer != nil {
-		_ = m.lifecycleProducer.PublishSessionEnded(ctx, sessionID, session.AgentID, session.TenantID, string(reason))
+		_ = m.lifecycleProducer.PublishSessionEnded(ctx, sessionID, session.AgentID, session.TenantID,
+			string(reason), session.TotalDurationMs, session.TurnCount, session.TTSCharacters)
 	}
 
 	m.logger.Info("session ended",
 		zap.String("session_id", sessionID),
 		zap.String("reason", string(reason)),
+		zap.Int64("duration_ms", session.TotalDurationMs),
+		zap.Int("turn_count", session.TurnCount),
 	)
 
 	return nil

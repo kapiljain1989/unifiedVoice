@@ -1541,6 +1541,8 @@ spec:
                 secretKeyRef:
                   name: sbc-credentials
                   key: esl-password
+            - name: KAFKA_BROKERS
+              value: "kafka-0.kafka.unifiedvoice.svc.cluster.local:9092"
             - name: AGENT_ENGINE_SERVICE_TOKEN
               valueFrom:
                 secretKeyRef:

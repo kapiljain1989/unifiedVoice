@@ -23,6 +23,11 @@ type RTPListener struct {
 	sendSeq    uint16
 	sendTS     uint32
 	sendSSRC   uint32
+
+	dtmfMu        sync.Mutex
+	dtmfCallback  func(*DTMFEvent)
+	lastDTMFDigit string
+	lastDTMFTS    uint32
 }
 
 func NewRTPListener(port int, codec string) (*RTPListener, error) {
@@ -55,6 +60,12 @@ func (r *RTPListener) RemoteAddrStr() string {
 		return "<nil>"
 	}
 	return r.remoteAddr.String()
+}
+
+func (r *RTPListener) SetDTMFCallback(cb func(*DTMFEvent)) {
+	r.dtmfMu.Lock()
+	r.dtmfCallback = cb
+	r.dtmfMu.Unlock()
 }
 
 func (r *RTPListener) SetRemoteAddr(host string, port int) error {
@@ -107,7 +118,25 @@ func (r *RTPListener) ReceiveAndDecode(ctx context.Context, pcmCh chan []byte, r
 			continue
 		}
 
-		// Skip non-audio payloads (comfort noise PT 13, DTMF PT 101, proprietary PTs)
+		// Handle DTMF events (RFC 2833, PT 101)
+		if pkt.PayloadType == 101 {
+			if evt := ParseRFC2833(pkt.Payload); evt != nil {
+				r.dtmfMu.Lock()
+				dup := evt.Digit == r.lastDTMFDigit && pkt.Timestamp == r.lastDTMFTS
+				if !dup {
+					r.lastDTMFDigit = evt.Digit
+					r.lastDTMFTS = pkt.Timestamp
+				}
+				cb := r.dtmfCallback
+				r.dtmfMu.Unlock()
+				if !dup && cb != nil {
+					cb(evt)
+				}
+			}
+			continue
+		}
+
+		// Skip other non-audio payloads (comfort noise PT 13, etc.)
 		expectedPT := PayloadTypeForCodec(r.codec)
 		if pkt.PayloadType != expectedPT {
 			if frameCount == 0 {

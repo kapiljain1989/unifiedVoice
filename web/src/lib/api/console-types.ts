@@ -1,5 +1,5 @@
 export type CallState = "idle" | "dialing" | "connected" | "hold" | "muted" | "disconnected";
-export type AgentStatus = "Available" | "Busy" | "On Break" | "Wrap-up";
+export type AgentStatus = "Available" | "Busy" | "On Break" | "Wrap-up" | "On Call";
 
 export interface QueueCaller {
   id: string;

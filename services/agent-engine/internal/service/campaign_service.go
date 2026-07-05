@@ -57,13 +57,14 @@ type CampaignService interface {
 // campaign per agent can run at a time. The running map is protected by mu;
 // individual CampaignRun fields are protected by the run's own Mu.
 type campaignService struct {
-	agentSvc    AgentService
-	graphEngine GraphExecutionEngine
-	credSvc     CredentialService
-	gatewayURL  string // voice-gateway base URL for originating SIP calls
-	mu          sync.Mutex
-	running     map[string]*domain.CampaignRun
-	logger      *zap.Logger
+	agentSvc           AgentService
+	graphEngine        GraphExecutionEngine
+	credSvc            CredentialService
+	lifecycleProducer  LifecycleProducer
+	gatewayURL         string
+	mu                 sync.Mutex
+	running            map[string]*domain.CampaignRun
+	logger             *zap.Logger
 }
 
 // NewCampaignService creates a campaign service. The gatewayURL is the
@@ -73,14 +74,15 @@ type campaignService struct {
 // Example (from cmd/server/main.go):
 //
 //	campaignSvc := service.NewCampaignService(agentSvc, graphEngine, credSvc, cfg.GatewayURL)
-func NewCampaignService(agentSvc AgentService, graphEngine GraphExecutionEngine, credSvc CredentialService, gatewayURL string) CampaignService {
+func NewCampaignService(agentSvc AgentService, graphEngine GraphExecutionEngine, credSvc CredentialService, gatewayURL string, lifecycleProducer LifecycleProducer) CampaignService {
 	return &campaignService{
-		agentSvc:    agentSvc,
-		graphEngine: graphEngine,
-		credSvc:     credSvc,
-		gatewayURL:  gatewayURL,
-		running:     make(map[string]*domain.CampaignRun),
-		logger:      observability.Logger().Named("campaign"),
+		agentSvc:          agentSvc,
+		graphEngine:       graphEngine,
+		credSvc:           credSvc,
+		lifecycleProducer: lifecycleProducer,
+		gatewayURL:        gatewayURL,
+		running:           make(map[string]*domain.CampaignRun),
+		logger:            observability.Logger().Named("campaign"),
 	}
 }
 
@@ -305,14 +307,26 @@ func (s *campaignService) prepareAndRun(ctx context.Context, run *domain.Campaig
 	if run.Status == domain.CampaignRunning {
 		run.Status = domain.CampaignCompleted
 	}
+	totalDurationMs := time.Since(run.StartedAt).Milliseconds()
+	completedTasks := run.CompletedTasks
+	failedTasks := run.FailedTasks
+	totalTasks := run.TotalTasks
 	run.Mu.Unlock()
 
 	run.SendEvent(domain.CampaignEvent{Type: "campaign_complete"})
 	closeChannels()
 
+	if s.lifecycleProducer != nil {
+		if err := s.lifecycleProducer.PublishCampaignCompleted(context.Background(),
+			agentID, tenantID, totalTasks, completedTasks, failedTasks, totalDurationMs); err != nil {
+			log.Error("failed to publish campaign completed event", zap.Error(err))
+		}
+	}
+
 	log.Info("campaign finished",
-		zap.Int("completed", run.CompletedTasks),
-		zap.Int("failed", run.FailedTasks),
+		zap.Int("completed", completedTasks),
+		zap.Int("failed", failedTasks),
+		zap.Int64("duration_ms", totalDurationMs),
 	)
 }
 

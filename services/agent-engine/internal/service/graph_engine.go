@@ -182,6 +182,8 @@ type ExecutionSession struct {
 	TTSWg             sync.WaitGroup                       // Waits for TTS pipeline to complete
 	TTSAudio          []byte                               // Accumulated TTS audio (PCM) when in WAV output mode
 	ttsAudioMu        sync.Mutex                           // Protects TTSAudio concurrent access
+	DTMFCh            chan string                           // DTMF digits from voice gateway via WebSocket
+	ControlCh         chan map[string]string                // Control events sent to voice gateway (transfer, hangup)
 }
 
 type graphExecutionEngine struct {
@@ -409,29 +411,29 @@ func (e *graphExecutionEngine) LoadGraph(ctx context.Context, graphData domain.G
 				SourceNodeID: toolNode.ID,
 			})
 		case domain.NodeCallTransfer:
+			xferCfg, _ := parseNodeConfig[domain.CallTransferConfig](toolNode)
+			desc := "Transfer the current call to another number or agent"
+			if xferCfg.Target != "" {
+				desc = fmt.Sprintf("Transfer the current call to %s. Call this tool when the caller should be transferred.", xferCfg.Target)
+			}
 			compiled.ToolDefs = append(compiled.ToolDefs, LLMToolDefinition{
 				Type: "function",
 				Function: LLMFunctionDef{
 					Name:        "transfer_call",
-					Description: "Transfer the current call to another number or agent",
+					Description: desc,
 					Parameters: map[string]interface{}{
 						"type": "object",
 						"properties": map[string]interface{}{
-							"target": map[string]interface{}{
+							"target_number": map[string]interface{}{
 								"type":        "string",
-								"description": "Phone number or SIP URI to transfer to",
+								"description": "Phone number or SIP URI to transfer to (optional if pre-configured)",
 							},
 							"mode": map[string]interface{}{
 								"type":        "string",
 								"enum":        []string{"blind", "attended"},
 								"description": "Transfer mode: blind (immediate) or attended (announce first)",
 							},
-							"announcement": map[string]interface{}{
-								"type":        "string",
-								"description": "Message to say before transferring (attended mode only)",
-							},
 						},
-						"required": []string{"target"},
 					},
 				},
 				SourceNodeID: toolNode.ID,
@@ -663,7 +665,7 @@ func (e *graphExecutionEngine) ExecuteTurn(ctx context.Context, session *Executi
 			}
 
 		case string(domain.NodeLLMBrain):
-			if session.LLMProvider == nil {
+			if session.LLMProvider == nil || userText == "" {
 				continue
 			}
 			traceOut <- domain.OutTraceEvent{
@@ -772,6 +774,11 @@ func (e *graphExecutionEngine) ExecuteTurn(ctx context.Context, session *Executi
 			if llmIsUpstream {
 				continue
 			}
+			// Non-LLM voice output (e.g. greeting): only play on greeting turn.
+			// On subsequent turns the LLM pipeline handles responses.
+			if userText != "" && session.Graph.LLMNode.ID != "" {
+				continue
+			}
 			upstream := e.getUpstreamOutputs(session, nodeID)
 			text := e.resolveOutputText(session, nodeID, upstream)
 			if text != "" {
@@ -783,7 +790,10 @@ func (e *graphExecutionEngine) ExecuteTurn(ctx context.Context, session *Executi
 					Timestamp: time.Now().UnixMilli(),
 				}
 				start := time.Now()
-				e.streamTTSToClient(ctx, session, text, audioOut, traceOut)
+				ttsCtx, ttsCancel := context.WithCancel(ctx)
+				session.BargeInCancel = ttsCancel
+				e.streamTTSToClient(ttsCtx, session, text, audioOut, traceOut)
+				ttsCancel()
 				elapsed := int(time.Since(start).Milliseconds())
 				traceOut <- domain.OutTraceEvent{
 					Type:       "trace",
@@ -830,6 +840,14 @@ func (e *graphExecutionEngine) ExecuteTurn(ctx context.Context, session *Executi
 			}
 
 		case string(domain.NodeOutputEnd):
+			// Skip outputEnd when its upstream LLM didn't run (greeting turn)
+			if userText == "" && session.Graph.LLMNode.ID != "" {
+				if e.isAncestor(session.Graph.Edges, session.Graph.LLMNode.ID, nodeID) {
+					continue
+				}
+			}
+			// Wait for any in-flight TTS to finish before ending the session
+			session.TTSWg.Wait()
 			traceOut <- domain.OutTraceEvent{
 				Type:      "trace",
 				NodeID:    nodeID,

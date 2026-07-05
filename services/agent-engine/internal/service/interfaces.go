@@ -9,8 +9,10 @@ import (
 type LifecycleProducer interface {
 	// PublishSessionStarted publishes a session start event with the given session, agent, and tenant IDs.
 	PublishSessionStarted(ctx context.Context, sessionID, agentID, tenantID string) error
-	// PublishSessionEnded publishes a session end event with the given session, agent, tenant IDs, and end reason.
-	PublishSessionEnded(ctx context.Context, sessionID, agentID, tenantID string, reason string) error
+	// PublishSessionEnded publishes a session end event with the given session, agent, tenant IDs, end reason, and usage metrics.
+	PublishSessionEnded(ctx context.Context, sessionID, agentID, tenantID string, reason string, durationMs int64, turnCount int, ttsCharacters int) error
+	// PublishCampaignCompleted publishes a campaign completion event for billing.
+	PublishCampaignCompleted(ctx context.Context, agentID, tenantID string, totalTasks, completedTasks, failedTasks int, totalDurationMs int64) error
 }
 
 // RedisCache is a wrapper around a Redis client for session and conversation caching.

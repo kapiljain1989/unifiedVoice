@@ -14,6 +14,7 @@ import (
 	"mime/multipart"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -46,12 +47,13 @@ const (
 // -------------------------------------------------------------------
 
 type Config struct {
-	ListenAddr   string
-	STTURL       string // Whisper.cpp server
-	TTSURL       string // Piper TTS server
-	GCPProjectID string
-	GCPRegion    string
-	ClaudeModel  string
+	ListenAddr      string
+	STTURL          string // Whisper.cpp server
+	TTSURL          string // Piper TTS server
+	GCPProjectID    string
+	GCPRegion       string
+	ClaudeModel     string
+	AnthropicAPIKey string // Direct Anthropic API key (fallback when no GCP creds)
 	SystemPrompt string
 	ESLHost         string
 	ESLPort         string
@@ -84,7 +86,8 @@ func loadConfig() Config {
 		TTSURL:       envOr("TTS_URL", "http://piper:5000"),
 		GCPProjectID: envOr("GCP_PROJECT_ID", os.Getenv("ANTHROPIC_VERTEX_PROJECT_ID")),
 		GCPRegion:    envOr("GCP_REGION", envOr("CLOUD_ML_REGION", "us-east5")),
-		ClaudeModel:  envOr("CLAUDE_MODEL", "claude-3-5-haiku@20241022"),
+		ClaudeModel:     envOr("CLAUDE_MODEL", "claude-3-5-haiku@20241022"),
+		AnthropicAPIKey: os.Getenv("ANTHROPIC_API_KEY"),
 		SystemPrompt: envOr("SYSTEM_PROMPT",
 			"You are a helpful voice assistant. Keep responses concise and conversational. "+
 				"Do not use markdown, bullet points, or any text formatting — your responses will be spoken aloud. "+
@@ -151,6 +154,7 @@ type gateway struct {
 	webrtcMgr   *WebRTCManager
 	webhookMgr  *WebhookManager
 	sipServer   *SIPServer
+	usagePub    *usagePublisher
 }
 
 // -------------------------------------------------------------------
@@ -215,13 +219,20 @@ func main() {
 
 	var gcpCreds *google.Credentials
 	if cfg.GCPProjectID == "" {
-		slog.Warn("GCP_PROJECT_ID not set — LLM calls will be unavailable")
+		if cfg.AnthropicAPIKey != "" {
+			slog.Info("using direct Anthropic API for LLM calls")
+		} else {
+			slog.Warn("no LLM configured — set ANTHROPIC_API_KEY or GCP_PROJECT_ID")
+		}
 	} else {
 		ctx := context.Background()
 		var err error
 		gcpCreds, err = google.FindDefaultCredentials(ctx, "https://www.googleapis.com/auth/cloud-platform")
 		if err != nil {
-			slog.Warn("gcp credentials not available — LLM calls will be unavailable", "err", err)
+			slog.Warn("gcp credentials not available", "err", err)
+			if cfg.AnthropicAPIKey != "" {
+				slog.Info("falling back to direct Anthropic API")
+			}
 		}
 	}
 
@@ -237,6 +248,8 @@ func main() {
 		slog.Info("database connected and migrated")
 	}
 
+	usagePub := newUsagePublisher()
+
 	gw := &gateway{
 		cfg:         &cfg,
 		gcpCreds:    gcpCreds,
@@ -246,6 +259,7 @@ func main() {
 		ttsPool:     NewWorkerPool("tts", parseWorkerURLs(cfg.TTSURL)),
 		rateLimiter: NewRateLimiter(100, 200),
 		admission:   NewAdmissionController(500),
+		usagePub:    usagePub,
 	}
 
 	configStore := NewConfigStore(envOr("CONFIG_FILE", "/app/config/config.json"), &cfg)
@@ -421,6 +435,7 @@ func main() {
 	shutCtx, shutCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer shutCancel()
 	_ = srv.Shutdown(shutCtx)
+	usagePub.Close()
 }
 
 // -------------------------------------------------------------------
@@ -1091,12 +1106,20 @@ func (s *session) ttsWorker(ctx context.Context) {
 }
 
 func (s *session) piperSynthesize(ctx context.Context, text string) ([]byte, error) {
-	// Piper HTTP reads request.data as raw text — send plain text, not JSON
-	req, err := http.NewRequestWithContext(ctx, "POST", s.gw.cfg.TTSURL, strings.NewReader(text))
+	// Piper expects GET /api/tts?text=...
+	u, err := url.Parse(s.gw.cfg.TTSURL)
+	if err != nil {
+		return nil, fmt.Errorf("invalid TTS URL: %w", err)
+	}
+	u.Path = "/api/tts"
+	q := u.Query()
+	q.Set("text", text)
+	u.RawQuery = q.Encode()
+
+	req, err := http.NewRequestWithContext(ctx, "GET", u.String(), nil)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Content-Type", "text/plain")
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -1339,9 +1362,11 @@ func isWhisperHallucination(text string) bool {
 	// Exact match hallucinations (1-3 word phrases that Whisper generates from silence)
 	exact := []string{
 		"thanks for watching", "thanks for listening",
-		"bye", "goodbye", "oh",
-		"hmm", "uh", "um",
+		"thank you for watching", "thank you for listening",
+		"bye", "goodbye", "oh", "you",
+		"hmm", "uh", "um", "huh",
 		"all right", "alright",
+		"so", "and", "the", "a",
 	}
 	for _, h := range exact {
 		if cleaned == h {

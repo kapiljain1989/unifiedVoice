@@ -272,9 +272,6 @@ func (e *graphExecutionEngine) dispatchDatabaseTool(ctx context.Context, session
 // dispatchDTMF collects DTMF digits from the caller.
 // Prompts the caller with TTS, waits for digit input, and stores result in a session variable.
 func (e *graphExecutionEngine) dispatchDTMF(ctx context.Context, session *ExecutionSession, sourceNode *domain.GraphNode, call *pendingToolCall) (string, error) {
-	if session.TelephonyProvider == nil {
-		return "", fmt.Errorf("telephony provider not initialized")
-	}
 	dtmfCfg, _ := parseNodeConfig[domain.DTMFConfig](*sourceNode)
 	var args struct {
 		MaxDigits   int    `json:"max_digits"`
@@ -306,9 +303,39 @@ func (e *graphExecutionEngine) dispatchDTMF(ctx context.Context, session *Execut
 		finishKey = "#"
 	}
 
-	digits, err := session.TelephonyProvider.CollectDTMF(ctx, session.CallID, maxDigits, time.Duration(timeoutS)*time.Second, finishKey)
-	if err != nil {
-		return "", fmt.Errorf("collecting DTMF: %w", err)
+	var digits string
+	var err error
+	timeout := time.Duration(timeoutS) * time.Second
+
+	if session.TelephonyProvider != nil {
+		digits, err = session.TelephonyProvider.CollectDTMF(ctx, session.CallID, maxDigits, timeout, finishKey)
+		if err != nil {
+			return "", fmt.Errorf("collecting DTMF: %w", err)
+		}
+	} else if session.DTMFCh != nil {
+		var collected []byte
+		timer := time.NewTimer(timeout)
+		defer timer.Stop()
+		for len(collected) < maxDigits {
+			select {
+			case digit := <-session.DTMFCh:
+				if digit == finishKey {
+					goto done
+				}
+				collected = append(collected, digit...)
+			case <-timer.C:
+				goto done
+			case <-ctx.Done():
+				return "", ctx.Err()
+			}
+		}
+	done:
+		digits = string(collected)
+		if digits == "" {
+			return "No DTMF digits received (timed out)", nil
+		}
+	} else {
+		return "", fmt.Errorf("no DTMF input source available")
 	}
 
 	varName := dtmfCfg.VariableName
@@ -326,9 +353,6 @@ func (e *graphExecutionEngine) dispatchDTMF(ctx context.Context, session *Execut
 // dispatchCallTransfer transfers the current call to another number or agent.
 // Supports blind transfer (immediate) and attended transfer (announce before transferring).
 func (e *graphExecutionEngine) dispatchCallTransfer(ctx context.Context, session *ExecutionSession, sourceNode *domain.GraphNode, call *pendingToolCall) (string, error) {
-	if session.TelephonyProvider == nil {
-		return "", fmt.Errorf("telephony provider not initialized")
-	}
 	xferCfg, _ := parseNodeConfig[domain.CallTransferConfig](*sourceNode)
 	var args struct {
 		Target       string `json:"target_number"`
@@ -351,26 +375,44 @@ func (e *graphExecutionEngine) dispatchCallTransfer(ctx context.Context, session
 	if mode == "" {
 		mode = "blind"
 	}
-	callerID := xferCfg.CallerID
 
-	switch mode {
-	case "attended":
-		announcement := args.Announcement
-		if announcement == "" {
-			announcement = xferCfg.Announcement
+	if session.TelephonyProvider != nil {
+		callerID := xferCfg.CallerID
+		switch mode {
+		case "attended":
+			announcement := args.Announcement
+			if announcement == "" {
+				announcement = xferCfg.Announcement
+			}
+			err := session.TelephonyProvider.AttendedTransfer(ctx, session.CallID, target, callerID, announcement)
+			if err != nil {
+				return "", fmt.Errorf("attended transfer: %w", err)
+			}
+			return fmt.Sprintf("Call transferred (attended) to %s", target), nil
+		default:
+			err := session.TelephonyProvider.BlindTransfer(ctx, session.CallID, target, callerID)
+			if err != nil {
+				return "", fmt.Errorf("blind transfer: %w", err)
+			}
+			return fmt.Sprintf("Call transferred (blind) to %s", target), nil
 		}
-		err := session.TelephonyProvider.AttendedTransfer(ctx, session.CallID, target, callerID, announcement)
-		if err != nil {
-			return "", fmt.Errorf("attended transfer: %w", err)
-		}
-		return fmt.Sprintf("Call transferred (attended) to %s", target), nil
-	default:
-		err := session.TelephonyProvider.BlindTransfer(ctx, session.CallID, target, callerID)
-		if err != nil {
-			return "", fmt.Errorf("blind transfer: %w", err)
-		}
-		return fmt.Sprintf("Call transferred (blind) to %s", target), nil
 	}
+
+	// WebSocket-based call: send transfer request to voice gateway
+	if session.ControlCh != nil {
+		select {
+		case session.ControlCh <- map[string]string{
+			"type":   "transfer_call",
+			"target": target,
+			"mode":   mode,
+		}:
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+		return fmt.Sprintf("Call transfer initiated to %s", target), nil
+	}
+
+	return "", fmt.Errorf("no telephony provider or control channel available")
 }
 
 // dispatchCallControl performs call control actions: hold, resume, mute, unmute, or hangup.

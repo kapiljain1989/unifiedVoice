@@ -413,6 +413,8 @@ data:
         - kafka-0.kafka.unifiedvoice.svc.cluster.local:9092
       lifecycle_topic: jobs.lifecycle
       tts_completed_topic: tts.completed
+      agent_lifecycle_topic: agent.sessions.lifecycle
+      gateway_usage_topic: gateway.usage
       group_id: billing-lifecycle
     kafka_producer:
       brokers:

@@ -145,18 +145,24 @@ export default function ConsolePage() {
   useEffect(() => {
     setCallState(webrtc.callState);
     if (webrtc.callId) setCallId(webrtc.callId);
+    if (webrtc.callState === "connected") setAgentStatus("On Call");
   }, [webrtc.callState, webrtc.callId]);
 
-  const sseCallId = (webrtc.callState === "connected" || callState === "dialing")
-    ? (siprecCallId || webrtc.callId)
-    : null;
+  const [pendingSummaryCallId, setPendingSummaryCallId] = useState<string | null>(null);
+  const sseCallId = pendingSummaryCallId
+    || ((webrtc.callState === "connected" || callState === "dialing")
+      ? (siprecCallId || webrtc.callId)
+      : null);
   const sseStream = useSSEStream(sseCallId);
 
   useEffect(() => {
-    if (sseStream.transcripts.length > 0) setTranscriptEntries(sseStream.transcripts);
-    if (sseStream.suggestions.length > 0) setCopilotSuggestions(sseStream.suggestions);
-    if (sseStream.voiceSentiment) setVoiceSentiment(sseStream.voiceSentiment);
-    if (sseStream.summary) setShowPostCallSummary(true);
+    setTranscriptEntries(sseStream.transcripts);
+    setCopilotSuggestions(sseStream.suggestions);
+    setVoiceSentiment(sseStream.voiceSentiment);
+    if (sseStream.summary) {
+      setShowPostCallSummary(true);
+      setPendingSummaryCallId(null);
+    }
   }, [sseStream.transcripts, sseStream.suggestions, sseStream.summary, sseStream.voiceSentiment]);
 
   useEffect(() => {
@@ -171,10 +177,23 @@ export default function ConsolePage() {
 
   useEffect(() => {
     if (sseStream.callStateFromSSE === "ended") {
+      // Keep SSE alive to receive post-call summary
+      const keepAliveId = siprecCallId || webrtc.callId;
       webrtc.hangup();
       setCallState("disconnected");
+      setAgentStatus("Available");
+      setTranscriptEntries([]);
+      setAiInsights([]);
+      setVoiceSentiment(null);
+      setCopilotSuggestions([]);
       setSiprecCallId(null);
-      resetCallData();
+      setConferenceActive(false);
+      setConferenceParty(null);
+      // Don't clear pendingSummaryCallId — set it to keep SSE alive for summary
+      if (keepAliveId && !pendingSummaryCallId) {
+        setPendingSummaryCallId(keepAliveId);
+        setTimeout(() => setPendingSummaryCallId(null), 30000);
+      }
       setTimeout(() => setCallState("idle"), 1500);
     }
   }, [sseStream.callStateFromSSE]);
@@ -191,6 +210,7 @@ export default function ConsolePage() {
     setCopilotSuggestions([]);
     setShowPostCallSummary(false);
     setSiprecCallId(null);
+    setPendingSummaryCallId(null);
     setConferenceActive(false);
     setConferenceParty(null);
   }
@@ -229,13 +249,17 @@ export default function ConsolePage() {
 
   function handleEndCall() {
     setFinalCallDuration(callDuration);
+    // Capture call ID before resetCallData clears it
+    const keepAliveId = siprecCallId || webrtc.callId;
     webrtc.hangup();
     setCallState("disconnected");
-    setSiprecCallId(null);
-    setConferenceActive(false);
-    setConferenceParty(null);
-    setShowTransfer(false);
     resetCallData();
+    setShowTransfer(false);
+    setAgentStatus("Available");
+    // Keep SSE alive to receive post-call summary from server
+    if (keepAliveId) setPendingSummaryCallId(keepAliveId);
+    // Clear SSE keepalive after 15s if summary hasn't arrived
+    setTimeout(() => setPendingSummaryCallId(null), 30000);
     setTimeout(() => setCallState("idle"), 1500);
   }
 
@@ -342,7 +366,10 @@ export default function ConsolePage() {
           webrtc_bridge: true,
         });
         await webrtc.bridge(caller.call_id, agentProfile?.id);
-      } catch {
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Bridge failed";
+        console.error("Queue pick/bridge error:", msg);
+        showNotif(`Bridge failed: ${msg}`, "rose");
         setCallState("idle");
         setSiprecCallId(null);
       }

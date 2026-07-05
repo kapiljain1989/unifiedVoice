@@ -10,6 +10,9 @@ const (
 	ResourceAPICalls         ResourceType = "api_calls"
 	ResourceStreamingMinutes ResourceType = "streaming_minutes"
 	ResourceTTSCharacters    ResourceType = "tts_characters"
+	ResourceAgentMinutes     ResourceType = "agent_minutes"
+	ResourceCallMinutes      ResourceType = "call_minutes"
+	ResourceCampaignMinutes  ResourceType = "campaign_minutes"
 )
 
 type UsageEvent struct {
@@ -38,6 +41,9 @@ type PlanLimits struct {
 	APICalls         float64 `json:"api_calls"`
 	StreamingMinutes float64 `json:"streaming_minutes"`
 	TTSCharacters    float64 `json:"tts_characters"`
+	AgentMinutes     float64 `json:"agent_minutes"`
+	CallMinutes      float64 `json:"call_minutes"`
+	CampaignMinutes  float64 `json:"campaign_minutes"`
 }
 
 func (l PlanLimits) Get(resource ResourceType) float64 {
@@ -52,6 +58,12 @@ func (l PlanLimits) Get(resource ResourceType) float64 {
 		return l.StreamingMinutes
 	case ResourceTTSCharacters:
 		return l.TTSCharacters
+	case ResourceAgentMinutes:
+		return l.AgentMinutes
+	case ResourceCallMinutes:
+		return l.CallMinutes
+	case ResourceCampaignMinutes:
+		return l.CampaignMinutes
 	default:
 		return 0
 	}

@@ -296,7 +296,7 @@ func main() {
 	}
 	graphEngine.SetGatewayConfig(gatewayURL, "", nil)
 
-	campaignSvc := service.NewCampaignService(agentSvc, graphEngine, credSvc, gatewayURL)
+	campaignSvc := service.NewCampaignService(agentSvc, graphEngine, credSvc, gatewayURL, lifecycleProducer)
 	campaignHandler := handler.NewCampaignHandler(campaignSvc)
 
 	go sessionMgr.RunCleanup(ctx, 60*time.Second)

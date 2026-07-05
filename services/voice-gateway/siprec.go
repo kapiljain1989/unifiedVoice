@@ -57,6 +57,7 @@ type siprecSession struct {
 
 	callerNumber string // caller phone number / SIP URI
 	agentNumber  string // agent extension / SIP URI
+	agentID      string // database agent ID for ACD status tracking
 
 	callerConn *websocket.Conn
 	agentConn  *websocket.Conn
@@ -150,6 +151,14 @@ func getOrCreateSIPRECSession(gw *gateway, callID string) *siprecSession {
 		}
 
 		s.onCallEnd()
+
+		if s.gw != nil && s.gw.usagePub != nil {
+			duration := int(time.Since(s.startTime).Seconds())
+			sttMins := time.Since(s.startTime).Minutes()
+			tenantID := envOr("DEFAULT_TENANT_ID", "default")
+			s.gw.usagePub.PublishCallUsage(callID, tenantID, duration, "siprec", sttMins, s.callerNumber)
+		}
+
 		// Keep session in map for 30s so SSE clients can receive the summary
 		time.Sleep(30 * time.Second)
 		siprecSessionsMu.Lock()
@@ -474,30 +483,38 @@ func (s *siprecSession) transcribeAndEmit(ctx context.Context, pcm []byte, speak
 	s.log.Info("STT audio levels", "speaker", speaker, "rms", fmt.Sprintf("%.1f", rms), "pcm_bytes", len(pcm))
 
 	// Skip whisper on silence — avoids hallucinations and saves CPU
-	const silenceThreshold = 150.0
+	const silenceThreshold = 60.0
 	if rms < silenceThreshold {
 		s.log.Info("STT chunk skipped (silence)", "speaker", speaker, "rms", fmt.Sprintf("%.1f", rms))
 		return
 	}
 
-	// Amplify quiet telephony audio (SIP PCMU caller ~70-1100 RMS)
-	// Skip for loud Opus agent audio (~1000-1600 RMS)
-	if rms < 1000 {
+	// Normalize audio to target RMS for Whisper (-20 dBFS ≈ RMS 3000)
+	// Telephony audio is very quiet (RMS 80-300) — needs significant but
+	// controlled amplification. Normalization adapts gain per chunk instead
+	// of a fixed multiplier, avoiding both under/over-amplification.
+	const targetRMS = 3000.0
+	const maxGain = 25.0
+	if rms < targetRMS {
+		gain := targetRMS / rms
+		if gain > maxGain {
+			gain = maxGain
+		}
 		amplified := make([]byte, len(pcm))
 		copy(amplified, pcm)
-		const gain = 6
 		for i := 0; i < len(amplified)-1; i += 2 {
 			s16 := int16(amplified[i]) | int16(amplified[i+1])<<8
-			v := int32(s16) * gain
+			v := float64(s16) * gain
 			if v > 32767 {
 				v = 32767
 			} else if v < -32768 {
 				v = -32768
 			}
-			amplified[i] = byte(v)
-			amplified[i+1] = byte(v >> 8)
+			amplified[i] = byte(int16(v))
+			amplified[i+1] = byte(int16(v) >> 8)
 		}
 		pcm = amplified
+		s.log.Info("STT normalized", "speaker", speaker, "original_rms", fmt.Sprintf("%.1f", rms), "gain", fmt.Sprintf("%.1f", gain))
 	}
 
 	wav := buildWAV(pcm, sampleRate, 1, 16)
@@ -517,9 +534,15 @@ func (s *siprecSession) transcribeAndEmit(ctx context.Context, pcm []byte, speak
 		return
 	}
 
+	words := strings.Fields(text)
+	if len(words) < 2 {
+		s.log.Info("filtered short transcript", "speaker", speaker, "text", text)
+		return
+	}
+
 	// Track word count for speaking rate analysis
 	if speaker == "customer" {
-		s.voiceSentiment.AddUtterance(len(strings.Fields(text)))
+		s.voiceSentiment.AddUtterance(len(words))
 	}
 
 	utt := &Utterance{
@@ -559,6 +582,9 @@ func (s *siprecSession) whisperTranscribe(ctx context.Context, wav []byte) (stri
 	w.WriteField("temperature", "0")
 	w.WriteField("condition_on_previous_text", "false")
 	w.WriteField("no_speech_threshold", "0.6")
+	w.WriteField("vad_filter", "true")
+	w.WriteField("beam_size", "5")
+	w.WriteField("compression_ratio_threshold", "1.8")
 	w.Close()
 
 	req, err := http.NewRequestWithContext(ctx, "POST", s.gw.cfg.STTURL, &body)
@@ -668,7 +694,7 @@ func (s *siprecSession) coachWorker(ctx context.Context) {
 }
 
 func (s *siprecSession) streamCoachWithRAG(ctx context.Context, history []claudeMessage, ragContext string) (*Suggestion, error) {
-	if s.gw.gcpCreds == nil {
+	if s.gw.gcpCreds == nil && s.gw.cfg.AnthropicAPIKey == "" {
 		return &Suggestion{Category: "none"}, nil
 	}
 
@@ -676,55 +702,18 @@ func (s *siprecSession) streamCoachWithRAG(ctx context.Context, history []claude
 	if ragContext != "" {
 		systemPrompt = ragContext + "\n\nUsing the knowledge base context above, " + coachSystemPrompt
 	}
-	url := fmt.Sprintf(
-		"https://%s-aiplatform.googleapis.com/v1/projects/%s/locations/%s/publishers/anthropic/models/%s:rawPredict",
-		s.gw.cfg.GCPRegion, s.gw.cfg.GCPProjectID, s.gw.cfg.GCPRegion, s.gw.cfg.ClaudeModel,
-	)
 
-	body, _ := json.Marshal(map[string]any{
-		"anthropic_version": "vertex-2023-10-16",
-		"max_tokens":        256,
-		"system":            systemPrompt,
-		"messages":          history,
-	})
-
-	tok, err := s.gw.gcpCreds.TokenSource.Token()
-	if err != nil {
-		return nil, fmt.Errorf("gcp token: %w", err)
+	// Build the user message from history
+	var userMsg string
+	for _, m := range history {
+		userMsg += m.Role + ": " + m.Content + "\n"
 	}
 
-	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
+	text, err := s.callClaude(ctx, systemPrompt, userMsg, 256)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+tok.AccessToken)
 
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		b, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("claude %d: %s", resp.StatusCode, b)
-	}
-
-	var claudeResp struct {
-		Content []struct {
-			Text string `json:"text"`
-		} `json:"content"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&claudeResp); err != nil {
-		return nil, err
-	}
-
-	if len(claudeResp.Content) == 0 {
-		return &Suggestion{Category: "none"}, nil
-	}
-
-	text := claudeResp.Content[0].Text
 	var sugg Suggestion
 	if err := json.Unmarshal([]byte(text), &sugg); err != nil {
 		return &Suggestion{Text: text, Category: "answer", Confidence: 0.7}, nil
@@ -747,6 +736,11 @@ Output format:
 }`
 
 func (s *siprecSession) onCallEnd() {
+	// Reset agent status — safe to call even if WebRTC hangup already did it
+	if s.gw != nil && s.gw.acd != nil && s.agentID != "" {
+		s.gw.acd.OnCallEnd(s.agentID)
+	}
+
 	s.convMu.Lock()
 	conv := make([]Utterance, len(s.conversation))
 	copy(conv, s.conversation)
@@ -755,25 +749,6 @@ func (s *siprecSession) onCallEnd() {
 	s.convMu.Unlock()
 
 	duration := int(time.Since(s.startTime).Seconds())
-
-	if len(conv) == 0 {
-		s.log.Info("no conversation to summarize — saving minimal record")
-		// Still persist call record for reporting
-		if database != nil {
-			endTime := time.Now()
-			rec := &CallRecord{
-				ID: callIDToUUID(s.callID), CallerNumber: s.callerNumber, CalledNumber: s.agentNumber,
-				Mode: "copilot", Status: "completed", StartTime: s.startTime,
-				EndTime: &endTime, Duration: duration, Sentiment: "neutral",
-				LLMModel: s.gw.cfg.ClaudeModel,
-			}
-			saveCtx, saveCancel := context.WithTimeout(context.Background(), 5*time.Second)
-			database.SaveCall(saveCtx, rec)
-			saveCancel()
-			s.log.Info("minimal call record saved")
-		}
-		return
-	}
 
 	// Build transcript text for Claude
 	var transcript strings.Builder
@@ -786,10 +761,16 @@ func (s *siprecSession) onCallEnd() {
 
 	s.log.Info("generating summary", "transcript_length", transcript.Len(), "utterances", len(conv))
 
-	summaryText, err := s.generateSummary(ctx, transcript.String())
-	if err != nil {
-		s.log.Error("summary generation failed", "err", err)
-		summaryText = `{"summary":"Summary generation failed","action_items":[],"commitments_made":[],"sentiment":"neutral"}`
+	var summaryText string
+	if len(conv) == 0 {
+		summaryText = fmt.Sprintf(`{"summary":"Call lasted %d seconds. No speech was detected in the audio.","action_items":[],"commitments_made":[],"sentiment":"neutral"}`, duration)
+	} else {
+		var err error
+		summaryText, err = s.generateSummary(ctx, transcript.String())
+		if err != nil {
+			s.log.Error("summary generation failed", "err", err)
+			summaryText = `{"summary":"Summary generation failed","action_items":[],"commitments_made":[],"sentiment":"neutral"}`
+		}
 	}
 
 	s.log.Info("summary raw response", "text", summaryText[:min(200, len(summaryText))])
@@ -914,21 +895,80 @@ func callIDToUUID(callID string) string {
 }
 
 func (s *siprecSession) generateSummary(ctx context.Context, transcript string) (string, error) {
-	if s.gw.gcpCreds == nil {
-		return `{"summary":"LLM not configured — no GCP credentials","action_items":[],"commitments_made":[],"sentiment":"neutral"}`, nil
+	return s.callClaude(ctx, summarySystemPrompt, transcript, 512)
+}
+
+func (s *siprecSession) callClaude(ctx context.Context, systemPrompt, userMsg string, maxTokens int) (string, error) {
+	// Direct Anthropic API (preferred for simplicity)
+	if s.gw.cfg.AnthropicAPIKey != "" {
+		return s.callClaudeDirectAPI(ctx, systemPrompt, userMsg, maxTokens)
+	}
+	// Vertex AI fallback
+	if s.gw.gcpCreds != nil {
+		return s.callClaudeVertexAI(ctx, systemPrompt, userMsg, maxTokens)
+	}
+	return `{"summary":"LLM not configured — set ANTHROPIC_API_KEY","action_items":[],"commitments_made":[],"sentiment":"neutral"}`, nil
+}
+
+func (s *siprecSession) callClaudeDirectAPI(ctx context.Context, systemPrompt, userMsg string, maxTokens int) (string, error) {
+	model := s.gw.cfg.ClaudeModel
+	// Strip Vertex AI model suffix for direct API
+	if idx := strings.Index(model, "@"); idx > 0 {
+		model = model[:idx]
 	}
 
-	url := fmt.Sprintf(
+	body, _ := json.Marshal(map[string]any{
+		"model":      model,
+		"max_tokens": maxTokens,
+		"system":     systemPrompt,
+		"messages": []claudeMessage{
+			{Role: "user", Content: userMsg},
+		},
+	})
+
+	req, err := http.NewRequestWithContext(ctx, "POST", "https://api.anthropic.com/v1/messages", bytes.NewReader(body))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("x-api-key", s.gw.cfg.AnthropicAPIKey)
+	req.Header.Set("anthropic-version", "2023-06-01")
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(resp.Body)
+		return "", fmt.Errorf("anthropic %d: %s", resp.StatusCode, b)
+	}
+
+	var claudeResp struct {
+		Content []struct {
+			Text string `json:"text"`
+		} `json:"content"`
+	}
+	json.NewDecoder(resp.Body).Decode(&claudeResp)
+	if len(claudeResp.Content) == 0 {
+		return "", fmt.Errorf("empty response")
+	}
+	return claudeResp.Content[0].Text, nil
+}
+
+func (s *siprecSession) callClaudeVertexAI(ctx context.Context, systemPrompt, userMsg string, maxTokens int) (string, error) {
+	apiURL := fmt.Sprintf(
 		"https://%s-aiplatform.googleapis.com/v1/projects/%s/locations/%s/publishers/anthropic/models/%s:rawPredict",
 		s.gw.cfg.GCPRegion, s.gw.cfg.GCPProjectID, s.gw.cfg.GCPRegion, s.gw.cfg.ClaudeModel,
 	)
 
 	body, _ := json.Marshal(map[string]any{
 		"anthropic_version": "vertex-2023-10-16",
-		"max_tokens":        512,
-		"system":            summarySystemPrompt,
+		"max_tokens":        maxTokens,
+		"system":            systemPrompt,
 		"messages": []claudeMessage{
-			{Role: "user", Content: transcript},
+			{Role: "user", Content: userMsg},
 		},
 	})
 
@@ -937,7 +977,7 @@ func (s *siprecSession) generateSummary(ctx context.Context, transcript string) 
 		return "", err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, "POST", apiURL, bytes.NewReader(body))
 	if err != nil {
 		return "", err
 	}
@@ -1010,7 +1050,7 @@ func (s *siprecSession) broadcastSSE(event map[string]any) {
 	}
 	s.sseMu.Unlock()
 
-	if t, ok := event["type"]; ok && (t == "voice_sentiment" || t == "transcript") {
+	if t, ok := event["type"]; ok && (t == "voice_sentiment" || t == "transcript" || t == "summary") {
 		s.log.Info("SSE broadcast", "type", t, "clients", clientCount)
 	}
 }
@@ -1062,6 +1102,37 @@ func (gw *gateway) handleEvents(w http.ResponseWriter, r *http.Request) {
 		s.removeSSEClient(ch)
 		slog.Info("SSE client disconnected", "call_id", callID)
 	}()
+
+	// Replay existing transcripts and suggestions so late-joining clients see full history
+	s.convMu.Lock()
+	existingConv := make([]Utterance, len(s.conversation))
+	copy(existingConv, s.conversation)
+	existingSuggs := make([]Suggestion, len(s.allSuggs))
+	copy(existingSuggs, s.allSuggs)
+	s.convMu.Unlock()
+
+	for _, utt := range existingConv {
+		data, _ := json.Marshal(map[string]any{
+			"type":    "transcript",
+			"speaker": utt.Speaker,
+			"text":    utt.Text,
+		})
+		fmt.Fprintf(w, "data: %s\n\n", data)
+	}
+	for _, sugg := range existingSuggs {
+		data, _ := json.Marshal(map[string]any{
+			"type":       "suggestion",
+			"suggestion": sugg.Text,
+			"category":   sugg.Category,
+			"confidence": sugg.Confidence,
+			"context":    sugg.Context,
+		})
+		fmt.Fprintf(w, "data: %s\n\n", data)
+	}
+	if len(existingConv) > 0 || len(existingSuggs) > 0 {
+		flusher.Flush()
+		slog.Info("SSE replayed history", "call_id", callID, "transcripts", len(existingConv), "suggestions", len(existingSuggs))
+	}
 
 	ctx := r.Context()
 	for {

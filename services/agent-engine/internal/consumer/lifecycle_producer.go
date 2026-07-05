@@ -61,12 +61,18 @@ func NewKafkaLifecycleProducer(producer *kafka.Producer) service.LifecycleProduc
 //	  "timestamp": 1720109100000
 //	}
 type lifecycleEvent struct {
-	Type      string `json:"type"`
-	SessionID string `json:"session_id"`
-	AgentID   string `json:"agent_id"`
-	TenantID  string `json:"tenant_id"`
-	Reason    string `json:"reason,omitempty"`
-	Timestamp int64  `json:"timestamp"`
+	Type           string `json:"type"`
+	SessionID      string `json:"session_id,omitempty"`
+	AgentID        string `json:"agent_id"`
+	TenantID       string `json:"tenant_id"`
+	Reason         string `json:"reason,omitempty"`
+	DurationMs     int64  `json:"duration_ms,omitempty"`
+	TurnCount      int    `json:"turn_count,omitempty"`
+	TTSCharacters  int    `json:"tts_characters,omitempty"`
+	TotalTasks     int    `json:"total_tasks,omitempty"`
+	CompletedTasks int    `json:"completed_tasks,omitempty"`
+	FailedTasks    int    `json:"failed_tasks,omitempty"`
+	Timestamp      int64  `json:"timestamp"`
 }
 
 // PublishSessionStarted emits a "session_started" event when a user connects
@@ -111,15 +117,33 @@ func (p *kafkaLifecycleProducer) PublishSessionStarted(ctx context.Context, sess
 //	    "tenant_acme",                    // tenantID
 //	    "user_disconnect",                // reason
 //	)
-func (p *kafkaLifecycleProducer) PublishSessionEnded(ctx context.Context, sessionID, agentID, tenantID string, reason string) error {
+func (p *kafkaLifecycleProducer) PublishSessionEnded(ctx context.Context, sessionID, agentID, tenantID string, reason string, durationMs int64, turnCount int, ttsCharacters int) error {
 	event := lifecycleEvent{
-		Type:      "session_ended",
-		SessionID: sessionID,
-		AgentID:   agentID,
-		TenantID:  tenantID,
-		Reason:    reason,
-		Timestamp: time.Now().UnixMilli(),
+		Type:          "session_ended",
+		SessionID:     sessionID,
+		AgentID:       agentID,
+		TenantID:      tenantID,
+		Reason:        reason,
+		DurationMs:    durationMs,
+		TurnCount:     turnCount,
+		TTSCharacters: ttsCharacters,
+		Timestamp:     time.Now().UnixMilli(),
 	}
 	data, _ := json.Marshal(event)
 	return p.producer.Publish(ctx, sessionID, data)
+}
+
+func (p *kafkaLifecycleProducer) PublishCampaignCompleted(ctx context.Context, agentID, tenantID string, totalTasks, completedTasks, failedTasks int, totalDurationMs int64) error {
+	event := lifecycleEvent{
+		Type:           "campaign_completed",
+		AgentID:        agentID,
+		TenantID:       tenantID,
+		TotalTasks:     totalTasks,
+		CompletedTasks: completedTasks,
+		FailedTasks:    failedTasks,
+		DurationMs:     totalDurationMs,
+		Timestamp:      time.Now().UnixMilli(),
+	}
+	data, _ := json.Marshal(event)
+	return p.producer.Publish(ctx, agentID, data)
 }

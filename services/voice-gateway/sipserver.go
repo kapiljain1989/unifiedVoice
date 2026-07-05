@@ -619,6 +619,71 @@ func (s *SIPServer) SendBYE(callID string) {
 	}
 }
 
+func (s *SIPServer) SendREFER(callID string, target string) {
+	s.sessMu.Lock()
+	var sess *siprecRTPSession
+	for key, se := range s.sessions {
+		if strings.HasPrefix(key, callID) {
+			sess = se
+			break
+		}
+	}
+	s.sessMu.Unlock()
+
+	if sess == nil || sess.sipSource == "" {
+		slog.Error("SendREFER: no session or source", "call_id", callID)
+		return
+	}
+
+	host, port, err := net.SplitHostPort(sess.sipSource)
+	if err != nil {
+		host = sess.sipSource
+		port = "5060"
+	}
+	portNum := 5060
+	fmt.Sscanf(port, "%d", &portNum)
+
+	recipient := sip.Uri{Scheme: "sip", Host: host, Port: portNum}
+	referReq := sip.NewRequest(sip.REFER, recipient)
+	referReq.SetDestination(sess.sipSource)
+
+	var referFrom, referTo string
+	if sess.isOutbound {
+		referFrom = sess.sipFrom
+		referTo = fmt.Sprintf("%s;tag=%s", sess.sipTo, sess.toTag)
+	} else {
+		referFrom = fmt.Sprintf("%s;tag=%s", sess.sipTo, sess.toTag)
+		referTo = fmt.Sprintf("%s;tag=%s", sess.sipFrom, sess.fromTag)
+	}
+	referReq.AppendHeader(sip.NewHeader("From", referFrom))
+	referReq.AppendHeader(sip.NewHeader("To", referTo))
+	referReq.AppendHeader(sip.NewHeader("Call-ID", sess.sipCallID))
+	referReq.AppendHeader(sip.NewHeader("CSeq", "3 REFER"))
+	referReq.AppendHeader(sip.NewHeader("Max-Forwards", "70"))
+	referReq.AppendHeader(sip.NewHeader("Refer-To", fmt.Sprintf("<sip:%s@%s>", target, host)))
+	referReq.AppendHeader(sip.NewHeader("Content-Length", "0"))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	tx, err := s.client.TransactionRequest(ctx, referReq, sipgo.ClientRequestAddVia)
+	if err != nil {
+		slog.Error("SendREFER: transaction failed", "call_id", callID, "target", target, "err", err)
+		return
+	}
+	defer tx.Terminate()
+
+	slog.Info("SIP REFER sent", "call_id", callID, "target", target, "destination", sess.sipSource)
+
+	select {
+	case resp := <-tx.Responses():
+		slog.Info("SIP REFER response", "call_id", callID, "status", resp.StatusCode)
+	case <-tx.Done():
+	case <-ctx.Done():
+		slog.Warn("SendREFER: timeout waiting for response", "call_id", callID)
+	}
+}
+
 func (s *SIPServer) ActiveSessions() int {
 	s.sessMu.Lock()
 	defer s.sessMu.Unlock()

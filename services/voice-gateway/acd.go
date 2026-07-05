@@ -264,4 +264,5 @@ func (a *ACD) OnCallStart(agentID string) {
 	defer cancel()
 
 	a.db.ExecContext(ctx, `UPDATE agents SET active_calls=active_calls+1, status='On Call' WHERE id=$1`, agentID)
+	slog.Info("ACD call started", "agent_id", agentID)
 }

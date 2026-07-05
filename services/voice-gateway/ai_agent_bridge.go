@@ -38,9 +38,10 @@ type AIAgentBridge struct {
 	cancel      context.CancelFunc
 	log         *slog.Logger
 
-	mu             sync.Mutex
-	ttsSuppressSTT bool
-	closed         bool
+	mu                 sync.Mutex
+	ttsSuppressSTT     bool
+	closed             bool
+	transferredToQueue bool
 
 	callerNumber string
 	calledNumber string
@@ -72,6 +73,8 @@ type agentEngineEvent struct {
 	EndReason  string `json:"end_reason,omitempty"`
 	TurnCount  int    `json:"turn_count,omitempty"`
 	DurationMs int64  `json:"duration_ms,omitempty"`
+	Target     string `json:"target,omitempty"`
+	Mode       string `json:"mode,omitempty"`
 }
 
 func NewAIAgentBridge(gw *gateway, sipServer *SIPServer, callID, agentID, tenantID string,
@@ -105,6 +108,8 @@ func (b *AIAgentBridge) Start(ctx context.Context) error {
 	}
 
 	b.log.Info("AI agent bridge started", "caller", b.callerNumber, "called", b.calledNumber)
+
+	b.rtpListener.SetDTMFCallback(b.onDTMF)
 
 	go b.rtpToAgent(ctx)
 	go b.agentToRTP(ctx)
@@ -238,6 +243,17 @@ func (b *AIAgentBridge) agentToRTP(ctx context.Context) {
 	}
 }
 
+func (b *AIAgentBridge) onDTMF(evt *DTMFEvent) {
+	b.log.Info("DTMF detected", "digit", evt.Digit, "duration_ms", evt.Duration)
+	if b.wsConn == nil {
+		return
+	}
+	msg := map[string]string{"type": "dtmf_input", "digit": evt.Digit}
+	if err := b.wsConn.WriteJSON(msg); err != nil {
+		b.log.Error("send DTMF to agent-engine", "err", err)
+	}
+}
+
 func (b *AIAgentBridge) handleEvent(ctx context.Context, event *agentEngineEvent) {
 	switch event.Type {
 	case "session_started":
@@ -290,6 +306,35 @@ func (b *AIAgentBridge) handleEvent(ctx context.Context, event *agentEngineEvent
 	case "error":
 		b.log.Error("agent-engine error", "code", event.Code, "message", event.Message)
 
+	case "transfer_call":
+		b.log.Info("transfer_call event received", "target", event.Target, "mode", event.Mode)
+		if event.Target != "" && b.gw != nil && b.gw.queueMgr != nil {
+			queueName := event.Target
+			if len(queueName) > 0 {
+				queueName = strings.ToUpper(queueName[:1]) + queueName[1:]
+			}
+			b.mu.Lock()
+			b.transferredToQueue = true
+			b.mu.Unlock()
+
+			b.gw.queueMgr.AddCaller(queueName, queueEntry{
+				ID:       fmt.Sprintf("q-%d", time.Now().UnixNano()),
+				CallID:   b.callID,
+				Number:   b.callerNumber,
+				Reason:   "IVR transfer",
+				Priority: "normal",
+			})
+			b.log.Info("caller added to queue", "queue", queueName, "caller", b.callerNumber)
+
+			if b.gw.announcer != nil && b.sipSession != nil && b.sipSession.copilot != nil {
+				b.gw.announcer.StartAnnouncements(b.callID, queueName, b.sipSession.copilot)
+			}
+
+			// AI agent's job is done — close bridge to free agent-engine resources.
+			// SIP/RTP stays alive because transferredToQueue is set.
+			go b.Close("transfer_to_queue")
+		}
+
 	case "trace":
 		// Graph execution trace — ignore at bridge level
 	}
@@ -319,7 +364,8 @@ func (b *AIAgentBridge) handleToolCall(ctx context.Context, event *agentEngineEv
 	}
 }
 
-// Close tears down the bridge, hangs up the SIP call, and saves the call record.
+// Close tears down the bridge. If the call was transferred to a queue,
+// keeps the SIP/RTP alive so the caller can wait for an agent.
 func (b *AIAgentBridge) Close(reason string) {
 	b.mu.Lock()
 	if b.closed {
@@ -328,9 +374,11 @@ func (b *AIAgentBridge) Close(reason string) {
 	}
 	b.closed = true
 	transcript := b.transcript
+	queued := b.transferredToQueue
 	b.mu.Unlock()
 
-	b.log.Info("closing AI agent bridge", "reason", reason, "duration", time.Since(b.startTime),
+	b.log.Info("closing AI agent bridge", "reason", reason, "queued", queued,
+		"duration", time.Since(b.startTime),
 		"binary_frames_received", b.binaryFrames, "binary_bytes", b.binaryBytes,
 		"pcm_forwarded", b.pcmForwarded)
 
@@ -340,19 +388,28 @@ func (b *AIAgentBridge) Close(reason string) {
 		b.wsConn.Close()
 	}
 
-	// Cancel the context (stops RTP receiver)
+	// Cancel the bridge context (stops rtpToAgent/agentToRTP goroutines)
 	if b.cancel != nil {
 		b.cancel()
 	}
 
-	// Close RTP listener
+	// Clear DTMF callback so the RTP listener doesn't fire into a closed bridge
 	if b.rtpListener != nil {
-		b.rtpListener.Close()
+		b.rtpListener.SetDTMFCallback(nil)
 	}
 
-	// Send SIP BYE to hang up the call
-	if b.sipServer != nil {
-		b.sipServer.SendBYE(b.callID)
+	if queued {
+		// Transferred to queue: keep SIP/RTP alive for queue announcements.
+		// The call will be torn down when an agent picks from the queue or caller hangs up.
+		b.log.Info("call handed off to queue, keeping SIP/RTP alive")
+	} else {
+		// Normal close: tear down the full call
+		if b.rtpListener != nil {
+			b.rtpListener.Close()
+		}
+		if b.sipServer != nil {
+			b.sipServer.SendBYE(b.callID)
+		}
 	}
 
 	// Save call record
@@ -376,5 +433,9 @@ func (b *AIAgentBridge) saveCallRecord(duration int, reason string, transcript [
 		b.callerNumber, b.calledNumber, "ai_agent", "completed", duration, b.tenantID, transcriptJSON)
 	if err != nil {
 		b.log.Error("save call record", "err", err)
+	}
+
+	if b.gw != nil && b.gw.usagePub != nil {
+		b.gw.usagePub.PublishCallUsage(b.callID, b.tenantID, duration, "ai_agent", 0, b.callerNumber)
 	}
 }

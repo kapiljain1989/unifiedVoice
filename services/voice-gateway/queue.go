@@ -231,6 +231,15 @@ func (qm *QueueManager) handlePickCall(w http.ResponseWriter, r *http.Request) {
 		qm.gw.acd.mu.Unlock()
 	}
 
+	// Store agent ID in SIPREC session so OnCallEnd fires on disconnect
+	if caller.CallID != "" && req.AgentID != "" {
+		siprecSessionsMu.Lock()
+		if s, ok := siprecSessions[caller.CallID]; ok {
+			s.agentID = req.AgentID
+		}
+		siprecSessionsMu.Unlock()
+	}
+
 	writeJSON(w, http.StatusOK, map[string]string{
 		"status":  "ok",
 		"call_id": caller.CallID,

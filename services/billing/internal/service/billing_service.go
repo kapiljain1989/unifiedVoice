@@ -108,6 +108,150 @@ func (s *billingService) RecordTTSUsage(ctx context.Context, requestID, tenantID
 	return nil
 }
 
+func (s *billingService) RecordAgentUsage(ctx context.Context, sessionID, tenantID string, durationMs int64, ttsCharacters int) error {
+	if durationMs <= 0 {
+		return nil
+	}
+
+	minutes := math.Ceil(float64(durationMs)/60000.0*100) / 100
+	if minutes <= 0 {
+		minutes = 0.01
+	}
+
+	now := time.Now().UTC()
+	event := &domain.UsageEvent{
+		EventID:   "evt_" + uuid.New().String()[:21],
+		TenantID:  tenantID,
+		Resource:  domain.ResourceAgentMinutes,
+		Quantity:  minutes,
+		JobID:     sessionID,
+		CreatedAt: now,
+	}
+
+	if err := s.usageRepo.InsertEvent(ctx, event); err != nil {
+		return fmt.Errorf("insert agent usage event: %w", err)
+	}
+
+	monthlyPeriod := now.Format("2006-01")
+	dailyPeriod := now.Format("2006-01-02")
+
+	if err := s.usageRepo.UpsertSummary(ctx, tenantID, domain.ResourceAgentMinutes, monthlyPeriod, minutes); err != nil {
+		return fmt.Errorf("upsert monthly agent summary: %w", err)
+	}
+	if err := s.usageRepo.UpsertSummary(ctx, tenantID, domain.ResourceAgentMinutes, dailyPeriod, minutes); err != nil {
+		s.logger.Warn("failed to upsert daily agent summary", zap.Error(err))
+	}
+
+	s.checkThresholds(ctx, tenantID, domain.ResourceAgentMinutes, monthlyPeriod)
+
+	if ttsCharacters > 0 {
+		if err := s.RecordTTSUsage(ctx, sessionID, tenantID, ttsCharacters); err != nil {
+			s.logger.Warn("failed to record agent TTS usage", zap.Error(err))
+		}
+	}
+
+	return nil
+}
+
+func (s *billingService) RecordCallUsage(ctx context.Context, callID, tenantID string, durationSec int, sttMinutes float64) error {
+	if durationSec <= 0 {
+		return nil
+	}
+
+	minutes := math.Ceil(float64(durationSec)/60.0*100) / 100
+	if minutes <= 0 {
+		minutes = 0.01
+	}
+
+	now := time.Now().UTC()
+	event := &domain.UsageEvent{
+		EventID:   "evt_" + uuid.New().String()[:21],
+		TenantID:  tenantID,
+		Resource:  domain.ResourceCallMinutes,
+		Quantity:  minutes,
+		JobID:     callID,
+		CreatedAt: now,
+	}
+
+	if err := s.usageRepo.InsertEvent(ctx, event); err != nil {
+		return fmt.Errorf("insert call usage event: %w", err)
+	}
+
+	monthlyPeriod := now.Format("2006-01")
+	dailyPeriod := now.Format("2006-01-02")
+
+	if err := s.usageRepo.UpsertSummary(ctx, tenantID, domain.ResourceCallMinutes, monthlyPeriod, minutes); err != nil {
+		return fmt.Errorf("upsert monthly call summary: %w", err)
+	}
+	if err := s.usageRepo.UpsertSummary(ctx, tenantID, domain.ResourceCallMinutes, dailyPeriod, minutes); err != nil {
+		s.logger.Warn("failed to upsert daily call summary", zap.Error(err))
+	}
+
+	s.checkThresholds(ctx, tenantID, domain.ResourceCallMinutes, monthlyPeriod)
+
+	if sttMinutes > 0 {
+		sttEvent := &domain.UsageEvent{
+			EventID:   "evt_" + uuid.New().String()[:21],
+			TenantID:  tenantID,
+			Resource:  domain.ResourceSTTMinutes,
+			Quantity:  sttMinutes,
+			JobID:     callID,
+			Provider:  "realtime",
+			CreatedAt: now,
+		}
+		if err := s.usageRepo.InsertEvent(ctx, sttEvent); err != nil {
+			s.logger.Warn("failed to insert realtime STT event", zap.Error(err))
+		} else {
+			_ = s.usageRepo.UpsertSummary(ctx, tenantID, domain.ResourceSTTMinutes, monthlyPeriod, sttMinutes)
+			_ = s.usageRepo.UpsertSummary(ctx, tenantID, domain.ResourceSTTMinutes, dailyPeriod, sttMinutes)
+			s.checkThresholds(ctx, tenantID, domain.ResourceSTTMinutes, monthlyPeriod)
+		}
+	}
+
+	return nil
+}
+
+func (s *billingService) RecordCampaignUsage(ctx context.Context, agentID, tenantID string, totalTasks int, totalDurationMs int64) error {
+	if totalDurationMs <= 0 {
+		return nil
+	}
+
+	minutes := math.Ceil(float64(totalDurationMs)/60000.0*100) / 100
+	if minutes <= 0 {
+		minutes = 0.01
+	}
+
+	now := time.Now().UTC()
+	event := &domain.UsageEvent{
+		EventID:  "evt_" + uuid.New().String()[:21],
+		TenantID: tenantID,
+		Resource: domain.ResourceCampaignMinutes,
+		Quantity: minutes,
+		JobID:    agentID,
+		Dimensions: map[string]interface{}{
+			"total_tasks": totalTasks,
+		},
+		CreatedAt: now,
+	}
+
+	if err := s.usageRepo.InsertEvent(ctx, event); err != nil {
+		return fmt.Errorf("insert campaign usage event: %w", err)
+	}
+
+	monthlyPeriod := now.Format("2006-01")
+	dailyPeriod := now.Format("2006-01-02")
+
+	if err := s.usageRepo.UpsertSummary(ctx, tenantID, domain.ResourceCampaignMinutes, monthlyPeriod, minutes); err != nil {
+		return fmt.Errorf("upsert monthly campaign summary: %w", err)
+	}
+	if err := s.usageRepo.UpsertSummary(ctx, tenantID, domain.ResourceCampaignMinutes, dailyPeriod, minutes); err != nil {
+		s.logger.Warn("failed to upsert daily campaign summary", zap.Error(err))
+	}
+
+	s.checkThresholds(ctx, tenantID, domain.ResourceCampaignMinutes, monthlyPeriod)
+	return nil
+}
+
 func (s *billingService) checkThresholds(ctx context.Context, tenantID string, resource domain.ResourceType, period string) {
 	if err := s.EnsureSubscription(ctx, tenantID); err != nil {
 		return
@@ -276,6 +420,9 @@ func (s *billingService) GetQuotaStatus(ctx context.Context, tenantID string) (*
 		domain.ResourceAPICalls,
 		domain.ResourceStreamingMinutes,
 		domain.ResourceTTSCharacters,
+		domain.ResourceAgentMinutes,
+		domain.ResourceCallMinutes,
+		domain.ResourceCampaignMinutes,
 	}
 
 	var quotas []QuotaResource
@@ -353,14 +500,38 @@ func (s *billingService) GetAllTenantsUsage(ctx context.Context) ([]TenantUsageI
 			ttsUsed = ttsSummary.Total
 		}
 
+		agentSummary, _ := s.usageRepo.GetSummary(ctx, sub.TenantID, domain.ResourceAgentMinutes, period)
+		agentUsed := float64(0)
+		if agentSummary != nil {
+			agentUsed = agentSummary.Total
+		}
+
+		callSummary, _ := s.usageRepo.GetSummary(ctx, sub.TenantID, domain.ResourceCallMinutes, period)
+		callUsed := float64(0)
+		if callSummary != nil {
+			callUsed = callSummary.Total
+		}
+
+		campaignSummary, _ := s.usageRepo.GetSummary(ctx, sub.TenantID, domain.ResourceCampaignMinutes, period)
+		campaignUsed := float64(0)
+		if campaignSummary != nil {
+			campaignUsed = campaignSummary.Total
+		}
+
 		results = append(results, TenantUsageInfo{
-			TenantID:           sub.TenantID,
-			PlanID:             sub.PlanID,
-			PlanName:           plan.Name,
-			STTMinutesUsed:     sttUsed,
-			STTMinutesLimit:    plan.Limits.STTMinutes,
-			TTSCharactersUsed:  ttsUsed,
-			TTSCharactersLimit: plan.Limits.TTSCharacters,
+			TenantID:             sub.TenantID,
+			PlanID:               sub.PlanID,
+			PlanName:             plan.Name,
+			STTMinutesUsed:       sttUsed,
+			STTMinutesLimit:      plan.Limits.STTMinutes,
+			TTSCharactersUsed:    ttsUsed,
+			TTSCharactersLimit:   plan.Limits.TTSCharacters,
+			AgentMinutesUsed:     agentUsed,
+			AgentMinutesLimit:    plan.Limits.AgentMinutes,
+			CallMinutesUsed:      callUsed,
+			CallMinutesLimit:     plan.Limits.CallMinutes,
+			CampaignMinutesUsed:  campaignUsed,
+			CampaignMinutesLimit: plan.Limits.CampaignMinutes,
 		})
 	}
 

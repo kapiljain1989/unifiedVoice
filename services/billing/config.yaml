@@ -19,6 +19,8 @@ kafka_consumer:
     - localhost:9094
   lifecycle_topic: jobs.lifecycle
   tts_completed_topic: tts.completed
+  agent_lifecycle_topic: agent.sessions.lifecycle
+  gateway_usage_topic: gateway.usage
   group_id: billing-lifecycle
 
 kafka_producer:

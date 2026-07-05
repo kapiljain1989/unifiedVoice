@@ -245,6 +245,9 @@ export function useSSEStream(callId: string | null) {
       return;
     }
 
+    // Reset state from previous call before connecting to new one
+    reset();
+
     const token = getAccessToken();
     const url = `${createSSEUrl(callId)}${token ? `&token=${token}` : ""}`;
     const es = new EventSource(url);
@@ -321,7 +324,7 @@ export function useSSEStream(callId: string | null) {
       es.close();
       esRef.current = null;
     };
-  }, [callId]);
+  }, [callId, reset]);
 
   return { transcripts, suggestions, summary, callStateFromSSE, voiceSentiment, conferenceState, reset };
 }

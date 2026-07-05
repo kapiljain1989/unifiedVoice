@@ -1,24 +1,23 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
-	"strings"
+	"net/url"
 	"sync"
 	"time"
 )
 
 // QueueAnnouncer sends position/wait announcements to callers waiting in queue.
-// Generates TTS via Piper/Whisper and sends audio back via RTP.
+// Generates TTS via Piper and sends audio back via RTP.
 type QueueAnnouncer struct {
-	gw      *gateway
-	active  map[string]context.CancelFunc // callID → cancel
-	mu      sync.Mutex
-	ttsURL  string
+	gw     *gateway
+	active map[string]context.CancelFunc // callID → cancel
+	mu     sync.Mutex
+	ttsURL string
 }
 
 func NewQueueAnnouncer(gw *gateway) *QueueAnnouncer {
@@ -60,39 +59,60 @@ func (qa *QueueAnnouncer) announcementLoop(ctx context.Context, callID, queueNam
 		qa.mu.Unlock()
 	}()
 
-	log := slog.With("call_id", callID, "queue", queueName)
+	log := slog.With("call_id", callID, "queue", queueName, "component", "announcer")
+	log.Info("queue announcements started")
 
 	// Welcome message
 	welcome := fmt.Sprintf("Thank you for calling %s. Please hold while we connect you to the next available agent.", queueName)
 	qa.playTTS(ctx, welcome, copilot, log)
 
-	// Periodic announcements every 30 seconds
+	// Periodic announcements every 30 seconds, with comfort noise in between
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
+
+	// Comfort noise ticker — send silence every 20ms to keep RTP alive
+	comfortTicker := time.NewTicker(20 * time.Millisecond)
+	defer comfortTicker.Stop()
+
+	silenceFrame := make([]byte, 640) // 20ms silence at 16kHz L16
 
 	for {
 		select {
 		case <-ctx.Done():
+			log.Info("queue announcements stopped")
 			return
+
 		case <-ticker.C:
-			position, waitEst := qa.getQueuePosition(callID, queueName)
+			position, waitSec := qa.getQueuePosition(callID, queueName)
 			if position <= 0 {
-				return // caller no longer in queue
+				log.Info("caller left queue, stopping announcements")
+				return
 			}
 
 			var msg string
-			if waitEst > 0 {
-				msg = fmt.Sprintf("You are caller number %d in the queue. Estimated wait time is %d minutes.", position, waitEst)
+			if waitSec >= 120 {
+				msg = fmt.Sprintf("You are caller number %d in the queue. Estimated wait time is about %d minutes. Thank you for your patience.", position, waitSec/60)
+			} else if waitSec >= 60 {
+				msg = fmt.Sprintf("You are caller number %d in the queue. Estimated wait time is about one minute. An agent will be with you shortly.", position)
 			} else {
-				msg = fmt.Sprintf("You are caller number %d in the queue. An agent will be with you shortly.", position)
+				msg = fmt.Sprintf("You are caller number %d in the queue. An agent will be with you shortly. Thank you for holding.", position)
 			}
 
 			qa.playTTS(ctx, msg, copilot, log)
+
+		case <-comfortTicker.C:
+			if copilot == nil || copilot.rtpSession == nil {
+				continue
+			}
+			if err := copilot.rtpSession.listener.SendPCM(silenceFrame); err != nil {
+				log.Info("comfort noise send failed, stopping announcements")
+				return
+			}
 		}
 	}
 }
 
-func (qa *QueueAnnouncer) getQueuePosition(callID, queueName string) (position int, waitMinutes int) {
+func (qa *QueueAnnouncer) getQueuePosition(callID, queueName string) (position int, waitSeconds int) {
 	if qa.gw == nil || qa.gw.queueMgr == nil {
 		return 0, 0
 	}
@@ -108,20 +128,20 @@ func (qa *QueueAnnouncer) getQueuePosition(callID, queueName string) (position i
 	for i, c := range q.Callers {
 		if c.CallID == callID {
 			position = i + 1
-			// Estimate: average 3 minutes per caller ahead
-			waitMinutes = position * 3
-			if waitMinutes < 1 {
-				waitMinutes = 1
+			waitSeconds = position * 180 // 3 minutes per caller ahead
+			if waitSeconds < 60 {
+				waitSeconds = 60
 			}
 			return
 		}
 	}
 
-	return 0, 0 // not in queue anymore
+	return 0, 0
 }
 
 func (qa *QueueAnnouncer) playTTS(ctx context.Context, text string, copilot *siprecSession, log *slog.Logger) {
 	if copilot == nil || copilot.rtpSession == nil {
+		log.Warn("playTTS: no RTP session")
 		return
 	}
 
@@ -131,17 +151,14 @@ func (qa *QueueAnnouncer) playTTS(ctx context.Context, text string, copilot *sip
 	default:
 	}
 
-	// Generate TTS audio
 	pcm, err := qa.synthesize(ctx, text)
 	if err != nil {
-		log.Debug("TTS for announcement", "err", err)
-		// Fallback: send silence (caller hears nothing, better than error)
+		log.Warn("TTS synthesis failed", "err", err)
 		return
 	}
 
-	log.Info("queue announcement", "text", text[:min(60, len(text))])
+	log.Info("queue announcement playing", "text", text[:min(80, len(text))], "pcm_bytes", len(pcm))
 
-	// Send PCM via RTP to caller (16kHz L16 → 8kHz → G.711 → RTP)
 	listener := copilot.rtpSession.listener
 	frameSize := 640 // 20ms at 16kHz L16
 
@@ -159,16 +176,16 @@ func (qa *QueueAnnouncer) playTTS(ctx context.Context, text string, copilot *sip
 		chunk := pcm[off:end]
 
 		if len(chunk) < frameSize {
-			// Pad last frame with silence
 			padded := make([]byte, frameSize)
 			copy(padded, chunk)
 			chunk = padded
 		}
 
 		if err := listener.SendPCM(chunk); err != nil {
+			log.Warn("RTP send failed during announcement", "err", err)
 			return
 		}
-		time.Sleep(18 * time.Millisecond) // ~20ms pacing
+		time.Sleep(18 * time.Millisecond)
 	}
 }
 
@@ -177,11 +194,20 @@ func (qa *QueueAnnouncer) synthesize(ctx context.Context, text string) ([]byte, 
 		return nil, fmt.Errorf("TTS not configured")
 	}
 
-	req, err := http.NewRequestWithContext(ctx, "POST", qa.ttsURL, strings.NewReader(text))
+	// Piper expects GET /api/tts?text=...
+	u, err := url.Parse(qa.ttsURL)
+	if err != nil {
+		return nil, fmt.Errorf("invalid TTS URL: %w", err)
+	}
+	u.Path = "/api/tts"
+	q := u.Query()
+	q.Set("text", text)
+	u.RawQuery = q.Encode()
+
+	req, err := http.NewRequestWithContext(ctx, "GET", u.String(), nil)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Content-Type", "text/plain")
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -199,7 +225,6 @@ func (qa *QueueAnnouncer) synthesize(ctx context.Context, text string) ([]byte, 
 		return nil, err
 	}
 
-	// Strip WAV header → raw PCM
 	pcm := stripWAVHeader(wav)
 
 	// Piper outputs 22050 Hz → resample to 16000 Hz
@@ -207,7 +232,6 @@ func (qa *QueueAnnouncer) synthesize(ctx context.Context, text string) ([]byte, 
 }
 
 // playHoldMusic sends hold music to the caller while on hold.
-// Loops a short TTS message + silence until the call is no longer on hold.
 func (qa *QueueAnnouncer) playHoldMusic(copilot *siprecSession, bridgeCallID string) {
 	if copilot == nil || copilot.rtpSession == nil {
 		return
@@ -216,20 +240,13 @@ func (qa *QueueAnnouncer) playHoldMusic(copilot *siprecSession, bridgeCallID str
 	log := slog.With("call_id", bridgeCallID)
 	log.Info("hold music started")
 
-	// Find the WebRTC session to check onHold flag
-	wm := qa.gw
-	_ = wm
-
-	// Play hold message once
 	ctx := context.Background()
 	qa.playTTS(ctx, "Please hold. Your agent will return shortly.", copilot, log)
 
-	// Send silence (comfort noise) while on hold, checking every 2 seconds
 	silenceFrame := make([]byte, 640) // 20ms silence at 16kHz L16
 	listener := copilot.rtpSession.listener
 
 	for {
-		// Check if the call session still exists
 		siprecSessionsMu.Lock()
 		_, exists := siprecSessions[extractSIPRECCallID(bridgeCallID)]
 		siprecSessionsMu.Unlock()
@@ -237,7 +254,6 @@ func (qa *QueueAnnouncer) playHoldMusic(copilot *siprecSession, bridgeCallID str
 			break
 		}
 
-		// Send silence for 2 seconds (100 frames × 20ms)
 		for i := 0; i < 100; i++ {
 			if err := listener.SendPCM(silenceFrame); err != nil {
 				log.Info("hold music ended (send error)")
@@ -264,7 +280,6 @@ func GenerateTone(freq float64, durationMs int) []byte {
 }
 
 func sin(x float64) float64 {
-	// Taylor series approximation for math.Sin without import
 	x = x - float64(int(x/(2*3.14159)))*2*3.14159
 	if x > 3.14159 {
 		x -= 2 * 3.14159
@@ -274,14 +289,3 @@ func sin(x float64) float64 {
 	x7 := x5 * x * x
 	return x - x3/6 + x5/120 - x7/5040
 }
-
-// min returns the smaller of a or b
-func minInt(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}
-
-// Ensure bytes import is used
-var _ = bytes.NewReader

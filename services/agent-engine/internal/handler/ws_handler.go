@@ -239,6 +239,8 @@ func (h *WSHandler) handleConnect(validator auth.TokenValidator) gin.HandlerFunc
 			Variables:       make(domain.SessionVariables),
 			AudioBuffer:     service.NewAudioBuffer(),
 			MaxToolCalls:    5,
+			DTMFCh:          make(chan string, 10),
+			ControlCh:       make(chan map[string]string, 10),
 		}
 
 		// Notify client the session is ready.
@@ -297,6 +299,11 @@ func (h *WSHandler) handleConnect(validator auth.TokenValidator) gin.HandlerFunc
 			case <-ctx.Done():
 			}
 		}()
+
+		// DTMF debounce: collect digits for a short window before triggering a turn.
+		var dtmfDigits []byte
+		var dtmfTimer *time.Timer
+		const dtmfDebounceMs = 500
 
 		// --- Phase 10: Read loop ---
 		// Blocks on conn.ReadMessage(), dispatching binary (audio) and text (JSON control) frames.
@@ -389,6 +396,62 @@ func (h *WSHandler) handleConnect(validator auth.TokenValidator) gin.HandlerFunc
 					json.Unmarshal(message, &msg)
 					for k, v := range msg.Variables {
 						execSession.Variables[k] = v
+					}
+
+				case "dtmf_input":
+					var msg struct {
+						Type  string `json:"type"`
+						Digit string `json:"digit"`
+					}
+					json.Unmarshal(message, &msg)
+					if msg.Digit != "" {
+						h.logger.Info("DTMF received", zap.String("session_id", session.SessionID), zap.String("digit", msg.Digit))
+						select {
+						case execSession.DTMFCh <- msg.Digit:
+						default:
+						}
+						idleTimer.Reset(idleTimeout)
+
+						// Cancel any in-flight TTS (greeting or previous response)
+						h.graphEngine.HandleBargeIn(ctx, execSession)
+						jsonOut <- domain.OutTTSStop{Type: "tts_stop"}
+
+						// Debounce: collect digits for dtmfDebounceMs before triggering the turn.
+						dtmfDigits = append(dtmfDigits, msg.Digit[0])
+						if dtmfTimer != nil {
+							dtmfTimer.Stop()
+						}
+						collectedDigits := &dtmfDigits
+						dtmfTimer = time.AfterFunc(time.Duration(dtmfDebounceMs)*time.Millisecond, func() {
+							digits := string(*collectedDigits)
+							*collectedDigits = nil
+							h.logger.Info("DTMF debounce fired", zap.String("session_id", session.SessionID), zap.String("digits", digits))
+							jsonOut <- domain.OutTTSStart{Type: "tts_start"}
+							text := "User pressed: " + digits
+							if err := h.graphEngine.ExecuteTurn(ctx, execSession, text, audioOut, traceOut); err != nil {
+								h.logger.Error("DTMF turn error", zap.String("session_id", session.SessionID), zap.Error(err))
+								jsonOut <- domain.OutError{Type: "error", Code: "TURN_ERROR", Message: err.Error()}
+							}
+						drainControl:
+							for {
+								select {
+								case evt := <-execSession.ControlCh:
+									jsonOut <- evt
+								default:
+									break drainControl
+								}
+							}
+							jsonOut <- domain.OutTTSEnd{Type: "tts_end"}
+							if execSession.FlowComplete {
+								durationMs := time.Since(sessionStart).Milliseconds()
+								jsonOut <- domain.OutSessionEnd{
+									Type:       "session_end",
+									TurnCount:  execSession.TurnNumber,
+									DurationMs: durationMs,
+									EndReason:  "flow_complete",
+								}
+							}
+						})
 					}
 
 				case "text_input":
