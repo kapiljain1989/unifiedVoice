@@ -197,11 +197,23 @@ func (p *OpenAISTTProvider) Close(handle STTStreamHandle) error {
 	return nil
 }
 
-// transcribe sends audio to the Whisper API and returns the transcribed text.
-// Converts PCM to WAV format before sending.
+// transcribe sends PCM audio to the Whisper API and returns the transcribed text.
 func (p *OpenAISTTProvider) transcribe(ctx context.Context, audioData []byte, language string) (*STTFinalResult, error) {
 	wavData := pcmToWAV(audioData, 16000, 1, 16)
+	result, err := p.Transcribe(ctx, wavData, language)
+	if err != nil {
+		return nil, err
+	}
+	return &STTFinalResult{
+		Text:       result.Text,
+		Confidence: result.Confidence,
+		DurationMs: result.DurationMs,
+	}, nil
+}
 
+// Transcribe performs a single-shot transcription of pre-built WAV audio.
+// Implements STTBatchProvider for the internal /stt/transcribe endpoint.
+func (p *OpenAISTTProvider) Transcribe(ctx context.Context, wavData []byte, language string) (*STTBatchResult, error) {
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 
@@ -214,21 +226,28 @@ func (p *OpenAISTTProvider) transcribe(ctx context.Context, audioData []byte, la
 	}
 
 	_ = writer.WriteField("model", p.model)
-	_ = writer.WriteField("response_format", "json")
-	if language != "" {
-		lang := language
-		if idx := strings.IndexByte(lang, '-'); idx > 0 {
-			lang = lang[:idx]
-		}
-		_ = writer.WriteField("language", lang)
+	_ = writer.WriteField("response_format", "verbose_json")
+	_ = writer.WriteField("temperature", "0")
+	_ = writer.WriteField("vad_filter", "false")
+	_ = writer.WriteField("beam_size", "5")
+	_ = writer.WriteField("no_speech_threshold", "0.5")
+	lang := language
+	if lang == "" || lang == "auto" {
+		lang = "en"
 	}
+	if idx := strings.IndexByte(lang, '-'); idx > 0 {
+		lang = lang[:idx]
+	}
+	_ = writer.WriteField("language", lang)
 	writer.Close()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.baseURL+"/v1/audio/transcriptions", &body)
 	if err != nil {
 		return nil, fmt.Errorf("creating request: %w", err)
 	}
-	req.Header.Set("Authorization", "Bearer "+p.apiKey)
+	if p.apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+p.apiKey)
+	}
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 
 	resp, err := p.client.Do(req)
@@ -239,20 +258,69 @@ func (p *OpenAISTTProvider) transcribe(ctx context.Context, audioData []byte, la
 
 	if resp.StatusCode != http.StatusOK {
 		respBody, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("OpenAI STT error (HTTP %d): %s", resp.StatusCode, string(respBody))
+		return nil, fmt.Errorf("whisper STT error (HTTP %d): %s", resp.StatusCode, string(respBody))
 	}
 
-	var result struct {
-		Text string `json:"text"`
+	var whisperResp struct {
+		Text     string  `json:"text"`
+		Language string  `json:"language"`
+		Duration float64 `json:"duration"`
+		Segments []struct {
+			Text  string  `json:"text"`
+			Start float64 `json:"start"`
+			End   float64 `json:"end"`
+		} `json:"segments"`
+		Words []struct {
+			Word  string  `json:"word"`
+			Start float64 `json:"start"`
+			End   float64 `json:"end"`
+		} `json:"words"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if err := json.NewDecoder(resp.Body).Decode(&whisperResp); err != nil {
 		return nil, fmt.Errorf("decoding response: %w", err)
 	}
 
-	return &STTFinalResult{
-		Text:       result.Text,
-		Confidence: 1.0,
-	}, nil
+	result := &STTBatchResult{
+		Text:       whisperResp.Text,
+		Language:   whisperResp.Language,
+		Confidence: 0.95,
+		DurationMs: int64(whisperResp.Duration * 1000),
+	}
+
+	for _, seg := range whisperResp.Segments {
+		result.Segments = append(result.Segments, STTSegment{
+			Text:       seg.Text,
+			StartMs:    int64(seg.Start * 1000),
+			EndMs:      int64(seg.End * 1000),
+			Confidence: 0.95,
+			Language:   whisperResp.Language,
+		})
+	}
+
+	wordIdx := 0
+	for i := range result.Segments {
+		for wordIdx < len(whisperResp.Words) {
+			w := whisperResp.Words[wordIdx]
+			wStartMs := int64(w.Start * 1000)
+			if wStartMs >= result.Segments[i].EndMs && i < len(result.Segments)-1 {
+				break
+			}
+			result.Segments[i].Words = append(result.Segments[i].Words, STTWord{
+				Word:    w.Word,
+				StartMs: wStartMs,
+				EndMs:   int64(w.End * 1000),
+			})
+			wordIdx++
+		}
+	}
+
+	p.logger.Info("transcription complete",
+		zap.String("language", whisperResp.Language),
+		zap.Int("segments", len(result.Segments)),
+		zap.Int64("duration_ms", result.DurationMs),
+	)
+
+	return result, nil
 }
 
 // pcmToWAV converts raw PCM audio data to WAV format with the given parameters.

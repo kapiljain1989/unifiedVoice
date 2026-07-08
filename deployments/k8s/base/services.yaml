@@ -442,8 +442,8 @@ spec:
           env:
             - name: STT_CONFIG_PATH
               value: /etc/config/config.yaml
-            - name: OPENAI_API_KEY
-              value: not-needed
+            - name: AGENT_ENGINE_URL
+              value: "http://agent-engine:8097"
           volumeMounts:
             - name: config
               mountPath: /etc/config
@@ -920,6 +920,8 @@ spec:
               value: /etc/config/config.yaml
             - name: STREAMING_STT_MIGRATIONS_PATH
               value: /migrations/streaming-stt
+            - name: AGENT_ENGINE_URL
+              value: "http://agent-engine:8097"
           volumeMounts:
             - name: config
               mountPath: /etc/config
@@ -1427,6 +1429,10 @@ spec:
               value: /migrations/agent-engine
             - name: AGENT_ENGINE_GATEWAY_URL
               value: "http://voice-gateway.unifiedvoice.svc.cluster.local:8080/v1/gateway"
+            - name: STT_BASE_URL
+              value: "http://whisper:8000"
+            - name: STT_MODEL
+              value: "Systran/faster-whisper-small"
           volumeMounts:
             - name: config
               mountPath: /etc/config

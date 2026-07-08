@@ -2,6 +2,7 @@ package handler
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 
@@ -29,6 +30,7 @@ type InternalHandler struct {
 	credSvc         service.CredentialService
 	providerFactory provider.ProviderFactory
 	defaultLLM      provider.LLMStreamingProvider
+	defaultSTT      provider.STTBatchProvider
 }
 
 func NewInternalHandler(
@@ -37,6 +39,7 @@ func NewInternalHandler(
 	credSvc service.CredentialService,
 	providerFactory provider.ProviderFactory,
 	defaultLLM provider.LLMStreamingProvider,
+	defaultSTT provider.STTBatchProvider,
 ) *InternalHandler {
 	return &InternalHandler{
 		provisioningSvc: provisioningSvc,
@@ -44,6 +47,7 @@ func NewInternalHandler(
 		credSvc:         credSvc,
 		providerFactory: providerFactory,
 		defaultLLM:      defaultLLM,
+		defaultSTT:      defaultSTT,
 	}
 }
 
@@ -54,6 +58,7 @@ func (h *InternalHandler) RegisterRoutes(router *gin.Engine) {
 	internal.POST("/ragflow/provision-user", h.provisionUser)
 	internal.POST("/database/context", h.getDatabaseContext)
 	internal.POST("/llm/complete", h.llmComplete)
+	internal.POST("/stt/transcribe", h.sttTranscribe)
 }
 
 // provisionUserRequest is the payload for creating a RAGFlow user account.
@@ -268,4 +273,56 @@ func (h *InternalHandler) llmComplete(c *gin.Context) {
 		resp["usage"] = usage
 	}
 	c.JSON(http.StatusOK, resp)
+}
+
+func (h *InternalHandler) sttTranscribe(c *gin.Context) {
+	tenantID := c.PostForm("tenant_id")
+	if tenantID == "" {
+		tenantID = "default"
+	}
+
+	ctx := c.Request.Context()
+
+	stt := h.defaultSTT
+
+	if h.credSvc != nil && h.providerFactory != nil {
+		cred, err := h.credSvc.GetByType(ctx, tenantID, domain.CredTypeSTTProvider)
+		if err == nil && cred != nil {
+			_, decrypted, err := h.credSvc.GetDecrypted(ctx, tenantID, cred.CredentialID)
+			if err == nil && decrypted != nil {
+				p, err := h.providerFactory.CreateSTTBatchProvider(cred.Provider, decrypted)
+				if err == nil {
+					stt = p
+				}
+			}
+		}
+	}
+
+	if stt == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "no STT provider configured"})
+		return
+	}
+
+	file, _, err := c.Request.FormFile("file")
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("missing audio file: %v", err)})
+		return
+	}
+	defer file.Close()
+
+	wavData, err := io.ReadAll(file)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("reading audio: %v", err)})
+		return
+	}
+
+	language := c.PostForm("language")
+
+	result, err := stt.Transcribe(ctx, wavData, language)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, result)
 }

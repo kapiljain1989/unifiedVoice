@@ -105,12 +105,16 @@ func main() {
 	// Initialize repository
 	sessionRepo := repository.NewPostgresSessionRepository(pool)
 
-	// Initialize service
+	agentEngineURL := os.Getenv("AGENT_ENGINE_URL")
+	providerType := cfg.Provider.Type
+	if agentEngineURL != "" && providerType == "" {
+		providerType = "agent-engine"
+	}
 	streamingSvc := service.NewStreamingService(sessionRepo, service.ProviderConfig{
-		Type:    cfg.Provider.Type,
+		Type:    providerType,
 		BaseURL: cfg.Provider.BaseURL,
 		Model:   cfg.Provider.Model,
-	})
+	}, agentEngineURL)
 
 	// Set up Gin router
 	gin.SetMode(gin.ReleaseMode)

@@ -11,7 +11,6 @@ import (
 	"io"
 	"log/slog"
 	"math"
-	"mime/multipart"
 	"net"
 	"net/http"
 	"net/url"
@@ -147,6 +146,7 @@ type gateway struct {
 	webhookMgr  *WebhookManager
 	sipServer   *SIPServer
 	usagePub    *usagePublisher
+	sttClient   *STTClient
 }
 
 // -------------------------------------------------------------------
@@ -234,6 +234,7 @@ func main() {
 		rateLimiter: NewRateLimiter(100, 200),
 		admission:   NewAdmissionController(500),
 		usagePub:    usagePub,
+		sttClient:   NewSTTClient(cfg.AgentEngineURL),
 	}
 
 	configStore := NewConfigStore(envOr("CONFIG_FILE", "/app/config/config.json"), &cfg)
@@ -707,44 +708,7 @@ func (s *session) transcribeAndSend(ctx context.Context, pcm []byte) {
 
 func (s *session) whisperTranscribe(ctx context.Context, pcm []byte) (string, error) {
 	wav := buildWAV(pcm, sampleRate, 1, 16)
-
-	var body bytes.Buffer
-	w := multipart.NewWriter(&body)
-	part, err := w.CreateFormFile("file", "audio.wav")
-	if err != nil {
-		return "", err
-	}
-	if _, err := part.Write(wav); err != nil {
-		return "", err
-	}
-	w.WriteField("model", "Systran/faster-whisper-base.en")
-	w.WriteField("response_format", "json")
-	w.Close()
-
-	req, err := http.NewRequestWithContext(ctx, "POST", s.gw.cfg.STTURL, &body)
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", w.FormDataContentType())
-
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		b, _ := io.ReadAll(resp.Body)
-		return "", fmt.Errorf("whisper %d: %s", resp.StatusCode, b)
-	}
-
-	var result struct {
-		Text string `json:"text"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return "", err
-	}
-	return result.Text, nil
+	return s.gw.sttClient.Transcribe(ctx, wav, "")
 }
 
 // -------------------------------------------------------------------

@@ -71,8 +71,17 @@ func main() {
 	storageClient := storagev1.NewStorageServiceClient(storageConn)
 
 	storage := service.NewGRPCStorageClient(storageClient)
-	openaiProvider := service.NewOpenAIProvider(cfg.OpenAI)
-	sttSvc := service.NewSTTService([]service.STTProvider{openaiProvider}, storage)
+
+	var providers []service.STTProvider
+	agentEngineURL := os.Getenv("AGENT_ENGINE_URL")
+	if agentEngineURL != "" {
+		providers = append(providers, service.NewAgentEngineProvider(agentEngineURL))
+		logger.Info("STT using agent-engine", zap.String("url", agentEngineURL))
+	} else {
+		providers = append(providers, service.NewOpenAIProvider(cfg.OpenAI))
+		logger.Info("STT using direct OpenAI provider")
+	}
+	sttSvc := service.NewSTTService(providers, storage)
 
 	cons := consumer.New(cfg.Kafka, sttSvc)
 	go func() {

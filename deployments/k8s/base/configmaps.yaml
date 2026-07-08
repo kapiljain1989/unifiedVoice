@@ -195,7 +195,7 @@ data:
       group_id: stt-engine
     openai:
       api_key: "not-needed"
-      model: Systran/faster-whisper-base
+      model: Systran/faster-whisper-small
       base_url: http://whisper:8000/v1
 ---
 apiVersion: v1
@@ -252,7 +252,7 @@ data:
       grpc_addr: storage-svc:9050
     whisper:
       base_url: http://whisper:8000
-      model: Systran/faster-whisper-base
+      model: Systran/faster-whisper-small
     kafka:
       brokers:
         - kafka-0.kafka.unifiedvoice.svc.cluster.local:9092
@@ -381,9 +381,9 @@ data:
     auth:
       jwt_public_key_path: /keys/jwt-public.pem
     provider:
-      type: whisper
-      base_url: http://whisper:8000
-      model: Systran/faster-whisper-base
+      type: agent-engine
+      base_url: http://agent-engine:8097
+      model: Systran/faster-whisper-small
     max_concurrent_streams: 10
     max_session_duration_seconds: 3600
 ---

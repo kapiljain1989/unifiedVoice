@@ -25,16 +25,18 @@ type ProviderConfig struct {
 }
 
 type StreamingService struct {
-	repo           repository.SessionRepository
-	providerConfig ProviderConfig
-	sessions       map[string]*sessionState
-	mu             sync.RWMutex
+	repo            repository.SessionRepository
+	providerConfig  ProviderConfig
+	agentEngineURL  string
+	sessions        map[string]*sessionState
+	mu              sync.RWMutex
 }
 
-func NewStreamingService(repo repository.SessionRepository, cfg ProviderConfig) *StreamingService {
+func NewStreamingService(repo repository.SessionRepository, cfg ProviderConfig, agentEngineURL string) *StreamingService {
 	return &StreamingService{
 		repo:           repo,
 		providerConfig: cfg,
+		agentEngineURL: agentEngineURL,
 		sessions:       make(map[string]*sessionState),
 	}
 }
@@ -44,6 +46,12 @@ func (s *StreamingService) StartSession(ctx context.Context, tenantID, userID, l
 	switch s.providerConfig.Type {
 	case "whisper":
 		provider = NewWhisperProvider(s.providerConfig.BaseURL, s.providerConfig.Model)
+	case "agent-engine":
+		url := s.agentEngineURL
+		if url == "" {
+			url = s.providerConfig.BaseURL
+		}
+		provider = NewAgentEngineSTTProvider(url)
 	default:
 		provider = NewStubProvider()
 	}

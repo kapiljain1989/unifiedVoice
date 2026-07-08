@@ -2,25 +2,19 @@ package provider
 
 import (
 	"fmt"
+	"os"
+	"strings"
 
 	"github.com/unifiedvoice/services/agent-engine/internal/domain"
 )
 
 // ProviderFactory creates provider instances (LLM, STT, TTS, Telephony) from credentials.
-// It maps credential types and provider names to concrete implementations.
-//
-// Example usage:
-//
-//	factory := NewProviderFactory(map[string]string{
-//		"stt_base_url": "http://whisper:8000",
-//	})
-//	sttProvider, err := factory.CreateSTTProvider("openai", credential)
-//	llmProvider, err := factory.CreateLLMProvider("openai", credential)
 type ProviderFactory interface {
-	// CreateSTTProvider creates a speech-to-text provider.
-	// providerName can be "openai", "local", "deepgram", or "whisper".
-	// Returns an STTStreamingProvider or error.
+	// CreateSTTProvider creates a streaming speech-to-text provider.
 	CreateSTTProvider(providerName string, cred *domain.DecryptedCredential) (STTStreamingProvider, error)
+
+	// CreateSTTBatchProvider creates a batch speech-to-text provider for single-shot transcription.
+	CreateSTTBatchProvider(providerName string, cred *domain.DecryptedCredential) (STTBatchProvider, error)
 
 	// CreateLLMProvider creates a language model provider.
 	// providerName can be "openai", "anthropic", or "vertex-claude".
@@ -49,10 +43,6 @@ func NewProviderFactory(defaults map[string]string) ProviderFactory {
 	return &providerFactory{defaults: defaults}
 }
 
-// CreateSTTProvider creates an STT provider based on the provider name and credentials.
-// Supports:
-//   - "openai": OpenAI's Whisper API using the provided baseURL (defaults to https://api.openai.com)
-//   - "local", "deepgram", "whisper": Local Whisper-compatible service (defaults to http://whisper:8000)
 func (f *providerFactory) CreateSTTProvider(name string, cred *domain.DecryptedCredential) (STTStreamingProvider, error) {
 	switch name {
 	case "openai":
@@ -66,9 +56,47 @@ func (f *providerFactory) CreateSTTProvider(name string, cred *domain.DecryptedC
 				baseURL = "http://whisper:8000"
 			}
 		}
-		return NewOpenAISTTProvider("", baseURL, "whisper-1"), nil
+		model := "whisper-1"
+		if cred.Extra != nil && cred.Extra["model"] != "" {
+			model = cred.Extra["model"]
+		} else if f.defaults != nil && f.defaults["stt_model"] != "" {
+			model = f.defaults["stt_model"]
+		}
+		return NewOpenAISTTProvider("", baseURL, model), nil
 	default:
 		return nil, fmt.Errorf("unknown STT provider: %s", name)
+	}
+}
+
+func (f *providerFactory) CreateSTTBatchProvider(name string, cred *domain.DecryptedCredential) (STTBatchProvider, error) {
+	switch name {
+	case "google", "google-cloud", "gcp":
+		projectID := ""
+		if cred != nil && cred.Extra != nil {
+			projectID = cred.Extra["project_id"]
+		}
+		if projectID == "" {
+			projectID = os.Getenv("GOOGLE_CLOUD_PROJECT")
+		}
+		location := "global"
+		if cred != nil && cred.Extra != nil && cred.Extra["location"] != "" {
+			location = cred.Extra["location"]
+		}
+		languages := []string{"hi-IN", "en-IN"}
+		if cred != nil && cred.Extra != nil && cred.Extra["languages"] != "" {
+			languages = strings.Split(cred.Extra["languages"], ",")
+		}
+		return NewGoogleSTTProvider(projectID, location, languages), nil
+	default:
+		p, err := f.CreateSTTProvider(name, cred)
+		if err != nil {
+			return nil, err
+		}
+		batch, ok := p.(STTBatchProvider)
+		if !ok {
+			return nil, fmt.Errorf("STT provider %q does not support batch transcription", name)
+		}
+		return batch, nil
 	}
 }
 

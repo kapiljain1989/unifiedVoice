@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"mime/multipart"
 	"net/http"
 	"strings"
 
@@ -569,47 +568,8 @@ func (s *siprecSession) transcribeAndEmit(ctx context.Context, pcm []byte, speak
 	}
 }
 
-var whisperHTTPClient = &http.Client{Timeout: 30 * time.Second}
-
 func (s *siprecSession) whisperTranscribe(ctx context.Context, wav []byte) (string, error) {
-	var body bytes.Buffer
-	w := multipart.NewWriter(&body)
-	part, _ := w.CreateFormFile("file", "audio.wav")
-	part.Write(wav)
-	w.WriteField("model", "Systran/faster-whisper-base.en")
-	w.WriteField("response_format", "json")
-	w.WriteField("language", "en")
-	w.WriteField("temperature", "0")
-	w.WriteField("condition_on_previous_text", "false")
-	w.WriteField("no_speech_threshold", "0.6")
-	w.WriteField("vad_filter", "true")
-	w.WriteField("beam_size", "5")
-	w.WriteField("compression_ratio_threshold", "1.8")
-	w.Close()
-
-	req, err := http.NewRequestWithContext(ctx, "POST", s.gw.cfg.STTURL, &body)
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", w.FormDataContentType())
-
-	s.log.Debug("whisper request", "url", s.gw.cfg.STTURL, "wav_bytes", len(wav))
-	resp, err := whisperHTTPClient.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		b, _ := io.ReadAll(resp.Body)
-		return "", fmt.Errorf("whisper %d: %s", resp.StatusCode, b)
-	}
-
-	var result struct {
-		Text string `json:"text"`
-	}
-	json.NewDecoder(resp.Body).Decode(&result)
-	return result.Text, nil
+	return s.gw.sttClient.Transcribe(ctx, wav, "")
 }
 
 // -------------------------------------------------------------------

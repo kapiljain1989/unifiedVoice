@@ -20,14 +20,20 @@ spec:
             - containerPort: 8000
           env:
             - name: WHISPER__MODEL
-              value: Systran/faster-whisper-base
+              value: Systran/faster-whisper-small
+            - name: WHISPER__VAD__ENABLED
+              value: "true"
+            - name: WHISPER__VAD__MIN_SILENCE_DURATION_MS
+              value: "500"
+            - name: WHISPER__VAD__SPEECH_PAD_MS
+              value: "300"
           resources:
             requests:
-              memory: "512Mi"
-              cpu: "500m"
+              memory: "1Gi"
+              cpu: "1"
             limits:
-              memory: "2Gi"
-              cpu: "2"
+              memory: "4Gi"
+              cpu: "4"
           readinessProbe:
             httpGet:
               path: /health

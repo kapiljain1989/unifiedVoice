@@ -34,25 +34,40 @@ type STTFinalResult struct {
 	DurationMs int64  // Duration of audio in milliseconds
 }
 
+// STTBatchProvider is the simple interface for single-shot transcription.
+// Used by the internal /stt/transcribe endpoint where audio is already
+// pre-chunked by the caller. Accepts WAV audio data and returns text.
+type STTBatchProvider interface {
+	Transcribe(ctx context.Context, wavData []byte, language string) (*STTBatchResult, error)
+}
+
+// STTBatchResult contains the result of a batch transcription request.
+type STTBatchResult struct {
+	Text       string              `json:"text"`
+	Language   string              `json:"language"`
+	Confidence float64             `json:"confidence"`
+	DurationMs int64               `json:"duration_ms"`
+	Segments   []STTSegment        `json:"segments,omitempty"`
+}
+
+// STTSegment represents a transcription segment with timing information.
+type STTSegment struct {
+	Text       string     `json:"text"`
+	StartMs    int64      `json:"start_ms"`
+	EndMs      int64      `json:"end_ms"`
+	Confidence float64    `json:"confidence"`
+	Language   string     `json:"language,omitempty"`
+	Words      []STTWord  `json:"words,omitempty"`
+}
+
+// STTWord represents a word with timing information.
+type STTWord struct {
+	Word    string  `json:"word"`
+	StartMs int64   `json:"start_ms"`
+	EndMs   int64   `json:"end_ms"`
+}
+
 // STTStreamingProvider defines the interface for streaming speech-to-text recognition.
-// Implementations handle bidirectional audio streaming and produce partial/final transcription results.
-//
-// Example usage:
-//
-//	provider := NewOpenAISTTProvider(apiKey, baseURL, "whisper-1")
-//	handle, err := provider.StartStream(ctx, "en", 16000)
-//	if err != nil {
-//		log.Fatal(err)
-//	}
-//	defer provider.Close(handle)
-//
-//	// Send audio chunks
-//	partial, final, err := provider.SendAudio(ctx, handle, audioChunk)
-//	if final != nil {
-//		fmt.Println("Transcription:", final.Text)
-//	}
-//
-// Implementations: OpenAISTTProvider
 type STTStreamingProvider interface {
 	// StartStream initializes a new streaming session for the given language and sample rate.
 	// Returns a handle to be used with SendAudio and EndStream.

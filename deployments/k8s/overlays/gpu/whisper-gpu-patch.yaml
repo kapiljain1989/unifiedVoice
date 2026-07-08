@@ -19,6 +19,12 @@ spec:
           env:
             - name: WHISPER__MODEL
               value: Systran/faster-whisper-large-v3
+            - name: WHISPER__VAD__ENABLED
+              value: "true"
+            - name: WHISPER__VAD__MIN_SILENCE_DURATION_MS
+              value: "500"
+            - name: WHISPER__VAD__SPEECH_PAD_MS
+              value: "300"
       nodeSelector:
         gpu: "true"
       tolerations:

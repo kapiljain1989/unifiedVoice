@@ -296,6 +296,18 @@ func main() {
 	defaultTTS := provider.NewPiperTTSProvider(piperURL, piperVoice)
 	logger.Info("TTS provider enabled", zap.String("provider", "piper"), zap.String("url", piperURL))
 
+	sttBaseURL := os.Getenv("STT_BASE_URL")
+	if sttBaseURL == "" {
+		sttBaseURL = "http://whisper:8000"
+	}
+	sttModel := os.Getenv("STT_MODEL")
+	if sttModel == "" {
+		sttModel = "Systran/faster-whisper-small"
+	}
+	whisperSTT := provider.NewOpenAISTTProvider("", sttBaseURL, sttModel)
+	var defaultSTT provider.STTBatchProvider = whisperSTT.(*provider.OpenAISTTProvider)
+	logger.Info("STT provider enabled", zap.String("provider", "whisper"), zap.String("url", sttBaseURL), zap.String("model", sttModel))
+
 	dbSvc := service.NewDatabaseService(credSvc, dbQueryRepo, queryHistoryRepo, llmProvider, llmModel)
 
 	sipRouteRepo := repository.NewPostgresSIPRouteRepo(pool)
@@ -308,7 +320,7 @@ func main() {
 	ragflowSvc := service.NewRAGFlowManagementService(credSvc)
 	ragflowHandler := handler.NewRAGFlowHandler(ragflowSvc)
 	dbHandler := handler.NewDatabaseHandler(dbSvc)
-	internalHandler := handler.NewInternalHandler(provisioningSvc, dbSvc, credSvc, providerFactory, llmProvider)
+	internalHandler := handler.NewInternalHandler(provisioningSvc, dbSvc, credSvc, providerFactory, llmProvider, defaultSTT)
 	sipRouteHandler := handler.NewSIPRouteHandler(sipSvc)
 	sipCallHandler := handler.NewSIPCallHandler(sipSvc, graphEngine, sessionMgr, agentSvc, credSvc, providerFactory)
 	gatewayURL := os.Getenv("AGENT_ENGINE_GATEWAY_URL")
