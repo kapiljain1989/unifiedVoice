@@ -145,9 +145,8 @@ type gateway struct {
 	webrtcMgr   *WebRTCManager
 	webhookMgr  *WebhookManager
 	sipServer   *SIPServer
-	usagePub       *usagePublisher
-	sttClient      *STTClient
-	whisperLive    *WhisperLiveClient
+	usagePub  *usagePublisher
+	sttClient *STTClient
 }
 
 // -------------------------------------------------------------------
@@ -236,11 +235,6 @@ func main() {
 		admission:   NewAdmissionController(500),
 		usagePub:    usagePub,
 		sttClient:   NewSTTClient(cfg.AgentEngineURL),
-	}
-
-	if wlURL := os.Getenv("WHISPERLIVE_URL"); wlURL != "" {
-		gw.whisperLive = NewWhisperLiveClient(wlURL, "")
-		slog.Info("WhisperLive streaming STT enabled", "url", wlURL)
 	}
 
 	configStore := NewConfigStore(envOr("CONFIG_FILE", "/app/config/config.json"), &cfg)
@@ -584,105 +578,10 @@ func (s *session) sttPipeline(ctx context.Context) {
 	defer s.wg.Done()
 	defer close(s.transcripts)
 
-	if s.gw.whisperLive != nil {
-		s.sttPipelineStreaming(ctx)
-	} else {
-		s.sttPipelineBatch(ctx)
-	}
+	s.sttPipelineBatch(ctx)
 }
 
-func (s *session) sttPipelineStreaming(ctx context.Context) {
-	sess, err := s.gw.whisperLive.NewSession(ctx, "", s.log)
-	if err != nil {
-		s.log.Error("whisperlive session failed, falling back to batch", "err", err)
-		s.sttPipelineBatch(ctx)
-		return
-	}
-	defer sess.Close()
-
-	s.log.Info("WhisperLive streaming STT active")
-
-	frameCount := 0
-	warmupFrames := 500 / vadFrameMs
-
-	// Read completed transcripts from WhisperLive in a goroutine
-	go func() {
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case text, ok := <-sess.Transcripts:
-				if !ok {
-					return
-				}
-				text = strings.TrimSpace(text)
-				if text == "" {
-					continue
-				}
-				if isWhisperHallucination(text) {
-					s.log.Debug("filtered hallucination", "text", text)
-					continue
-				}
-				if s.gw.security != nil {
-					masked, detections := s.gw.security.masker.MaskTranscript(text)
-					if len(detections) > 0 {
-						s.log.Warn("pii detected and masked", "detections", len(detections), "types", piiTypes(detections))
-						s.sendEvent("pii_masked", fmt.Sprintf("Detected %d PII items: %s", len(detections), piiTypes(detections)))
-						text = masked
-					}
-				}
-				s.log.Info("heard", "text", text)
-				if s.gw.robocall != nil {
-					kwResult := s.gw.robocall.ClassifyTranscript(text)
-					if kwResult.Score > 0.3 {
-						s.log.Warn("robocall keywords detected", "score", kwResult.Score, "keywords", kwResult.Keywords)
-						s.sendEvent("robocall", fmt.Sprintf("score=%.0f%% keywords=%v", kwResult.Score*100, kwResult.Keywords))
-					}
-				}
-				s.sendEvent("transcript", text)
-				select {
-				case s.transcripts <- text:
-				case <-ctx.Done():
-					return
-				}
-			}
-		}
-	}()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case pcm, ok := <-s.pcmIn:
-			if !ok {
-				return
-			}
-
-			frameCount++
-			if frameCount <= warmupFrames {
-				continue
-			}
-
-			s.voiceSentiment.ProcessFrame(pcm)
-
-			if s.playing.Load() {
-				continue
-			}
-
-			rms := rmsEnergy(pcm)
-			if rms < vadRMSThreshold {
-				continue
-			}
-
-			if err := sess.SendAudio(pcm); err != nil {
-				s.log.Error("whisperlive send", "err", err)
-				return
-			}
-		}
-	}
-}
-
-// sttPipelineBatch is the original batch STT pipeline (fallback).
+// sttPipelineBatch is the batch STT pipeline.
 func (s *session) sttPipelineBatch(ctx context.Context) {
 	var audioBuf []byte
 	speechActive := false

@@ -106,18 +106,15 @@ func main() {
 	sessionRepo := repository.NewPostgresSessionRepository(pool)
 
 	agentEngineURL := os.Getenv("AGENT_ENGINE_URL")
-	whisperLiveURL := os.Getenv("WHISPERLIVE_URL")
 	providerType := cfg.Provider.Type
-	if whisperLiveURL != "" && providerType == "" {
-		providerType = "whisperlive"
-	} else if agentEngineURL != "" && providerType == "" {
+	if agentEngineURL != "" && providerType == "" {
 		providerType = "agent-engine"
 	}
 	streamingSvc := service.NewStreamingService(sessionRepo, service.ProviderConfig{
 		Type:    providerType,
 		BaseURL: cfg.Provider.BaseURL,
 		Model:   cfg.Provider.Model,
-	}, agentEngineURL, whisperLiveURL)
+	}, agentEngineURL)
 
 	// Set up Gin router
 	gin.SetMode(gin.ReleaseMode)
