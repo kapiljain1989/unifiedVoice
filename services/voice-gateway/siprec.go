@@ -380,16 +380,147 @@ func (s *siprecSession) agentSTT(ctx context.Context) {
 }
 
 func (s *siprecSession) runSTT(ctx context.Context, pcmCh chan []byte, speaker string) {
-	// Time-based chunking: collect audio in fixed windows, let Whisper handle VAD.
-	// 5-second chunks balance copilot latency vs. transcription accuracy.
+	if s.gw.whisperLive != nil {
+		s.runSTTStreaming(ctx, pcmCh, speaker)
+		return
+	}
+	s.runSTTBatch(ctx, pcmCh, speaker)
+}
+
+func (s *siprecSession) runSTTStreaming(ctx context.Context, pcmCh chan []byte, speaker string) {
+	sess, err := s.gw.whisperLive.NewSession(ctx, "", s.log)
+	if err != nil {
+		s.log.Error("whisperlive session failed, falling back to batch", "err", err, "speaker", speaker)
+		s.runSTTBatch(ctx, pcmCh, speaker)
+		return
+	}
+	defer sess.Close()
+
+	s.log.Info("WhisperLive streaming STT active", "speaker", speaker)
+	warmupFrames := 500 / vadFrameMs
+	frameCount := 0
+
+	// Read completed transcripts
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case text, ok := <-sess.Transcripts:
+				if !ok {
+					return
+				}
+				text = strings.TrimSpace(text)
+				if text == "" || isWhisperHallucination(text) {
+					continue
+				}
+				words := strings.Fields(text)
+				if len(words) < 2 {
+					continue
+				}
+				if speaker == "customer" {
+					s.voiceSentiment.AddUtterance(len(words))
+				}
+				utt := &Utterance{
+					Speaker:   speaker,
+					Text:      text,
+					Timestamp: time.Now(),
+				}
+				s.log.Info("heard", "speaker", speaker, "text", text)
+				s.convMu.Lock()
+				s.conversation = append(s.conversation, *utt)
+				s.convMu.Unlock()
+				s.broadcastSSE(map[string]any{
+					"type":    "transcript",
+					"speaker": speaker,
+					"text":    text,
+				})
+				select {
+				case s.transcripts <- utt:
+				case <-ctx.Done():
+				}
+			}
+		}
+	}()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case pcm, ok := <-pcmCh:
+			if !ok {
+				return
+			}
+			frameCount++
+			if frameCount <= warmupFrames {
+				continue
+			}
+
+			if speaker == "customer" {
+				s.voiceSentiment.ProcessFrame(pcm)
+				if frameCount%250 == 0 {
+					vs := s.voiceSentiment.Analyze()
+					s.broadcastSSE(map[string]any{
+						"type":              "voice_sentiment",
+						"agitation":         vs.Agitation,
+						"frustration":       vs.Frustration,
+						"engagement":        vs.Engagement,
+						"avg_pitch_hz":      vs.AvgPitch,
+						"speaking_rate_wpm": vs.SpeakingRate,
+						"avg_energy":        vs.AvgEnergy,
+						"energy_trend":      vs.EnergyTrend,
+						"pitch_variance":    vs.PitchVariance,
+						"silence_ratio":     vs.SilenceRatio,
+						"sentiment":         vs.Sentiment,
+						"confidence":        vs.Confidence,
+					})
+				}
+			}
+
+			// Only send frames with speech energy
+			rms := rmsEnergy(pcm)
+			if rms < vadRMSThreshold {
+				continue
+			}
+
+			// Normalize quiet telephony audio
+			const targetRMS = 3000.0
+			const maxGain = 25.0
+			if rms < targetRMS {
+				gain := targetRMS / rms
+				if gain > maxGain {
+					gain = maxGain
+				}
+				amplified := make([]byte, len(pcm))
+				copy(amplified, pcm)
+				for i := 0; i < len(amplified)-1; i += 2 {
+					s16 := int16(amplified[i]) | int16(amplified[i+1])<<8
+					v := float64(s16) * gain
+					if v > 32767 {
+						v = 32767
+					} else if v < -32768 {
+						v = -32768
+					}
+					amplified[i] = byte(int16(v))
+					amplified[i+1] = byte(int16(v) >> 8)
+				}
+				pcm = amplified
+			}
+
+			if err := sess.SendAudio(pcm); err != nil {
+				s.log.Error("whisperlive send", "err", err, "speaker", speaker)
+				return
+			}
+		}
+	}
+}
+
+func (s *siprecSession) runSTTBatch(ctx context.Context, pcmCh chan []byte, speaker string) {
 	const chunkMs = 5000
-	const chunkFrames = chunkMs / vadFrameMs // 250 frames = 5 seconds
-	warmupFrames := 500 / vadFrameMs         // skip first 0.5s
+	const chunkFrames = chunkMs / vadFrameMs
+	warmupFrames := 500 / vadFrameMs
 
 	liveSTT := true
-
-	// Semaphore: only one whisper request in-flight at a time per speaker.
-	// If whisper is busy, skip the chunk to avoid queue buildup.
 	whisperBusy := make(chan struct{}, 1)
 
 	var audioBuf []byte
@@ -423,7 +554,6 @@ func (s *siprecSession) runSTT(ctx context.Context, pcmCh chan []byte, speaker s
 				continue
 			}
 
-			// Feed every frame to voice sentiment analyzer + broadcast periodically
 			if speaker == "customer" {
 				s.voiceSentiment.ProcessFrame(pcm)
 				if frameCount%250 == 0 {
@@ -451,7 +581,6 @@ func (s *siprecSession) runSTT(ctx context.Context, pcmCh chan []byte, speaker s
 				continue
 			}
 
-			// Flush every chunkFrames (5 seconds)
 			if (frameCount-warmupFrames)%chunkFrames == 0 && len(audioBuf) > 0 {
 				buf := make([]byte, len(audioBuf))
 				copy(buf, audioBuf)

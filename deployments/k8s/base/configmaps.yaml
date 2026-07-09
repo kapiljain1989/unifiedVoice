@@ -381,9 +381,8 @@ data:
     auth:
       jwt_public_key_path: /keys/jwt-public.pem
     provider:
-      type: agent-engine
-      base_url: http://agent-engine:8097
-      model: Systran/faster-whisper-small
+      type: whispercpp
+      base_url: http://host.docker.internal:8178
     max_concurrent_streams: 10
     max_session_duration_seconds: 3600
 ---

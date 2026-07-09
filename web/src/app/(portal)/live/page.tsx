@@ -88,6 +88,7 @@ export default function LivePage() {
           <Badge variant={isConnected ? "default" : "secondary"}>
             {isConnected ? "Connected" : "Disconnected"}
           </Badge>
+          <span className="text-xs text-muted-foreground">v3</span>
         </div>
       </div>
 
@@ -164,18 +165,11 @@ export default function LivePage() {
                   : "Press Start to begin transcribing."}
               </p>
             ) : (
-              <div className="space-y-2">
-                {segments.map((seg, i) => (
-                  <p key={i} className="text-sm leading-relaxed">
-                    {seg.text}
-                  </p>
-                ))}
-                {partial && (
-                  <p className="text-sm leading-relaxed text-muted-foreground italic">
-                    {partial}
-                  </p>
-                )}
-              </div>
+              <p className="text-sm leading-relaxed whitespace-pre-wrap">
+                {segments.map((seg) => seg.text).join(" ")}
+                {segments.length > 0 && partial ? " " : ""}
+                {partial}
+              </p>
             )}
           </ScrollArea>
         </CardContent>

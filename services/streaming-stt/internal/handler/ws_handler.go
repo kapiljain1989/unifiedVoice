@@ -119,16 +119,16 @@ func handleStreamSTT(svc service.StreamingSTTService, jwtValidator auth.TokenVal
 
 			if messageType == websocket.BinaryMessage {
 				// Audio data
+				logger.Info("audio chunk received", zap.Int("bytes", len(message)))
 				partial, final, err := svc.ProcessAudioChunk(c.Request.Context(), sessionID, message)
 				if err != nil {
-					logger.Error("failed to process chunk", zap.Error(err))
-					_ = sendErrorMessage(conn, "PROCESSING_ERROR", "failed to process audio")
-					cleanupSession(c.Request.Context(), svc, sessionID, logger)
-					break
+					logger.Warn("chunk processing error, will retry on next chunk", zap.Error(err))
+					continue
 				}
 
 				// Send partial result
 				if partial != nil {
+					logger.Info("sending partial to browser", zap.String("text", partial.Text[:min(len(partial.Text), 60)]))
 					if err := conn.WriteJSON(partial); err != nil {
 						logger.Error("failed to send partial result", zap.Error(err))
 						cleanupSession(c.Request.Context(), svc, sessionID, logger)
@@ -138,6 +138,7 @@ func handleStreamSTT(svc service.StreamingSTTService, jwtValidator auth.TokenVal
 
 				// Send final result if available
 				if final != nil {
+					logger.Info("sending final to browser", zap.String("text", final.Text[:min(len(final.Text), 60)]))
 					if err := conn.WriteJSON(final); err != nil {
 						logger.Error("failed to send final result", zap.Error(err))
 						cleanupSession(c.Request.Context(), svc, sessionID, logger)

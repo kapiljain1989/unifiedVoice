@@ -922,6 +922,8 @@ spec:
               value: /migrations/streaming-stt
             - name: AGENT_ENGINE_URL
               value: "http://agent-engine:8097"
+            - name: WHISPERLIVE_URL
+              value: "ws://host.docker.internal:9090"
           volumeMounts:
             - name: config
               mountPath: /etc/config
@@ -1547,6 +1549,8 @@ spec:
                 secretKeyRef:
                   name: sbc-credentials
                   key: esl-password
+            - name: WHISPERLIVE_URL
+              value: "ws://whisperlive:9090"
             - name: KAFKA_BROKERS
               value: "kafka-0.kafka.unifiedvoice.svc.cluster.local:9092"
             - name: AGENT_ENGINE_SERVICE_TOKEN
