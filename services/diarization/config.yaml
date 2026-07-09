@@ -22,5 +22,9 @@ kafka:
   failed_topic: diarization.failed
   group_id: diarization
 
+storage:
+  grpc_addr: localhost:9050
+
 provider:
-  type: stub
+  type: pyannote
+  base_url: http://localhost:8089

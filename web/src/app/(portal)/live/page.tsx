@@ -7,7 +7,23 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Mic, MicOff, Radio } from "lucide-react";
+import { Mic, MicOff, Radio, User } from "lucide-react";
+
+const SPEAKER_COLORS = [
+  "text-blue-600 bg-blue-50 border-blue-200",
+  "text-emerald-600 bg-emerald-50 border-emerald-200",
+  "text-purple-600 bg-purple-50 border-purple-200",
+  "text-amber-600 bg-amber-50 border-amber-200",
+  "text-rose-600 bg-rose-50 border-rose-200",
+  "text-cyan-600 bg-cyan-50 border-cyan-200",
+];
+
+function getSpeakerColor(speakerId: string, speakerMap: Map<string, number>) {
+  if (!speakerMap.has(speakerId)) {
+    speakerMap.set(speakerId, speakerMap.size);
+  }
+  return SPEAKER_COLORS[speakerMap.get(speakerId)! % SPEAKER_COLORS.length];
+}
 
 const LANGUAGES = [
   { value: "auto", label: "Auto Detect" },
@@ -165,11 +181,52 @@ export default function LivePage() {
                   : "Press Start to begin transcribing."}
               </p>
             ) : (
-              <p className="text-sm leading-relaxed whitespace-pre-wrap">
-                {segments.map((seg) => seg.text).join(" ")}
-                {segments.length > 0 && partial ? " " : ""}
-                {partial}
-              </p>
+              <div className="space-y-2">
+                {(() => {
+                  const speakerMap = new Map<string, number>();
+                  const hasSpeakers = segments.some((seg) => seg.speaker_id);
+
+                  if (!hasSpeakers) {
+                    return (
+                      <p className="text-sm leading-relaxed whitespace-pre-wrap">
+                        {segments.map((seg) => seg.text).join(" ")}
+                        {segments.length > 0 && partial ? " " : ""}
+                        {partial && <span className="text-muted-foreground">{partial}</span>}
+                      </p>
+                    );
+                  }
+
+                  return (
+                    <>
+                      {segments.map((seg, i) => {
+                        const speaker = seg.speaker_id || "Unknown";
+                        const colorClass = getSpeakerColor(speaker, speakerMap);
+                        const prevSpeaker = i > 0 ? (segments[i - 1].speaker_id || "Unknown") : null;
+                        const showLabel = speaker !== prevSpeaker;
+
+                        return (
+                          <div key={i} className={showLabel ? "mt-3" : ""}>
+                            {showLabel && (
+                              <div className="flex items-center gap-1.5 mb-1">
+                                <User className="h-3 w-3" />
+                                <span className={`text-xs font-medium px-1.5 py-0.5 rounded border ${colorClass}`}>
+                                  {speaker}
+                                </span>
+                              </div>
+                            )}
+                            <p className="text-sm leading-relaxed pl-5">{seg.text}</p>
+                          </div>
+                        );
+                      })}
+                      {partial && (
+                        <p className="text-sm leading-relaxed pl-5 text-muted-foreground">
+                          {partial}
+                        </p>
+                      )}
+                    </>
+                  );
+                })()}
+              </div>
             )}
           </ScrollArea>
         </CardContent>

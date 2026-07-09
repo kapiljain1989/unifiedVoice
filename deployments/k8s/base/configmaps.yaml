@@ -282,6 +282,8 @@ data:
       user: unifiedvoice
       password: dev_password
       max_conns: 10
+    storage:
+      grpc_addr: storage-svc:9050
     kafka:
       brokers:
         - kafka-0.kafka.unifiedvoice.svc.cluster.local:9092
@@ -290,7 +292,8 @@ data:
       failed_topic: diarization.failed
       group_id: diarization
     provider:
-      type: stub
+      type: pyannote
+      base_url: http://diarization-worker:8089
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -383,6 +386,7 @@ data:
     provider:
       type: whispercpp
       base_url: http://host.docker.internal:8178
+      diarization_url: http://diarization-worker:8089
     max_concurrent_streams: 10
     max_session_duration_seconds: 3600
 ---

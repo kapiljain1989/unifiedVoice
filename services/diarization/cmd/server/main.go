@@ -14,9 +14,11 @@ import (
 
 	pkgconfig "github.com/unifiedvoice/pkg/config"
 	"github.com/unifiedvoice/pkg/database"
+	"github.com/unifiedvoice/pkg/grpcutil"
 	"github.com/unifiedvoice/pkg/health"
 	"github.com/unifiedvoice/pkg/httputil"
 	"github.com/unifiedvoice/pkg/observability"
+	storagev1 "github.com/unifiedvoice/proto/gen/storage/v1"
 	"github.com/unifiedvoice/services/diarization/internal/consumer"
 	"github.com/unifiedvoice/services/diarization/internal/repository"
 	"github.com/unifiedvoice/services/diarization/internal/service"
@@ -29,8 +31,12 @@ type Config struct {
 	Obs      observability.Config `mapstructure:"obs"`
 	Database database.Config      `mapstructure:"database"`
 	Kafka    consumer.Config      `mapstructure:"kafka"`
+	Storage  struct {
+		GRPCAddr string `mapstructure:"grpc_addr"`
+	} `mapstructure:"storage"`
 	Provider struct {
-		Type string `mapstructure:"type"`
+		Type    string `mapstructure:"type"`
+		BaseURL string `mapstructure:"base_url"`
 	} `mapstructure:"provider"`
 }
 
@@ -71,14 +77,38 @@ func main() {
 
 	repo := repository.NewPostgresDiarizationRepository(pool)
 
-	var provider service.DiarizationProvider
-	if cfg.Provider.Type == "stub" {
-		provider = service.NewStubProvider()
-	} else {
-		logger.Fatal("unsupported provider type", zap.String("type", cfg.Provider.Type))
+	// Storage client for downloading audio
+	var storage service.StorageClient
+	storageAddr := cfg.Storage.GRPCAddr
+	if envAddr := os.Getenv("STORAGE_GRPC_ADDR"); envAddr != "" {
+		storageAddr = envAddr
+	}
+	if storageAddr != "" {
+		storageConn, err := grpcutil.DialService(storageAddr)
+		if err != nil {
+			logger.Fatal("failed to connect to storage service", zap.Error(err))
+		}
+		defer storageConn.Close()
+		storageGRPC := storagev1.NewStorageServiceClient(storageConn)
+		storage = service.NewGRPCStorageClient(storageGRPC)
+		logger.Info("storage client connected", zap.String("addr", storageAddr))
 	}
 
-	diarizationSvc := service.NewDiarizationService(provider, repo)
+	var provider service.DiarizationProvider
+	switch cfg.Provider.Type {
+	case "pyannote":
+		baseURL := cfg.Provider.BaseURL
+		if baseURL == "" {
+			baseURL = "http://localhost:8089"
+		}
+		provider = service.NewPyannoteProvider(baseURL)
+		logger.Info("using pyannote diarization provider", zap.String("url", baseURL))
+	default:
+		provider = service.NewStubProvider()
+		logger.Info("using stub diarization provider")
+	}
+
+	diarizationSvc := service.NewDiarizationService(provider, repo, storage)
 
 	cons := consumer.New(cfg.Kafka, diarizationSvc)
 	go func() {

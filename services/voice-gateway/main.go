@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"math"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"net/url"
@@ -58,6 +59,7 @@ type Config struct {
 	CRMWebhookToken string
 	DBURL           string
 	ChromaURL       string
+	DiarizationURL  string
 	SIPListenAddr   string
 	RecordingDir    string
 	Mode            string // "standalone" = SIPREC helper (no FS), "gateway" = full B2BUA with FreeSWITCH
@@ -92,6 +94,7 @@ func loadConfig() Config {
 		CRMWebhookToken: os.Getenv("CRM_WEBHOOK_TOKEN"),
 		DBURL:           os.Getenv("DATABASE_URL"),
 		ChromaURL:       envOr("CHROMA_URL", ""),
+		DiarizationURL:  os.Getenv("DIARIZATION_URL"),
 		RecordingDir:    envOr("RECORDING_DIR", "/tmp/recordings"),
 		DemoMode:        os.Getenv("DEMO_MODE") == "true",
 	}
@@ -673,7 +676,13 @@ func (s *session) transcribeAndSend(ctx context.Context, pcm []byte) {
 		}
 	}
 
-	s.log.Info("heard", "text", text)
+	// Speaker identification
+	speakerID := ""
+	if s.gw.cfg.DiarizationURL != "" {
+		speakerID = identifySpeakerHTTP(s.gw.cfg.DiarizationURL, s.id, pcm)
+	}
+
+	s.log.Info("heard", "text", text, "speaker", speakerID)
 
 	// Layer 3 robocall detection — keyword check on transcript
 	if s.gw.robocall != nil {
@@ -684,11 +693,59 @@ func (s *session) transcribeAndSend(ctx context.Context, pcm []byte) {
 		}
 	}
 
-	s.sendEvent("transcript", text)
+	if speakerID != "" {
+		s.sendEvent("transcript", fmt.Sprintf("[%s] %s", speakerID, text))
+	} else {
+		s.sendEvent("transcript", text)
+	}
 	select {
 	case s.transcripts <- text:
 	case <-ctx.Done():
 	}
+}
+
+func identifySpeakerHTTP(diarizationURL, sessionID string, pcm []byte) string {
+	if len(pcm) == 0 {
+		return ""
+	}
+
+	wav := buildWAV(pcm, sampleRate, 1, 16)
+
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+
+	part, err := writer.CreateFormFile("file", "segment.wav")
+	if err != nil {
+		return ""
+	}
+	part.Write(wav)
+	writer.WriteField("session_id", sessionID)
+	writer.Close()
+
+	reqURL := strings.TrimRight(diarizationURL, "/") + "/identify"
+	req, err := http.NewRequestWithContext(context.Background(), "POST", reqURL, &body)
+	if err != nil {
+		return ""
+	}
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return ""
+	}
+
+	var result struct {
+		SpeakerID  string  `json:"speaker_id"`
+		Confidence float64 `json:"confidence"`
+	}
+	json.NewDecoder(resp.Body).Decode(&result)
+	return result.SpeakerID
 }
 
 func (s *session) whisperTranscribe(ctx context.Context, pcm []byte) (string, error) {

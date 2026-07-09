@@ -6,7 +6,7 @@ ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 KIND_CLUSTER_NAME="unifiedvoice"
 NAMESPACE="unifiedvoice"
 
-SERVICES=(auth storage-svc ingestion orchestrator preprocessing stt-engine transcript langdetect diarization translation notification streaming-stt billing analytics admin tts agent-engine voice-gateway)
+SERVICES=(auth storage-svc ingestion orchestrator preprocessing stt-engine transcript langdetect diarization translation notification streaming-stt billing analytics admin tts agent-engine voice-gateway diarization-worker)
 
 usage() {
   echo "Usage: $0 {up|down|deploy|load-images|create-secrets|status|logs}"
@@ -134,6 +134,7 @@ deploy() {
   kubectl -n "$NAMESPACE" rollout status deployment/whisper --timeout=180s
   kubectl -n "$NAMESPACE" rollout status deployment/piper-tts --timeout=180s
   kubectl -n "$NAMESPACE" rollout status deployment/tei-embedding --timeout=180s
+  kubectl -n "$NAMESPACE" rollout status deployment/diarization-worker --timeout=300s
   echo "==> Waiting for services..."
   for svc in "${SERVICES[@]}"; do
     echo "    Waiting for ${svc}..."

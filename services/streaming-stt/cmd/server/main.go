@@ -40,9 +40,10 @@ type AuthConfig struct {
 }
 
 type ProviderConfig struct {
-	Type    string `mapstructure:"type"`
-	BaseURL string `mapstructure:"base_url"`
-	Model   string `mapstructure:"model"`
+	Type           string `mapstructure:"type"`
+	BaseURL        string `mapstructure:"base_url"`
+	Model          string `mapstructure:"model"`
+	DiarizationURL string `mapstructure:"diarization_url"`
 }
 
 func main() {
@@ -110,11 +111,15 @@ func main() {
 	if agentEngineURL != "" && providerType == "" {
 		providerType = "agent-engine"
 	}
+	diarizationURL := cfg.Provider.DiarizationURL
+	if envURL := os.Getenv("DIARIZATION_URL"); envURL != "" {
+		diarizationURL = envURL
+	}
 	streamingSvc := service.NewStreamingService(sessionRepo, service.ProviderConfig{
 		Type:    providerType,
 		BaseURL: cfg.Provider.BaseURL,
 		Model:   cfg.Provider.Model,
-	}, agentEngineURL)
+	}, agentEngineURL, diarizationURL)
 
 	// Set up Gin router
 	gin.SetMode(gin.ReleaseMode)

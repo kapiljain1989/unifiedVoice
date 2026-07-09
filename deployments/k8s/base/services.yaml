@@ -681,6 +681,8 @@ spec:
               value: /etc/config/config.yaml
             - name: DIARIZATION_MIGRATIONS_PATH
               value: /migrations/diarization
+            - name: STORAGE_GRPC_ADDR
+              value: "storage-svc:9050"
           volumeMounts:
             - name: config
               mountPath: /etc/config
@@ -922,6 +924,8 @@ spec:
               value: /migrations/streaming-stt
             - name: AGENT_ENGINE_URL
               value: "http://agent-engine:8097"
+            - name: DIARIZATION_URL
+              value: "http://diarization-worker:8089"
           volumeMounts:
             - name: config
               mountPath: /etc/config

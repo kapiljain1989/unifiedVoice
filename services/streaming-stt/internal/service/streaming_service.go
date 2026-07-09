@@ -28,20 +28,24 @@ type StreamingService struct {
 	repo           repository.SessionRepository
 	providerConfig ProviderConfig
 	agentEngineURL string
+	diarizationURL string
 	sessions       map[string]*sessionState
 	mu             sync.RWMutex
 }
 
-func NewStreamingService(repo repository.SessionRepository, cfg ProviderConfig, agentEngineURL string) *StreamingService {
+func NewStreamingService(repo repository.SessionRepository, cfg ProviderConfig, agentEngineURL, diarizationURL string) *StreamingService {
 	return &StreamingService{
 		repo:           repo,
 		providerConfig: cfg,
 		agentEngineURL: agentEngineURL,
+		diarizationURL: diarizationURL,
 		sessions:       make(map[string]*sessionState),
 	}
 }
 
 func (s *StreamingService) StartSession(ctx context.Context, tenantID, userID, language string) (*domain.StreamSession, error) {
+	sessionID := fmt.Sprintf("sess_%d", time.Now().UnixNano())
+
 	var provider StreamingSTTProvider
 	switch s.providerConfig.Type {
 	case "whisper":
@@ -54,13 +58,10 @@ func (s *StreamingService) StartSession(ctx context.Context, tenantID, userID, l
 		provider = NewAgentEngineSTTProvider(url)
 	case "whispercpp":
 		url := s.providerConfig.BaseURL
-		provider = NewWhisperCppProvider(url, language, "")
+		provider = NewWhisperCppProvider(url, language, "", s.diarizationURL, sessionID)
 	default:
 		provider = NewStubProvider()
 	}
-
-	// Generate session ID (using UUID in real implementation)
-	sessionID := fmt.Sprintf("sess_%d", time.Now().UnixNano())
 
 	session := &domain.StreamSession{
 		SessionID:    sessionID,

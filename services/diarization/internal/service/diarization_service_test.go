@@ -58,10 +58,10 @@ func TestDiarize_Success(t *testing.T) {
 		err:     nil,
 	}
 
-	service := NewDiarizationService(provider, repo)
+	service := NewDiarizationService(provider, repo, nil)
 
 	// Act
-	result, err := service.Diarize(context.Background(), "job123", "tenant123", 30000, 2)
+	result, err := service.Diarize(context.Background(), "job123", "tenant123", "", 30000, 2)
 
 	// Assert
 	if err != nil {
@@ -118,10 +118,10 @@ func TestDiarize_ProviderError(t *testing.T) {
 		err:     nil,
 	}
 
-	service := NewDiarizationService(provider, repo)
+	service := NewDiarizationService(provider, repo, nil)
 
 	// Act
-	result, err := service.Diarize(context.Background(), "job123", "tenant123", 30000, 2)
+	result, err := service.Diarize(context.Background(), "job123", "tenant123", "", 30000, 2)
 
 	// Assert
 	if err == nil {
@@ -163,10 +163,10 @@ func TestDiarize_RepoError(t *testing.T) {
 		err:     repoErr,
 	}
 
-	service := NewDiarizationService(provider, repo)
+	service := NewDiarizationService(provider, repo, nil)
 
 	// Act
-	result, err := service.Diarize(context.Background(), "job123", "tenant123", 30000, 2)
+	result, err := service.Diarize(context.Background(), "job123", "tenant123", "", 30000, 2)
 
 	// Assert
 	if err == nil {

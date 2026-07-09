@@ -78,6 +78,11 @@ func (c *Consumer) handle(ctx context.Context, msg kafka.Message) error {
 		zap.String("step", dispatch.Step),
 	)
 
+	audioPath := dispatch.Params["processed_path"]
+	if audioPath == "" {
+		audioPath = fmt.Sprintf("%s/%s/processed.wav", dispatch.TenantId, dispatch.JobId)
+	}
+
 	audioDurationMs := int64(0)
 	if val, ok := dispatch.Params["audio_duration_ms"]; ok {
 		if parsed, err := strconv.ParseInt(val, 10, 64); err == nil {
@@ -92,7 +97,7 @@ func (c *Consumer) handle(ctx context.Context, msg kafka.Message) error {
 		}
 	}
 
-	result, err := c.svc.Diarize(ctx, dispatch.JobId, dispatch.TenantId, audioDurationMs, expectedSpeakers)
+	result, err := c.svc.Diarize(ctx, dispatch.JobId, dispatch.TenantId, audioPath, audioDurationMs, expectedSpeakers)
 	if err != nil {
 		c.logger.Error("diarization failed",
 			zap.String("job_id", dispatch.JobId),

@@ -48,6 +48,7 @@ type FinalResult struct {
 	EndMs        int64   `json:"end_ms"`
 	Confidence   float64 `json:"confidence"`
 	SegmentIndex int     `json:"segment_index"`
+	SpeakerID    string  `json:"speaker_id,omitempty"`
 }
 
 type SessionEnd struct {

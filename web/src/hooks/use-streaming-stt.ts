@@ -9,6 +9,7 @@ interface TranscriptSegment {
   start_ms?: number;
   end_ms?: number;
   confidence?: number;
+  speaker_id?: string;
 }
 
 interface StreamingState {
@@ -120,6 +121,7 @@ export function useStreamingSTT() {
                   start_ms: msg.start_ms,
                   end_ms: msg.end_ms,
                   confidence: msg.confidence,
+                  speaker_id: msg.speaker_id,
                 },
               ],
             }));

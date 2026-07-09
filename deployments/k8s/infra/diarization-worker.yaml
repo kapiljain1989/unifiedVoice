@@ -1,0 +1,55 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: diarization-worker
+  namespace: unifiedvoice
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: diarization-worker
+  template:
+    metadata:
+      labels:
+        app: diarization-worker
+    spec:
+      containers:
+        - name: diarization-worker
+          image: unifiedvoice/diarization-worker:latest
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8089
+          env:
+            - name: HF_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: huggingface-credentials
+                  key: HF_TOKEN
+            - name: PORT
+              value: "8089"
+          resources:
+            requests:
+              memory: "512Mi"
+              cpu: "500m"
+            limits:
+              memory: "4Gi"
+              cpu: "2"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8089
+            initialDelaySeconds: 60
+            periodSeconds: 10
+            timeoutSeconds: 5
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: diarization-worker
+  namespace: unifiedvoice
+spec:
+  selector:
+    app: diarization-worker
+  ports:
+    - port: 8089
+      targetPort: 8089

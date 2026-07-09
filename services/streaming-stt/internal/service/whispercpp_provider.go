@@ -34,11 +34,13 @@ const (
 )
 
 type WhisperCppProvider struct {
-	serverURL  string
-	language   string
-	basePrompt string
-	mu         sync.Mutex
-	httpClient *http.Client
+	serverURL      string
+	diarizationURL string
+	sessionID      string
+	language       string
+	basePrompt     string
+	mu             sync.Mutex
+	httpClient     *http.Client
 
 	audioBuffer []byte
 	hasSpeech   bool
@@ -54,9 +56,11 @@ type WhisperCppProvider struct {
 	lastFinalText   string // previous final — used for duplicate detection
 	finalQueue      []*domain.FinalResult
 	segmentCount    int
+
+	lastCommitAudio []byte // audio for the last committed segment, used for speaker ID
 }
 
-func NewWhisperCppProvider(serverURL, language, prompt string) *WhisperCppProvider {
+func NewWhisperCppProvider(serverURL, language, prompt, diarizationURL, sessionID string) *WhisperCppProvider {
 	if language == "" || language == "auto" {
 		language = "hi"
 	}
@@ -64,9 +68,11 @@ func NewWhisperCppProvider(serverURL, language, prompt string) *WhisperCppProvid
 		prompt = "हिंदी में बातचीत।"
 	}
 	return &WhisperCppProvider{
-		serverURL:  serverURL,
-		language:   language,
-		basePrompt: prompt,
+		serverURL:      serverURL,
+		diarizationURL: diarizationURL,
+		sessionID:      sessionID,
+		language:        language,
+		basePrompt:     prompt,
 		httpClient: &http.Client{
 			Timeout: 15 * time.Second,
 		},
@@ -100,6 +106,8 @@ func (p *WhisperCppProvider) ProcessChunk(_ context.Context, audioData []byte, l
 		p.silChunks++
 		// Endpoint detection: ~1s silence after speech = finalize
 		if p.silChunks >= wcppEndpointChunks && p.partialText != "" {
+			p.lastCommitAudio = make([]byte, len(p.audioBuffer))
+			copy(p.lastCommitAudio, p.audioBuffer)
 			p.commitPartial("endpoint")
 			p.audioBuffer = nil
 			p.bufferGen++
@@ -111,6 +119,8 @@ func (p *WhisperCppProvider) ProcessChunk(_ context.Context, audioData []byte, l
 
 		// Window full: finalize and reset
 		if len(p.audioBuffer) >= wcppWindowBytes {
+			p.lastCommitAudio = make([]byte, len(p.audioBuffer))
+			copy(p.lastCommitAudio, p.audioBuffer)
 			p.commitPartial("window full")
 			p.audioBuffer = nil
 			p.bufferGen++
@@ -164,12 +174,18 @@ func (p *WhisperCppProvider) commitPartial(reason string) {
 		return
 	}
 
-	log.Printf("[wcpp] final (%s): %q", reason, text)
+	speakerID := ""
+	if p.diarizationURL != "" && len(p.lastCommitAudio) > 0 {
+		speakerID = p.identifySpeaker(p.lastCommitAudio)
+	}
+
+	log.Printf("[wcpp] final (%s): %q speaker=%s", reason, text, speakerID)
 	p.finalQueue = append(p.finalQueue, &domain.FinalResult{
 		Type:         "final",
 		Text:         text,
 		Confidence:   0.90,
 		SegmentIndex: p.segmentCount,
+		SpeakerID:    speakerID,
 	})
 	p.segmentCount++
 	p.lastFinalText = text
@@ -307,6 +323,8 @@ func (p *WhisperCppProvider) Reset() {
 	if p.done != nil {
 		close(p.done)
 	}
+
+	go p.cleanupSession()
 	p.audioBuffer = nil
 	p.hasSpeech = false
 	p.silChunks = 0
@@ -377,6 +395,78 @@ func wordOverlap(a, b string) float64 {
 		}
 	}
 	return float64(matches) / float64(len(bWords))
+}
+
+func (p *WhisperCppProvider) identifySpeaker(audioData []byte) string {
+	if p.diarizationURL == "" || len(audioData) == 0 {
+		return ""
+	}
+
+	wav := pcmToWAVBuffer(audioData, wcppSampleRate, 1, 16)
+
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+
+	part, err := writer.CreateFormFile("file", "segment.wav")
+	if err != nil {
+		log.Printf("[wcpp] speaker-id form error: %v", err)
+		return ""
+	}
+	if _, err := part.Write(wav); err != nil {
+		log.Printf("[wcpp] speaker-id write error: %v", err)
+		return ""
+	}
+	writer.WriteField("session_id", p.sessionID)
+	writer.Close()
+
+	url := strings.TrimRight(p.diarizationURL, "/") + "/identify"
+	req, err := http.NewRequestWithContext(context.Background(), "POST", url, &body)
+	if err != nil {
+		log.Printf("[wcpp] speaker-id request error: %v", err)
+		return ""
+	}
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+
+	resp, err := p.httpClient.Do(req)
+	if err != nil {
+		log.Printf("[wcpp] speaker-id http error: %v", err)
+		return ""
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		respBody, _ := io.ReadAll(resp.Body)
+		log.Printf("[wcpp] speaker-id server %d: %s", resp.StatusCode, string(respBody))
+		return ""
+	}
+
+	var result struct {
+		SpeakerID  string  `json:"speaker_id"`
+		Confidence float64 `json:"confidence"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		log.Printf("[wcpp] speaker-id decode error: %v", err)
+		return ""
+	}
+
+	log.Printf("[wcpp] speaker identified: %s (conf=%.2f)", result.SpeakerID, result.Confidence)
+	return result.SpeakerID
+}
+
+func (p *WhisperCppProvider) cleanupSession() {
+	if p.diarizationURL == "" || p.sessionID == "" {
+		return
+	}
+	url := strings.TrimRight(p.diarizationURL, "/") + "/sessions/" + p.sessionID
+	req, err := http.NewRequestWithContext(context.Background(), "DELETE", url, nil)
+	if err != nil {
+		return
+	}
+	resp, err := p.httpClient.Do(req)
+	if err != nil {
+		return
+	}
+	resp.Body.Close()
 }
 
 func pcmToWAVBuffer(pcm []byte, sampleRate, channels, bitsPerSample int) []byte {
