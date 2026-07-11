@@ -59,6 +59,8 @@ func (h *APIHandler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/llm/configs", h.handleLLMConfigs)
 	mux.HandleFunc("/api/llm/test", h.handleLLMTest)
 	mux.HandleFunc("/api/stats", h.handleStats)
+	mux.HandleFunc("/api/stats/agents/", h.handleSingleAgentStats)
+	mux.HandleFunc("/api/stats/agents", h.handleAgentStats)
 }
 
 func (h *APIHandler) initDB() {
@@ -310,18 +312,21 @@ func (h *APIHandler) deleteAgent(w http.ResponseWriter, r *http.Request) {
 func (h *APIHandler) handleCalls(w http.ResponseWriter, r *http.Request) {
 	if h.db == nil {
 		writeJSON(w, http.StatusOK, []map[string]any{
-			{"id": "c1", "callerNumber": "+1555999001", "calledNumber": "1000", "mode": "interactive", "status": "completed", "duration": 312, "sentiment": "positive", "summary": "Billing inquiry resolved"},
+			{"id": "c1", "callerNumber": "+1555999001", "calledNumber": "1000", "mode": "interactive", "status": "completed", "duration": 312, "sentiment": "positive", "summary": "Billing inquiry resolved", "agentId": "1", "agentName": "Priya Sharma"},
 		})
 		return
 	}
 
-	callQuery := "SELECT id, caller_number, called_number, mode, status, duration, sentiment, summary, start_time FROM calls"
+	callQuery := `SELECT c.id, c.caller_number, c.called_number, c.mode, c.status,
+		c.duration, c.sentiment, c.summary, c.start_time, c.end_time,
+		c.agent_id, a.name AS agent_name, c.voice_sentiment
+		FROM calls c LEFT JOIN agents a ON c.agent_id = a.id`
 	var callArgs []any
 	if tid := getTenantIDFromContext(r.Context()); tid != "" {
-		callQuery += " WHERE tenant_id=$1"
+		callQuery += " WHERE c.tenant_id=$1"
 		callArgs = append(callArgs, tid)
 	}
-	callQuery += " ORDER BY start_time DESC LIMIT 50"
+	callQuery += " ORDER BY c.start_time DESC LIMIT 50"
 	rows, err := h.db.QueryContext(r.Context(), callQuery, callArgs...)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -333,15 +338,32 @@ func (h *APIHandler) handleCalls(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var id, callerNum, calledNum, mode, status string
 		var duration sql.NullInt64
-		var sentiment, summary sql.NullString
+		var sentiment, summary, agentID, agentName sql.NullString
 		var startTime time.Time
-		rows.Scan(&id, &callerNum, &calledNum, &mode, &status, &duration, &sentiment, &summary, &startTime)
-		calls = append(calls, map[string]any{
+		var endTime sql.NullTime
+		var voiceSentiment []byte
+		rows.Scan(&id, &callerNum, &calledNum, &mode, &status,
+			&duration, &sentiment, &summary, &startTime, &endTime,
+			&agentID, &agentName, &voiceSentiment)
+		rec := map[string]any{
 			"id": id, "callerNumber": callerNum, "calledNumber": calledNum,
 			"mode": mode, "status": status, "duration": duration.Int64,
 			"sentiment": sentiment.String, "summary": summary.String,
 			"startTime": startTime,
-		})
+		}
+		if endTime.Valid {
+			rec["endTime"] = endTime.Time
+		}
+		if agentID.Valid {
+			rec["agentId"] = agentID.String
+		}
+		if agentName.Valid {
+			rec["agentName"] = agentName.String
+		}
+		if len(voiceSentiment) > 0 && string(voiceSentiment) != "null" {
+			rec["voiceSentiment"] = json.RawMessage(voiceSentiment)
+		}
+		calls = append(calls, rec)
 	}
 	if calls == nil {
 		calls = []map[string]any{}
@@ -621,6 +643,242 @@ func (h *APIHandler) handleStats(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, stats)
+}
+
+func (h *APIHandler) handleAgentStats(w http.ResponseWriter, r *http.Request) {
+	if h.db == nil {
+		writeJSON(w, http.StatusOK, []map[string]any{
+			{
+				"agentId": "1", "agentName": "Priya Sharma", "department": "billing",
+				"totalCalls": 47, "completedCalls": 42, "failedCalls": 5,
+				"avgDurationSec": 285, "totalTalkMin": 223,
+				"sentimentPositive": 28, "sentimentNeutral": 12, "sentimentNegative": 7,
+				"avgSatisfaction": 4.2, "lastCallAt": time.Now().Add(-30 * time.Minute),
+			},
+			{
+				"agentId": "2", "agentName": "Raj Patel", "department": "technical",
+				"totalCalls": 35, "completedCalls": 31, "failedCalls": 4,
+				"avgDurationSec": 410, "totalTalkMin": 239,
+				"sentimentPositive": 20, "sentimentNeutral": 8, "sentimentNegative": 7,
+				"avgSatisfaction": 3.8, "lastCallAt": time.Now().Add(-2 * time.Hour),
+			},
+		})
+		return
+	}
+
+	tid := getTenantIDFromContext(r.Context())
+	tenantFilter := ""
+	var args []any
+	if tid != "" {
+		tenantFilter = " AND c.tenant_id=$1"
+		args = append(args, tid)
+	}
+
+	query := fmt.Sprintf(`SELECT
+		a.id,
+		a.name,
+		COALESCE(a.expertise[1], '') AS department,
+		COUNT(c.id) AS total_calls,
+		COUNT(c.id) FILTER (WHERE c.status = 'completed') AS completed_calls,
+		COUNT(c.id) FILTER (WHERE c.status = 'failed') AS failed_calls,
+		COALESCE(AVG(c.duration) FILTER (WHERE c.duration > 0), 0)::int AS avg_duration_sec,
+		COALESCE(SUM(c.duration), 0) / 60 AS total_talk_min,
+		COUNT(c.id) FILTER (WHERE c.sentiment = 'positive') AS sentiment_positive,
+		COUNT(c.id) FILTER (WHERE c.sentiment = 'neutral') AS sentiment_neutral,
+		COUNT(c.id) FILTER (WHERE c.sentiment = 'negative') AS sentiment_negative,
+		MAX(c.start_time) AS last_call_at
+	FROM agents a
+	LEFT JOIN calls c ON c.agent_id = a.id %s
+	GROUP BY a.id, a.name
+	ORDER BY total_calls DESC`, tenantFilter)
+
+	rows, err := h.db.QueryContext(r.Context(), query, args...)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	defer rows.Close()
+
+	var result []map[string]any
+	for rows.Next() {
+		var agentID, agentName, department string
+		var totalCalls, completedCalls, failedCalls, avgDuration, totalTalkMin int
+		var sentPos, sentNeu, sentNeg int
+		var lastCallAt sql.NullTime
+		rows.Scan(&agentID, &agentName, &department,
+			&totalCalls, &completedCalls, &failedCalls,
+			&avgDuration, &totalTalkMin,
+			&sentPos, &sentNeu, &sentNeg,
+			&lastCallAt)
+		rec := map[string]any{
+			"agentId":           agentID,
+			"agentName":         agentName,
+			"department":        department,
+			"totalCalls":        totalCalls,
+			"completedCalls":    completedCalls,
+			"failedCalls":       failedCalls,
+			"avgDurationSec":    avgDuration,
+			"totalTalkMin":      totalTalkMin,
+			"sentimentPositive": sentPos,
+			"sentimentNeutral":  sentNeu,
+			"sentimentNegative": sentNeg,
+		}
+		if totalCalls > 0 {
+			satisfaction := float64(sentPos) / float64(totalCalls) * 5.0
+			rec["avgSatisfaction"] = float64(int(satisfaction*10)) / 10
+		}
+		if lastCallAt.Valid {
+			rec["lastCallAt"] = lastCallAt.Time
+		}
+		result = append(result, rec)
+	}
+	if result == nil {
+		result = []map[string]any{}
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (h *APIHandler) handleSingleAgentStats(w http.ResponseWriter, r *http.Request) {
+	agentID := strings.TrimPrefix(r.URL.Path, "/api/stats/agents/")
+	if agentID == "" {
+		http.Error(w, `{"error":"agent id required"}`, http.StatusBadRequest)
+		return
+	}
+
+	if h.db == nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"agent": map[string]any{
+				"id": agentID, "name": "Priya Sharma", "email": "priya@co.com", "phone": "+1555000001",
+				"status": "Available", "department": "billing", "extension": "1001",
+				"languages": []string{"en", "hi"}, "expertise": []string{"billing", "retention"},
+				"max_calls": 3, "active_calls": 1, "priority": 1,
+			},
+			"stats": map[string]any{
+				"agentId": agentID, "agentName": "Priya Sharma", "department": "billing",
+				"totalCalls": 47, "completedCalls": 42, "failedCalls": 5,
+				"avgDurationSec": 285, "totalTalkMin": 223,
+				"sentimentPositive": 28, "sentimentNeutral": 12, "sentimentNegative": 7,
+				"avgSatisfaction": 4.2, "lastCallAt": time.Now().Add(-30 * time.Minute),
+			},
+			"calls": []map[string]any{
+				{"id": "c1", "callerNumber": "+1555999001", "calledNumber": "1000", "status": "completed", "duration": 312, "sentiment": "positive", "summary": "Billing inquiry resolved", "startTime": time.Now().Add(-1 * time.Hour)},
+				{"id": "c2", "callerNumber": "+1555999002", "calledNumber": "1000", "status": "completed", "duration": 198, "sentiment": "neutral", "summary": "Account balance check", "startTime": time.Now().Add(-3 * time.Hour)},
+				{"id": "c3", "callerNumber": "+1555999003", "calledNumber": "1000", "status": "failed", "duration": 45, "sentiment": "negative", "summary": "Call dropped", "startTime": time.Now().Add(-5 * time.Hour)},
+			},
+		})
+		return
+	}
+
+	tid := getTenantIDFromContext(r.Context())
+
+	// Agent profile
+	profileQuery := `SELECT id, name, COALESCE(email,''), COALESCE(phone,''), status,
+		COALESCE(department,'Support'), COALESCE(extension,''), languages, expertise,
+		max_calls, active_calls, COALESCE(priority,1)
+		FROM agents WHERE id=$1`
+	profileArgs := []any{agentID}
+	if tid != "" {
+		profileQuery = `SELECT id, name, COALESCE(email,''), COALESCE(phone,''), status,
+			COALESCE(department,'Support'), COALESCE(extension,''), languages, expertise,
+			max_calls, active_calls, COALESCE(priority,1)
+			FROM agents WHERE id=$1 AND tenant_id=$2`
+		profileArgs = append(profileArgs, tid)
+	}
+
+	var id, name, email, phone, status, department, extension, languagesStr, expertiseStr string
+	var maxCalls, activeCalls, priority int
+	err := h.db.QueryRowContext(r.Context(), profileQuery, profileArgs...).Scan(
+		&id, &name, &email, &phone, &status, &department, &extension,
+		&languagesStr, &expertiseStr, &maxCalls, &activeCalls, &priority)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "agent not found"})
+		return
+	}
+
+	agent := map[string]any{
+		"id": id, "name": name, "email": email, "phone": phone,
+		"status": status, "department": department, "extension": extension,
+		"languages": parsePostgresArray(languagesStr), "expertise": parsePostgresArray(expertiseStr),
+		"max_calls": maxCalls, "active_calls": activeCalls, "priority": priority,
+	}
+
+	// Aggregated stats
+	tenantFilter := ""
+	var statsArgs []any
+	statsArgs = append(statsArgs, agentID)
+	if tid != "" {
+		tenantFilter = " AND c.tenant_id=$2"
+		statsArgs = append(statsArgs, tid)
+	}
+
+	statsQuery := fmt.Sprintf(`SELECT
+		COUNT(c.id) AS total_calls,
+		COUNT(c.id) FILTER (WHERE c.status = 'completed') AS completed_calls,
+		COUNT(c.id) FILTER (WHERE c.status = 'failed') AS failed_calls,
+		COALESCE(AVG(c.duration) FILTER (WHERE c.duration > 0), 0)::int AS avg_duration_sec,
+		COALESCE(SUM(c.duration), 0) / 60 AS total_talk_min,
+		COUNT(c.id) FILTER (WHERE c.sentiment = 'positive') AS sentiment_positive,
+		COUNT(c.id) FILTER (WHERE c.sentiment = 'neutral') AS sentiment_neutral,
+		COUNT(c.id) FILTER (WHERE c.sentiment = 'negative') AS sentiment_negative,
+		MAX(c.start_time) AS last_call_at
+	FROM calls c WHERE c.agent_id=$1%s`, tenantFilter)
+
+	var totalCalls, completedCalls, failedCalls, avgDuration, totalTalkMin int
+	var sentPos, sentNeu, sentNeg int
+	var lastCallAt sql.NullTime
+	h.db.QueryRowContext(r.Context(), statsQuery, statsArgs...).Scan(
+		&totalCalls, &completedCalls, &failedCalls,
+		&avgDuration, &totalTalkMin,
+		&sentPos, &sentNeu, &sentNeg, &lastCallAt)
+
+	stats := map[string]any{
+		"agentId": id, "agentName": name, "department": department,
+		"totalCalls": totalCalls, "completedCalls": completedCalls, "failedCalls": failedCalls,
+		"avgDurationSec": avgDuration, "totalTalkMin": totalTalkMin,
+		"sentimentPositive": sentPos, "sentimentNeutral": sentNeu, "sentimentNegative": sentNeg,
+	}
+	if totalCalls > 0 {
+		satisfaction := float64(sentPos) / float64(totalCalls) * 5.0
+		stats["avgSatisfaction"] = float64(int(satisfaction*10)) / 10
+	}
+	if lastCallAt.Valid {
+		stats["lastCallAt"] = lastCallAt.Time
+	}
+
+	// Recent calls
+	callsQuery := fmt.Sprintf(`SELECT id, caller_number, called_number, status,
+		COALESCE(duration,0), COALESCE(sentiment,''), COALESCE(summary,''), start_time, end_time
+		FROM calls WHERE agent_id=$1%s ORDER BY start_time DESC LIMIT 30`, tenantFilter)
+
+	rows, err := h.db.QueryContext(r.Context(), callsQuery, statsArgs...)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"agent": agent, "stats": stats, "calls": []any{}})
+		return
+	}
+	defer rows.Close()
+
+	var calls []map[string]any
+	for rows.Next() {
+		var cid, callerNum, calledNum, cstatus, sentiment, summary string
+		var dur int
+		var startTime time.Time
+		var endTime sql.NullTime
+		rows.Scan(&cid, &callerNum, &calledNum, &cstatus, &dur, &sentiment, &summary, &startTime, &endTime)
+		rec := map[string]any{
+			"id": cid, "callerNumber": callerNum, "calledNumber": calledNum,
+			"status": cstatus, "duration": dur, "sentiment": sentiment,
+			"summary": summary, "startTime": startTime,
+		}
+		if endTime.Valid {
+			rec["endTime"] = endTime.Time
+		}
+		calls = append(calls, rec)
+	}
+	if calls == nil {
+		calls = []map[string]any{}
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{"agent": agent, "stats": stats, "calls": calls})
 }
 
 // SaveCall stores a completed call in the database.

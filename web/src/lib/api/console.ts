@@ -2,6 +2,7 @@ import apiClient from "./client";
 import type { ApiResponse } from "./types";
 import type {
   ActiveSession,
+  AgentPerformance,
   CallRecord,
   DIDRoute,
   HealthStatus,
@@ -124,6 +125,13 @@ export async function fetchActiveSessions(): Promise<ActiveSession[]> {
 
 export async function fetchCalls(): Promise<CallRecord[]> {
   const res = await apiClient.get<CallRecord[]>(`${GW}/api/calls`);
+  return res.data;
+}
+
+// ── Agent Performance Stats ──
+
+export async function fetchAgentPerformance(): Promise<AgentPerformance[]> {
+  const res = await apiClient.get<AgentPerformance[]>(`${GW}/api/stats/agents`);
   return res.data;
 }
 
@@ -314,6 +322,46 @@ export async function resetCampaign(agentId: string): Promise<{ status: string }
 export async function getCampaignStats(agentId: string): Promise<CampaignStats> {
   const res = await apiClient.get<ApiResponse<CampaignStats>>(`/campaigns/${agentId}/status`);
   return res.data.data;
+}
+
+// ── Agent Member Detail ──
+
+export interface AgentMemberProfile {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  status: string;
+  department: string;
+  extension: string;
+  languages: string[];
+  expertise: string[];
+  max_calls: number;
+  active_calls: number;
+  priority: number;
+}
+
+export interface AgentCallRecord {
+  id: string;
+  callerNumber: string;
+  calledNumber: string;
+  status: string;
+  duration: number;
+  sentiment: string;
+  summary: string;
+  startTime: string;
+  endTime?: string;
+}
+
+export interface AgentMemberDetail {
+  agent: AgentMemberProfile;
+  stats: AgentPerformance;
+  calls: AgentCallRecord[];
+}
+
+export async function fetchAgentMemberDetail(agentId: string): Promise<AgentMemberDetail> {
+  const res = await apiClient.get<AgentMemberDetail>(`${GW}/api/stats/agents/${agentId}`);
+  return res.data;
 }
 
 // ── SSE Event Source ──

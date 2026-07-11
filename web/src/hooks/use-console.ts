@@ -8,6 +8,8 @@ import {
   fetchGatewayHealth,
   fetchActiveSessions,
   fetchCalls,
+  fetchAgentPerformance,
+  fetchAgentMemberDetail,
   fetchTrunks,
   fetchDIDRoutes,
   fetchTrunkRegistrations,
@@ -83,6 +85,14 @@ export function useCallHistory() {
   });
 }
 
+export function useAgentPerformance() {
+  return useQuery({
+    queryKey: ["console", "agent-performance"],
+    queryFn: fetchAgentPerformance,
+    staleTime: 30_000,
+  });
+}
+
 export function useTrunks() {
   return useQuery({
     queryKey: ["console", "trunks"],
@@ -94,6 +104,15 @@ export function useDIDRoutes() {
   return useQuery({
     queryKey: ["console", "did-routes"],
     queryFn: fetchDIDRoutes,
+  });
+}
+
+export function useAgentMemberDetail(agentId: string) {
+  return useQuery({
+    queryKey: ["console", "agent-detail", agentId],
+    queryFn: () => fetchAgentMemberDetail(agentId),
+    enabled: !!agentId,
+    staleTime: 30_000,
   });
 }
 
