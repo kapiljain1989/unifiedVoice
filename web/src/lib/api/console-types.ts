@@ -141,6 +141,27 @@ export interface CallRecord {
   ended_at?: string;
   recording_path?: string;
   transcript?: string;
+  agent_id?: string;
+  agent_name?: string;
+  sentiment?: string;
+  summary?: string;
+  voice_sentiment?: VoiceSentimentData;
+}
+
+export interface AgentPerformance {
+  agentId: string;
+  agentName: string;
+  department: string;
+  totalCalls: number;
+  completedCalls: number;
+  failedCalls: number;
+  avgDurationSec: number;
+  totalTalkMin: number;
+  sentimentPositive: number;
+  sentimentNeutral: number;
+  sentimentNegative: number;
+  avgSatisfaction?: number;
+  lastCallAt?: string;
 }
 
 export interface ConferenceState {

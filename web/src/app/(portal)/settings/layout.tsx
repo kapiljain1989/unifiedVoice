@@ -23,7 +23,6 @@ export default function SettingsLayout({
 
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl font-bold">Settings</h1>
       <nav className="flex gap-4 border-b">
         {tabs.map((tab) => (
           <Link

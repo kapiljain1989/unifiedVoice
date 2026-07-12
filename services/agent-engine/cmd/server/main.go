@@ -313,12 +313,17 @@ func main() {
 	sipRouteRepo := repository.NewPostgresSIPRouteRepo(pool)
 	sipSvc := service.NewSIPService(sipRouteRepo)
 
-	graphEngine := service.NewGraphExecutionEngine(credSvc, providerFactory, mcpPool, llmProvider, defaultTTS, dbSvc)
+	feedbackRepo := repository.NewPostgresFeedbackRepo(pool)
+	graphEngine := service.NewGraphExecutionEngine(credSvc, providerFactory, mcpPool, llmProvider, defaultTTS, dbSvc, feedbackRepo)
 
-	httpHandler := handler.NewHTTPHandler(agentSvc, credSvc, sessionRepo, templateRepo)
+	httpHandler := handler.NewHTTPHandler(agentSvc, credSvc, sessionRepo, templateRepo, feedbackRepo)
 	wsHandler := handler.NewWSHandler(agentSvc, graphEngine, sessionMgr, credSvc, dbSvc)
 	ragflowSvc := service.NewRAGFlowManagementService(credSvc)
-	ragflowHandler := handler.NewRAGFlowHandler(ragflowSvc)
+	rerankerURL := os.Getenv("RERANKER_URL")
+	if rerankerURL == "" {
+		rerankerURL = "http://tei-reranker:8080"
+	}
+	ragflowHandler := handler.NewRAGFlowHandler(ragflowSvc, rerankerURL)
 	dbHandler := handler.NewDatabaseHandler(dbSvc)
 	internalHandler := handler.NewInternalHandler(provisioningSvc, dbSvc, credSvc, providerFactory, llmProvider, defaultSTT)
 	sipRouteHandler := handler.NewSIPRouteHandler(sipSvc)
@@ -365,7 +370,7 @@ func main() {
 		Addr:         fmt.Sprintf(":%d", cfg.Server.Port),
 		Handler:      router,
 		ReadTimeout:  0,
-		WriteTimeout: 60 * time.Second,
+		WriteTimeout: 10 * time.Minute,
 		IdleTimeout:  60 * time.Second,
 	}
 

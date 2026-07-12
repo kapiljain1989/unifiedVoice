@@ -65,6 +65,8 @@ spec:
               value: "tei-cpu"
             - name: TEI_MODEL
               value: "BAAI/bge-small-en-v1.5"
+            - name: API_PROXY_SCHEME
+              value: "python"
           volumeMounts:
             - name: ragflow-conf
               mountPath: /ragflow/conf/service_conf.yaml.template

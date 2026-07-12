@@ -79,6 +79,52 @@ func (s *transcriptService) Update(ctx context.Context, tenantID, id string, req
 	return t, nil
 }
 
+func (s *transcriptService) MergeSpeakers(ctx context.Context, tenantID, jobID string, speakers []SpeakerSegment) error {
+	t, err := s.repo.GetByJobID(ctx, tenantID, jobID)
+	if err != nil {
+		return apperrors.Wrap(err, "fetching transcript for speaker merge")
+	}
+
+	merged := 0
+	for i := range t.Segments {
+		seg := &t.Segments[i]
+		bestSpeaker := ""
+		var bestOverlap int64
+
+		for _, sp := range speakers {
+			overlapStart := seg.StartMs
+			if sp.StartMs > overlapStart {
+				overlapStart = sp.StartMs
+			}
+			overlapEnd := seg.EndMs
+			if sp.EndMs < overlapEnd {
+				overlapEnd = sp.EndMs
+			}
+			overlap := overlapEnd - overlapStart
+			if overlap > bestOverlap {
+				bestOverlap = overlap
+				bestSpeaker = sp.SpeakerID
+			}
+		}
+
+		if bestSpeaker != "" {
+			seg.Speaker = bestSpeaker
+			merged++
+		}
+	}
+
+	if err := s.repo.Update(ctx, t); err != nil {
+		return apperrors.Wrap(err, "updating transcript with speakers")
+	}
+
+	s.logger.Info("merged speakers into transcript",
+		zap.String("job_id", jobID),
+		zap.Int("merged_segments", merged),
+		zap.Int("total_segments", len(t.Segments)),
+	)
+	return nil
+}
+
 func (s *transcriptService) List(ctx context.Context, tenantID string, filter ListFilter) ([]domain.Transcript, int, error) {
 	repoFilter := repository.TranscriptFilter{
 		Status:    filter.Status,

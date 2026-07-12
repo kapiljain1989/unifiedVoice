@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oklog/ulid/v2"
 	"go.uber.org/zap"
 
 	"github.com/unifiedvoice/services/agent-engine/internal/domain"
@@ -135,6 +136,8 @@ func (e *graphExecutionEngine) dispatchToolCall(ctx context.Context, session *Ex
 			return e.dispatchOutboundDialTool(ctx, session, sourceNode, call)
 		case domain.NodeConference:
 			return e.dispatchConference(ctx, session, sourceNode, call)
+		case domain.NodeDTMFSurvey:
+			return e.dispatchDTMFSurvey(ctx, session, sourceNode, call)
 		}
 	}
 
@@ -177,11 +180,11 @@ func (e *graphExecutionEngine) dispatchRAGFlowTool(ctx context.Context, session 
 	}
 
 	result, err := session.RAGFlowClient.Retrieve(ctx, integration.RetrievalRequest{
-		DatasetID:           ragCfg.DatasetID,
+		DatasetIDs:          []string{ragCfg.DatasetID},
 		Question:            args.Query,
 		TopK:                ragCfg.TopK,
 		SimilarityThreshold: ragCfg.SimilarityThreshold,
-		Reranking:           ragCfg.Reranking,
+		RerankID:            ragCfg.RerankID,
 	})
 	if err != nil {
 		return "", err
@@ -570,6 +573,71 @@ func (e *graphExecutionEngine) findToolSourceNode(session *ExecutionSession, too
 		}
 	}
 	return ""
+}
+
+func (e *graphExecutionEngine) dispatchDTMFSurvey(ctx context.Context, session *ExecutionSession, sourceNode *domain.GraphNode, call *pendingToolCall) (string, error) {
+	surveyCfg, _ := parseNodeConfig[domain.DTMFSurveyConfig](*sourceNode)
+
+	minRating := surveyCfg.MinRating
+	if minRating == 0 {
+		minRating = 1
+	}
+	maxRating := surveyCfg.MaxRating
+	if maxRating == 0 {
+		maxRating = 5
+	}
+	timeoutS := surveyCfg.TimeoutS
+	if timeoutS == 0 {
+		timeoutS = 10
+	}
+
+	var digit string
+	var err error
+	timeout := time.Duration(timeoutS) * time.Second
+
+	if session.TelephonyProvider != nil {
+		digit, err = session.TelephonyProvider.CollectDTMF(ctx, session.CallID, 1, timeout, "#")
+		if err != nil {
+			return "", fmt.Errorf("collecting DTMF survey: %w", err)
+		}
+	} else if session.DTMFCh != nil {
+		select {
+		case d := <-session.DTMFCh:
+			digit = d
+		case <-time.After(timeout):
+			return "No rating received within timeout", nil
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	} else {
+		return "DTMF survey not available (no telephony provider)", nil
+	}
+
+	if len(digit) == 0 {
+		return "No rating received", nil
+	}
+
+	rating := int(digit[0] - '0')
+	if rating < minRating || rating > maxRating {
+		return fmt.Sprintf("Invalid rating %d (expected %d-%d)", rating, minRating, maxRating), nil
+	}
+
+	if e.feedbackRepo != nil {
+		fb := &domain.SessionFeedback{
+			FeedbackID: ulid.Make().String(),
+			SessionID:  session.SessionID,
+			AgentID:    session.AgentID,
+			TenantID:   session.TenantID,
+			Rating:     rating,
+			Source:     "dtmf",
+		}
+		if err := e.feedbackRepo.Upsert(ctx, fb); err != nil {
+			e.logger.Error("failed to save survey feedback", zap.Error(err))
+		}
+	}
+
+	session.Variables["satisfaction_rating"] = fmt.Sprintf("%d", rating)
+	return fmt.Sprintf("Customer rated their experience %d out of %d", rating, maxRating), nil
 }
 
 // findNode looks up a tool node in the compiled graph by its ID.

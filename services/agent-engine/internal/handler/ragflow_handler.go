@@ -32,16 +32,21 @@ import (
 //  4. Use in agent graph:       Add a "ragflow" node referencing the dataset_id
 type RAGFlowHandler struct {
 	ragflowSvc service.RAGFlowManagementService
+	reranker   *integration.RerankerClient
 }
 
 // NewRAGFlowHandler creates a RAGFlow management handler.
 //
 // Example (from cmd/server/main.go):
 //
-//	ragflowHandler := handler.NewRAGFlowHandler(ragflowMgmtSvc)
+//	ragflowHandler := handler.NewRAGFlowHandler(ragflowMgmtSvc, rerankerURL)
 //	ragflowHandler.RegisterRoutes(router, jwtValidator)
-func NewRAGFlowHandler(ragflowSvc service.RAGFlowManagementService) *RAGFlowHandler {
-	return &RAGFlowHandler{ragflowSvc: ragflowSvc}
+func NewRAGFlowHandler(ragflowSvc service.RAGFlowManagementService, rerankerURL string) *RAGFlowHandler {
+	var reranker *integration.RerankerClient
+	if rerankerURL != "" {
+		reranker = integration.NewRerankerClient(rerankerURL)
+	}
+	return &RAGFlowHandler{ragflowSvc: ragflowSvc, reranker: reranker}
 }
 
 // RegisterRoutes mounts all RAGFlow management endpoints with JWT middleware.
@@ -94,6 +99,8 @@ func (h *RAGFlowHandler) RegisterRoutes(r *gin.Engine, validator auth.TokenValid
 		v1.GET("/chats", h.ListChats)
 		v1.PUT("/chats/:chat_id", h.UpdateChat)
 		v1.DELETE("/chats", h.DeleteChats)
+
+		v1.POST("/datasets/:dataset_id/retrieve", h.RetrieveChunks)
 
 		v1.GET("/datasets/:dataset_id/fields", h.GetDatasetFields)
 		v1.GET("/datasets/:dataset_id/documents/:document_id/chunks", h.ListChunks)
@@ -744,4 +751,50 @@ func (h *RAGFlowHandler) DeleteChunks(c *gin.Context) {
 		return
 	}
 	httputil.OK(c, gin.H{"deleted": true})
+}
+
+func (h *RAGFlowHandler) RetrieveChunks(c *gin.Context) {
+	tenantID, credID, err := h.extractContext(c)
+	if err != nil {
+		httputil.Error(c, err)
+		return
+	}
+	datasetID := c.Param("dataset_id")
+	var body struct {
+		Question            string  `json:"question" binding:"required"`
+		TopK                int     `json:"top_k"`
+		SimilarityThreshold float64 `json:"similarity_threshold"`
+		RerankID            string  `json:"rerank_id"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		httputil.Error(c, apperrors.InvalidInput("question required"))
+		return
+	}
+	if body.TopK <= 0 {
+		body.TopK = 5
+	}
+
+	req := integration.RetrievalRequest{
+		DatasetIDs:          []string{datasetID},
+		Question:            body.Question,
+		TopK:                body.TopK,
+		SimilarityThreshold: body.SimilarityThreshold,
+	}
+	result, err := h.ragflowSvc.Retrieve(c.Request.Context(), tenantID, credID, req)
+	if err != nil {
+		httputil.Error(c, apperrors.Wrap(err, "retrieving chunks"))
+		return
+	}
+
+	if body.RerankID != "" && h.reranker != nil && len(result.Chunks) > 0 {
+		reranked, rerr := h.reranker.Rerank(c.Request.Context(), body.Question, result.Chunks)
+		if rerr == nil {
+			result.Chunks = reranked
+			if len(result.Chunks) > body.TopK {
+				result.Chunks = result.Chunks[:body.TopK]
+			}
+		}
+	}
+
+	httputil.OK(c, result)
 }

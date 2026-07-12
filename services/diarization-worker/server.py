@@ -42,7 +42,7 @@ def get_batch_pipeline():
         logger.info("Loading pyannote/speaker-diarization-3.1 pipeline on %s...", DEVICE)
         _batch_pipeline = Pipeline.from_pretrained(
             "pyannote/speaker-diarization-3.1",
-            use_auth_token=HF_TOKEN,
+            token=HF_TOKEN,
         )
         _batch_pipeline.to(torch.device(DEVICE))
         logger.info("Batch pipeline loaded")
@@ -57,7 +57,7 @@ def get_embedding_model():
         logger.info("Loading wespeaker-voxceleb-resnet34-LM embedding model on %s...", DEVICE)
         model = Model.from_pretrained(
             "pyannote/wespeaker-voxceleb-resnet34-LM",
-            use_auth_token=HF_TOKEN,
+            token=HF_TOKEN,
         )
         _embedding_model = Inference(model, window="whole", device=torch.device(DEVICE))
         logger.info("Embedding model loaded")
@@ -168,7 +168,14 @@ async def diarize(
         kwargs["max_speakers"] = max_speakers
 
     logger.info("Batch diarize: %.1fs audio, params=%s", len(audio_np) / 16000, kwargs)
-    diarization = pipeline(audio_input, **kwargs)
+    result = pipeline(audio_input, **kwargs)
+
+    if hasattr(result, 'itertracks'):
+        diarization = result
+    elif hasattr(result, 'speaker_diarization'):
+        diarization = result.speaker_diarization
+    else:
+        diarization = result
 
     segments = []
     speakers_seen = set()

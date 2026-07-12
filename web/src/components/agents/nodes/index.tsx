@@ -19,6 +19,7 @@ import {
   PhoneOff,
   PhoneOutgoing,
   Users,
+  Star,
   FileText,
   MessageCircle,
   AudioLines,
@@ -132,6 +133,11 @@ export const ConferenceNode = makeAgentNode(
   "conference"
 );
 
+export const DTMFSurveyNode = makeAgentNode(
+  <Star className="h-3.5 w-3.5 text-amber-500" />,
+  "dtmfSurvey"
+);
+
 export const TextTemplateNode = makeAgentNode(
   <FileText className="h-3.5 w-3.5 text-teal-600" />,
   "textTemplate"
@@ -182,6 +188,7 @@ export const nodeTypes = {
   callControl: CallControlNode,
   outboundDial: OutboundDialNode,
   conference: ConferenceNode,
+  dtmfSurvey: DTMFSurveyNode,
   textTemplate: TextTemplateNode,
   outputText: OutputTextNode,
   outputVoice: OutputVoiceNode,

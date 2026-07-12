@@ -113,6 +113,17 @@ func main() {
 	}()
 	defer cons.Close()
 
+	if cfg.Kafka.DiarizationCompletedTopic != "" {
+		diarizationCons := consumer.NewDiarizationConsumer(cfg.Kafka, transcriptSvc)
+		go func() {
+			if err := diarizationCons.Run(ctx); err != nil {
+				logger.Error("diarization consumer error", zap.Error(err))
+			}
+		}()
+		defer diarizationCons.Close()
+		logger.Info("diarization consumer started", zap.String("topic", cfg.Kafka.DiarizationCompletedTopic))
+	}
+
 	httpHandler := handler.NewHTTPHandler(transcriptSvc)
 
 	// Rate limiting

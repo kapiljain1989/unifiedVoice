@@ -4,12 +4,12 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   LayoutDashboard,
-  Upload,
-  ListTodo,
-  FileText,
-  Mic,
-  Settings,
   AudioLines,
+  Bot,
+  Headset,
+  Database,
+  Activity,
+  SlidersHorizontal,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
@@ -21,11 +21,12 @@ import {
 
 const navItems = [
   { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
-  { label: "Upload", href: "/upload", icon: Upload },
-  { label: "Jobs", href: "/jobs", icon: ListTodo },
-  { label: "Transcripts", href: "/transcripts", icon: FileText },
-  { label: "Live", href: "/live", icon: Mic },
-  { label: "Settings", href: "/settings", icon: Settings },
+  { label: "Speech Studio", href: "/speech-studio", icon: AudioLines },
+  { label: "Agents", href: "/agents", icon: Bot },
+  { label: "Call Center", href: "/call-center", icon: Headset },
+  { label: "Knowledge", href: "/knowledge", icon: Database },
+  { label: "Monitor", href: "/monitor", icon: Activity },
+  { label: "Administration", href: "/administration", icon: SlidersHorizontal },
 ];
 
 export function MobileSidebar({

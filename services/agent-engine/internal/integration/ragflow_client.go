@@ -32,9 +32,9 @@ import (
 //	}
 //
 //	req := RetrievalRequest{
-//		DatasetID: datasets[0].ID,
-//		Question: "What is the capital of France?",
-//		TopK: 5,
+//		DatasetIDs: []string{datasets[0].ID},
+//		Question:   "What is the capital of France?",
+//		TopK:       5,
 //	}
 //	result, err := client.Retrieve(ctx, req)
 type RAGFlowClient struct {
@@ -62,23 +62,12 @@ func NewRAGFlowClient(baseURL, apiKey string) *RAGFlowClient {
 	}
 }
 
-// RetrievalRequest is a request to retrieve relevant chunks from a dataset.
-//
-// Example:
-//
-//	req := RetrievalRequest{
-//		DatasetID: "dataset123",
-//		Question: "What are the benefits of cloud computing?",
-//		TopK: 5,
-//		SimilarityThreshold: 0.5,
-//		Reranking: true,
-//	}
 type RetrievalRequest struct {
-	DatasetID           string  `json:"dataset_id"`
-	Question            string  `json:"question"`
-	TopK                int     `json:"top_k"`
-	SimilarityThreshold float64 `json:"similarity_threshold"`
-	Reranking           bool    `json:"reranking"`
+	DatasetIDs          []string `json:"dataset_ids"`
+	Question            string   `json:"question"`
+	TopK                int      `json:"top_k"`
+	SimilarityThreshold float64  `json:"similarity_threshold"`
+	RerankID            string   `json:"rerank_id,omitempty"`
 }
 
 // RetrievalResult is the result of a retrieval request.
@@ -87,12 +76,11 @@ type RetrievalResult struct {
 	Chunks []RetrievedChunk `json:"chunks"`
 }
 
-// RetrievedChunk is a single chunk retrieved from a document.
 type RetrievedChunk struct {
 	Content string  `json:"content"`
-	DocName string  `json:"doc_name"`
+	DocName string  `json:"document_keyword"`
 	Page    int     `json:"page"`
-	Score   float64 `json:"score"`
+	Score   float64 `json:"similarity"`
 }
 
 // Dataset is a simple dataset representation (used by ListDatasets).
@@ -111,9 +99,9 @@ type Dataset struct {
 // Example:
 //
 //	req := RetrievalRequest{
-//		DatasetID: "dataset123",
-//		Question: "What are the main features of our product?",
-//		TopK: 10,
+//		DatasetIDs: []string{"dataset123"},
+//		Question:   "What are the main features of our product?",
+//		TopK:       10,
 //	}
 //	result, err := client.Retrieve(ctx, req)
 //	if err != nil {
@@ -123,42 +111,14 @@ type Dataset struct {
 //		fmt.Printf("From %s: %s\n", chunk.DocName, chunk.Content)
 //	}
 func (c *RAGFlowClient) Retrieve(ctx context.Context, req RetrievalRequest) (*RetrievalResult, error) {
-	if !c.breaker.Allow() {
-		return nil, fmt.Errorf("RAGFlow circuit breaker open")
-	}
-
-	bodyJSON, err := json.Marshal(req)
+	apiResp, err := c.doRequest(ctx, http.MethodPost, "/api/v1/retrieval", req)
 	if err != nil {
-		return nil, fmt.Errorf("marshaling request: %w", err)
+		return nil, err
 	}
-
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/api/v1/retrieval", bytes.NewReader(bodyJSON))
-	if err != nil {
-		return nil, fmt.Errorf("creating request: %w", err)
-	}
-	httpReq.Header.Set("Authorization", "Bearer "+c.apiKey)
-	httpReq.Header.Set("Content-Type", "application/json")
-
-	resp, err := c.httpClient.Do(httpReq)
-	if err != nil {
-		c.breaker.RecordFailure()
-		return nil, fmt.Errorf("sending request: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		c.breaker.RecordFailure()
-		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("RAGFlow error (HTTP %d): %s", resp.StatusCode, string(body))
-	}
-
 	var result RetrievalResult
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		c.breaker.RecordFailure()
-		return nil, fmt.Errorf("decoding response: %w", err)
+	if err := json.Unmarshal(apiResp.Data, &result); err != nil {
+		return nil, fmt.Errorf("parsing retrieval result: %w", err)
 	}
-
-	c.breaker.RecordSuccess()
 	return &result, nil
 }
 
@@ -417,7 +377,7 @@ func (c *RAGFlowClient) doRequest(ctx context.Context, method, path string, body
 		if err != nil {
 			return nil, fmt.Errorf("marshaling request: %w", err)
 		}
-		reqBody = bytes.NewReader(bodyJSON)
+			reqBody = bytes.NewReader(bodyJSON)
 	}
 
 	httpReq, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, reqBody)

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Bot, Plus, Search } from "lucide-react";
+import { Plus, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -90,15 +90,9 @@ export default function AgentsPage() {
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight flex items-center gap-2">
-            <Bot className="h-6 w-6" />
-            Agents
-          </h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Build and manage your voice agents
-          </p>
-        </div>
+        <p className="text-sm text-muted-foreground">
+          Build and manage your voice agents
+        </p>
         <Button onClick={() => setCreateOpen(true)}>
           <Plus className="mr-2 h-4 w-4" />
           New Agent

@@ -15,7 +15,7 @@ spec:
     spec:
       containers:
         - name: web
-          image: unifiedvoice/web:latest
+          image: unifiedvoice/web:v20260712162000
           imagePullPolicy: Never
           ports:
             - containerPort: 3000

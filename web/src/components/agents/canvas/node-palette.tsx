@@ -20,6 +20,7 @@ import {
   PhoneOff,
   PhoneOutgoing,
   Play,
+  Star,
   Users,
   FileText,
   MessageCircle,
@@ -81,6 +82,7 @@ const palette: PaletteGroup[] = [
       { type: "callControl", label: "Call Control", icon: PhoneOff },
       { type: "outboundDial", label: "Outbound Dial", icon: PhoneOutgoing },
       { type: "conference", label: "Conference", icon: Users },
+      { type: "dtmfSurvey", label: "DTMF Survey", icon: Star },
     ],
   },
   {

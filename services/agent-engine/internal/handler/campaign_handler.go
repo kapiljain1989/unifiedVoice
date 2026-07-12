@@ -146,7 +146,7 @@ type campaignStopRequest struct {
 //	  -H "Content-Type: application/json" \
 //	  -d '{"agent_id":"01J4AGENT..."}'
 func (h *CampaignHandler) Stop(c *gin.Context) {
-	_, ok := auth.FromGinContext(c)
+	uc, ok := auth.FromGinContext(c)
 	if !ok {
 		httputil.Error(c, apperrors.Unauthorized("invalid token"))
 		return
@@ -158,7 +158,7 @@ func (h *CampaignHandler) Stop(c *gin.Context) {
 		return
 	}
 
-	if err := h.svc.Stop(c.Request.Context(), req.AgentID); err != nil {
+	if err := h.svc.Stop(c.Request.Context(), uc.TenantID, req.AgentID); err != nil {
 		httputil.Error(c, apperrors.InvalidInput(err.Error()))
 		return
 	}
@@ -184,7 +184,7 @@ func (h *CampaignHandler) Stop(c *gin.Context) {
 //	  -H "Content-Type: application/json" \
 //	  -d '{"agent_id":"01J4AGENT..."}'
 func (h *CampaignHandler) Reset(c *gin.Context) {
-	_, ok := auth.FromGinContext(c)
+	uc, ok := auth.FromGinContext(c)
 	if !ok {
 		httputil.Error(c, apperrors.Unauthorized("invalid token"))
 		return
@@ -196,7 +196,7 @@ func (h *CampaignHandler) Reset(c *gin.Context) {
 		return
 	}
 
-	if err := h.svc.Reset(c.Request.Context(), req.AgentID); err != nil {
+	if err := h.svc.Reset(c.Request.Context(), uc.TenantID, req.AgentID); err != nil {
 		httputil.Error(c, apperrors.InvalidInput(err.Error()))
 		return
 	}
@@ -238,14 +238,14 @@ func (h *CampaignHandler) Reset(c *gin.Context) {
 //	  ]
 //	}
 func (h *CampaignHandler) GetStatus(c *gin.Context) {
-	_, ok := auth.FromGinContext(c)
+	uc, ok := auth.FromGinContext(c)
 	if !ok {
 		httputil.Error(c, apperrors.Unauthorized("invalid token"))
 		return
 	}
 
 	agentID := c.Param("agent_id")
-	run, err := h.svc.GetStatus(c.Request.Context(), agentID)
+	run, err := h.svc.GetStatus(c.Request.Context(), uc.TenantID, agentID)
 	if err != nil {
 		httputil.Error(c, apperrors.Internal(err.Error(), err))
 		return
@@ -322,13 +322,14 @@ func (h *CampaignHandler) handleStream(validator auth.TokenValidator) gin.Handle
 			c.JSON(401, gin.H{"error": "token required"})
 			return
 		}
-		if _, err := validator.ValidateJWT(token); err != nil {
+		claims, err := validator.ValidateJWT(token)
+		if err != nil {
 			c.JSON(401, gin.H{"error": "invalid token"})
 			return
 		}
 
 		agentID := c.Param("agent_id")
-		run := h.svc.GetRun(agentID)
+		run := h.svc.GetRun(claims.TenantID, agentID)
 		if run == nil {
 			c.JSON(404, gin.H{"error": "no campaign running"})
 			return
@@ -403,13 +404,13 @@ func (h *CampaignHandler) handleStream(validator auth.TokenValidator) gin.Handle
 //	curl http://localhost:8097/v1/campaigns \
 //	  -H "Authorization: Bearer $TOKEN"
 func (h *CampaignHandler) List(c *gin.Context) {
-	_, ok := auth.FromGinContext(c)
+	uc, ok := auth.FromGinContext(c)
 	if !ok {
 		httputil.Error(c, apperrors.Unauthorized("invalid token"))
 		return
 	}
 
-	runs, err := h.svc.List(c.Request.Context())
+	runs, err := h.svc.List(c.Request.Context(), uc.TenantID)
 	if err != nil {
 		httputil.Error(c, apperrors.Internal(err.Error(), err))
 		return

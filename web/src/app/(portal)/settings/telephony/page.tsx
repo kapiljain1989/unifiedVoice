@@ -190,11 +190,6 @@ export default function TelephonySettingsPage() {
 
   return (
     <div className="space-y-8">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Telephony Settings</h1>
-        <p className="text-sm text-muted-foreground">Manage SIP trunks, registrations, and DID routing</p>
-      </div>
-
       {/* Registered Lines Summary */}
       {registrations.length > 0 && (
         <div className="rounded-lg border bg-card p-4">

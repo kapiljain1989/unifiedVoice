@@ -29,6 +29,14 @@ const getSessionSQL = `
 	       llm_tokens_used, tts_characters, tool_calls_count, avg_turn_latency_ms,
 	       client_info, error_message, pod_id, started_at, ended_at, updated_at
 	FROM agent_sessions
+	WHERE session_id = $1 AND tenant_id = $2`
+
+const getSessionInternalSQL = `
+	SELECT session_id, agent_id, agent_version, tenant_id, user_id, caller_identity,
+	       status, end_reason, turn_count, total_duration_ms, stt_duration_ms,
+	       llm_tokens_used, tts_characters, tool_calls_count, avg_turn_latency_ms,
+	       client_info, error_message, pod_id, started_at, ended_at, updated_at
+	FROM agent_sessions
 	WHERE session_id = $1`
 
 const getTurnsBySessionSQL = `
@@ -37,7 +45,7 @@ const getTurnsBySessionSQL = `
 	       stt_latency_ms, llm_latency_ms, tts_latency_ms, total_latency_ms,
 	       llm_tokens_in, llm_tokens_out, tts_characters, started_at, completed_at
 	FROM agent_session_turns
-	WHERE session_id = $1
+	WHERE session_id = $1 AND tenant_id = $2
 	ORDER BY turn_number ASC`
 
 const bulkInsertTurnsSQL = `
@@ -109,21 +117,26 @@ func (r *PostgresSessionRepo) Update(ctx context.Context, session *domain.AgentS
 	return nil
 }
 
-// GetByID retrieves a session by its unique ID (globally scoped, no tenant check).
-// Returns nil (no error) if the session does not exist.
-// Deserializes ClientInfo from JSONB.
-func (r *PostgresSessionRepo) GetByID(ctx context.Context, sessionID string) (*domain.AgentSession, error) {
-	return r.scanSession(r.pool.QueryRow(ctx, getSessionSQL, sessionID))
+// GetByID retrieves a session by ID, scoped to a specific tenant.
+// Returns nil if not found or if the session belongs to a different tenant.
+func (r *PostgresSessionRepo) GetByID(ctx context.Context, tenantID, sessionID string) (*domain.AgentSession, error) {
+	return r.scanSession(r.pool.QueryRow(ctx, getSessionSQL, sessionID, tenantID))
+}
+
+// GetByIDInternal retrieves a session by ID without tenant filtering.
+// For system-level operations only (e.g., session cleanup on pod recovery).
+func (r *PostgresSessionRepo) GetByIDInternal(ctx context.Context, sessionID string) (*domain.AgentSession, error) {
+	return r.scanSession(r.pool.QueryRow(ctx, getSessionInternalSQL, sessionID))
 }
 
 // ListByAgent retrieves paginated sessions for an agent with optional filtering and sorting.
 // Supports filtering by status.
 // Returns (sessions slice, total count, error).
 // If PageSize <= 0, defaults to 20; if Page <= 0, defaults to 1.
-func (r *PostgresSessionRepo) ListByAgent(ctx context.Context, agentID string, filter SessionFilter) ([]domain.AgentSession, int, error) {
-	countQuery := "SELECT COUNT(*) FROM agent_sessions WHERE agent_id = $1"
-	args := []interface{}{agentID}
-	argIdx := 2
+func (r *PostgresSessionRepo) ListByAgent(ctx context.Context, tenantID, agentID string, filter SessionFilter) ([]domain.AgentSession, int, error) {
+	countQuery := "SELECT COUNT(*) FROM agent_sessions WHERE agent_id = $1 AND tenant_id = $2"
+	args := []interface{}{agentID, tenantID}
+	argIdx := 3
 
 	if filter.Status != nil {
 		countQuery += fmt.Sprintf(" AND status = $%d", argIdx)
@@ -152,10 +165,10 @@ func (r *PostgresSessionRepo) ListByAgent(ctx context.Context, agentID string, f
 		       llm_tokens_used, tts_characters, tool_calls_count, avg_turn_latency_ms,
 		       client_info, error_message, pod_id, started_at, ended_at, updated_at
 		FROM agent_sessions
-		WHERE agent_id = $1`
+		WHERE agent_id = $1 AND tenant_id = $2`
 
-	filterArgs := []interface{}{agentID}
-	filterIdx := 2
+	filterArgs := []interface{}{agentID, tenantID}
+	filterIdx := 3
 
 	if filter.Status != nil {
 		query += fmt.Sprintf(" AND status = $%d", filterIdx)
@@ -197,8 +210,8 @@ func (r *PostgresSessionRepo) ListByAgent(ctx context.Context, agentID string, f
 // GetTurnsBySession retrieves all conversation turns for a session in turn_number order.
 // Returns empty slice if no turns exist.
 // Deserializes ToolCalls from JSONB.
-func (r *PostgresSessionRepo) GetTurnsBySession(ctx context.Context, sessionID string) ([]domain.SessionTurn, error) {
-	rows, err := r.pool.Query(ctx, getTurnsBySessionSQL, sessionID)
+func (r *PostgresSessionRepo) GetTurnsBySession(ctx context.Context, tenantID, sessionID string) ([]domain.SessionTurn, error) {
+	rows, err := r.pool.Query(ctx, getTurnsBySessionSQL, sessionID, tenantID)
 	if err != nil {
 		return nil, fmt.Errorf("querying turns: %w", err)
 	}
@@ -281,7 +294,7 @@ func (r *PostgresSessionRepo) FindActiveSessions(ctx context.Context) ([]domain.
 // Calculates: total sessions, active sessions, average duration/latency, error rate,
 // total turns, average turns per session, and sessions grouped by day.
 // from and to are ISO 8601 timestamps (e.g., "2024-01-01T00:00:00Z").
-func (r *PostgresSessionRepo) GetAnalytics(ctx context.Context, agentID string, from, to string) (*domain.AgentAnalytics, error) {
+func (r *PostgresSessionRepo) GetAnalytics(ctx context.Context, tenantID, agentID string, from, to string) (*domain.AgentAnalytics, error) {
 	analytics := &domain.AgentAnalytics{}
 
 	summarySQL := `
@@ -300,9 +313,9 @@ func (r *PostgresSessionRepo) GetAnalytics(ctx context.Context, agentID string, 
 				ELSE 0
 			END AS avg_turns_per_session
 		FROM agent_sessions
-		WHERE agent_id = $1 AND started_at >= $2::timestamptz AND started_at <= $3::timestamptz`
+		WHERE agent_id = $1 AND tenant_id = $2 AND started_at >= $3::timestamptz AND started_at <= $4::timestamptz`
 
-	err := r.pool.QueryRow(ctx, summarySQL, agentID, from, to).Scan(
+	err := r.pool.QueryRow(ctx, summarySQL, agentID, tenantID, from, to).Scan(
 		&analytics.TotalSessions, &analytics.ActiveSessions,
 		&analytics.AvgDurationS, &analytics.AvgLatencyMs, &analytics.ErrorRate,
 		&analytics.TotalTurns, &analytics.AvgTurnsPerSession,
@@ -314,11 +327,11 @@ func (r *PostgresSessionRepo) GetAnalytics(ctx context.Context, agentID string, 
 	dailySQL := `
 		SELECT started_at::date::text AS day, COUNT(*) AS count
 		FROM agent_sessions
-		WHERE agent_id = $1 AND started_at >= $2::timestamptz AND started_at <= $3::timestamptz
+		WHERE agent_id = $1 AND tenant_id = $2 AND started_at >= $3::timestamptz AND started_at <= $4::timestamptz
 		GROUP BY day
 		ORDER BY day`
 
-	rows, err := r.pool.Query(ctx, dailySQL, agentID, from, to)
+	rows, err := r.pool.Query(ctx, dailySQL, agentID, tenantID, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("querying daily sessions: %w", err)
 	}
@@ -336,7 +349,285 @@ func (r *PostgresSessionRepo) GetAnalytics(ctx context.Context, agentID string, 
 		analytics.SessionsByDay = []domain.DayCount{}
 	}
 
+	if err := r.queryTalkMinutes(ctx, analytics, tenantID, agentID, from, to); err != nil {
+		return nil, err
+	}
+	if err := r.queryTransferAnalytics(ctx, analytics, tenantID, agentID, from, to); err != nil {
+		return nil, err
+	}
+	if err := r.queryInterruptionAnalytics(ctx, analytics, tenantID, agentID, from, to); err != nil {
+		return nil, err
+	}
+	if err := r.queryToolUsage(ctx, analytics, tenantID, agentID, from, to); err != nil {
+		return nil, err
+	}
+	if err := r.queryCostEstimate(ctx, analytics, tenantID, agentID, from, to); err != nil {
+		return nil, err
+	}
+	if err := r.queryCallOutcomes(ctx, analytics, tenantID, agentID, from, to); err != nil {
+		return nil, err
+	}
+	if err := r.queryLatencyTrend(ctx, analytics, tenantID, agentID, from, to); err != nil {
+		return nil, err
+	}
+
 	return analytics, nil
+}
+
+func (r *PostgresSessionRepo) queryTalkMinutes(ctx context.Context, a *domain.AgentAnalytics, tenantID, agentID, from, to string) error {
+	sql := `
+		SELECT
+			COALESCE(SUM(total_duration_ms) / 60000.0, 0) AS total_minutes,
+			COALESCE(AVG(total_duration_ms) / 60000.0, 0) AS avg_minutes
+		FROM agent_sessions
+		WHERE agent_id = $1 AND tenant_id = $2 AND started_at >= $3::timestamptz AND started_at <= $4::timestamptz
+		  AND total_duration_ms > 0`
+
+	return r.pool.QueryRow(ctx, sql, agentID, tenantID, from, to).Scan(
+		&a.TalkMinutes.TotalMinutes, &a.TalkMinutes.AvgMinutes,
+	)
+}
+
+func (r *PostgresSessionRepo) queryTransferAnalytics(ctx context.Context, a *domain.AgentAnalytics, tenantID, agentID, from, to string) error {
+	sql := `
+		WITH transfers AS (
+			SELECT
+				tc->>'tool_name' AS tool_name,
+				tc->'arguments'->>'mode' AS mode,
+				tc->'arguments'->>'target' AS target
+			FROM agent_session_turns t
+			JOIN agent_sessions s ON s.session_id = t.session_id,
+			LATERAL jsonb_array_elements(t.tool_calls) AS tc
+			WHERE s.agent_id = $1 AND s.tenant_id = $2
+			  AND s.started_at >= $3::timestamptz AND s.started_at <= $4::timestamptz
+			  AND tc->>'tool_name' = 'transfer_call'
+		),
+		session_count AS (
+			SELECT COUNT(*) AS cnt FROM agent_sessions
+			WHERE agent_id = $1 AND tenant_id = $2 AND started_at >= $3::timestamptz AND started_at <= $4::timestamptz
+		)
+		SELECT
+			(SELECT COUNT(*) FROM transfers) AS total_transfers,
+			CASE WHEN sc.cnt > 0
+				THEN (SELECT COUNT(*) FROM transfers)::float / sc.cnt * 100
+				ELSE 0
+			END AS transfer_rate,
+			(SELECT COUNT(*) FROM transfers WHERE mode = 'blind') AS blind_transfers,
+			(SELECT COUNT(*) FROM transfers WHERE mode = 'attended') AS attended_transfers,
+			CASE WHEN (SELECT COUNT(*) FROM transfers) > 0
+				THEN (SELECT COUNT(*) FROM transfers WHERE target LIKE '%human%' OR target LIKE '%agent%')::float
+				     / (SELECT COUNT(*) FROM transfers)::float * 100
+				ELSE 0
+			END AS transfer_to_human_rate
+		FROM session_count sc`
+
+	err := r.pool.QueryRow(ctx, sql, agentID, tenantID, from, to).Scan(
+		&a.Transfers.TotalTransfers, &a.Transfers.TransferRate,
+		&a.Transfers.BlindTransfers, &a.Transfers.AttendedTransfers,
+		&a.Transfers.TransferToHumanRate,
+	)
+	if err != nil {
+		return fmt.Errorf("querying transfer analytics: %w", err)
+	}
+
+	destSQL := `
+		SELECT target, COUNT(*) AS cnt
+		FROM (
+			SELECT tc->'arguments'->>'target' AS target
+			FROM agent_session_turns t
+			JOIN agent_sessions s ON s.session_id = t.session_id,
+			LATERAL jsonb_array_elements(t.tool_calls) AS tc
+			WHERE s.agent_id = $1 AND s.tenant_id = $2
+			  AND s.started_at >= $3::timestamptz AND s.started_at <= $4::timestamptz
+			  AND tc->>'tool_name' = 'transfer_call'
+			  AND tc->'arguments'->>'target' IS NOT NULL
+		) sub
+		GROUP BY target
+		ORDER BY cnt DESC
+		LIMIT 10`
+
+	rows, err := r.pool.Query(ctx, destSQL, agentID, tenantID, from, to)
+	if err != nil {
+		return fmt.Errorf("querying transfer destinations: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var d domain.TransferDestination
+		if err := rows.Scan(&d.Target, &d.Count); err != nil {
+			return fmt.Errorf("scanning transfer destination: %w", err)
+		}
+		a.Transfers.TopDestinations = append(a.Transfers.TopDestinations, d)
+	}
+	if a.Transfers.TopDestinations == nil {
+		a.Transfers.TopDestinations = []domain.TransferDestination{}
+	}
+
+	return nil
+}
+
+func (r *PostgresSessionRepo) queryInterruptionAnalytics(ctx context.Context, a *domain.AgentAnalytics, tenantID, agentID, from, to string) error {
+	sql := `
+		WITH turn_stats AS (
+			SELECT
+				COUNT(*) FILTER (WHERE t.was_interrupted = true) AS total_interruptions,
+				COUNT(*) AS total_turns,
+				AVG(CASE WHEN t.was_interrupted = true THEN t.interrupted_at_char ELSE NULL END) AS avg_interrupt_point
+			FROM agent_session_turns t
+			JOIN agent_sessions s ON s.session_id = t.session_id
+			WHERE s.agent_id = $1 AND s.tenant_id = $2
+			  AND s.started_at >= $3::timestamptz AND s.started_at <= $4::timestamptz
+		)
+		SELECT
+			total_interruptions,
+			CASE WHEN total_turns > 0
+				THEN total_interruptions::float / total_turns * 100
+				ELSE 0
+			END AS barge_in_rate,
+			COALESCE(avg_interrupt_point, 0) AS avg_interrupt_point
+		FROM turn_stats`
+
+	return r.pool.QueryRow(ctx, sql, agentID, tenantID, from, to).Scan(
+		&a.Interruptions.TotalInterruptions,
+		&a.Interruptions.BargeInRate,
+		&a.Interruptions.AvgInterruptPoint,
+	)
+}
+
+func (r *PostgresSessionRepo) queryToolUsage(ctx context.Context, a *domain.AgentAnalytics, tenantID, agentID, from, to string) error {
+	sql := `
+		SELECT
+			tc->>'tool_name' AS tool_name,
+			COUNT(*) AS call_count,
+			CASE WHEN COUNT(*) > 0
+				THEN COUNT(*) FILTER (WHERE (tc->>'success')::boolean = true)::float / COUNT(*)::float * 100
+				ELSE 0
+			END AS success_rate,
+			COALESCE(AVG((tc->>'latency_ms')::float), 0) AS avg_latency_ms
+		FROM agent_session_turns t
+		JOIN agent_sessions s ON s.session_id = t.session_id,
+		LATERAL jsonb_array_elements(t.tool_calls) AS tc
+		WHERE s.agent_id = $1 AND s.tenant_id = $2
+		  AND s.started_at >= $3::timestamptz AND s.started_at <= $4::timestamptz
+		  AND tc->>'tool_name' IS NOT NULL
+		GROUP BY tool_name
+		ORDER BY call_count DESC
+		LIMIT 20`
+
+	rows, err := r.pool.Query(ctx, sql, agentID, tenantID, from, to)
+	if err != nil {
+		return fmt.Errorf("querying tool usage: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var m domain.ToolUsageMetric
+		if err := rows.Scan(&m.ToolName, &m.CallCount, &m.SuccessRate, &m.AvgLatencyMs); err != nil {
+			return fmt.Errorf("scanning tool usage: %w", err)
+		}
+		a.ToolUsage = append(a.ToolUsage, m)
+	}
+	if a.ToolUsage == nil {
+		a.ToolUsage = []domain.ToolUsageMetric{}
+	}
+
+	return nil
+}
+
+func (r *PostgresSessionRepo) queryCostEstimate(ctx context.Context, a *domain.AgentAnalytics, tenantID, agentID, from, to string) error {
+	const (
+		llmCostPerToken = 0.000003  // $3 per 1M tokens
+		ttsCostPerChar  = 0.000016  // $16 per 1M characters
+		sttCostPerMinMS = 0.0000004 // $0.024 per minute → per ms
+	)
+
+	sql := `
+		SELECT
+			COALESCE(SUM(llm_tokens_used), 0) AS total_tokens,
+			COALESCE(SUM(tts_characters), 0) AS total_tts_chars,
+			COALESCE(SUM(stt_duration_ms), 0) AS total_stt_ms
+		FROM agent_sessions
+		WHERE agent_id = $1 AND tenant_id = $2 AND started_at >= $3::timestamptz AND started_at <= $4::timestamptz`
+
+	var totalTokens, totalTTSChars, totalSTTMs int64
+	err := r.pool.QueryRow(ctx, sql, agentID, tenantID, from, to).Scan(&totalTokens, &totalTTSChars, &totalSTTMs)
+	if err != nil {
+		return fmt.Errorf("querying cost estimate: %w", err)
+	}
+
+	a.CostEstimate.LLMCostUSD = float64(totalTokens) * llmCostPerToken
+	a.CostEstimate.TTSCostUSD = float64(totalTTSChars) * ttsCostPerChar
+	a.CostEstimate.STTCostUSD = float64(totalSTTMs) * sttCostPerMinMS
+	a.CostEstimate.TotalCostUSD = a.CostEstimate.LLMCostUSD + a.CostEstimate.TTSCostUSD + a.CostEstimate.STTCostUSD
+
+	return nil
+}
+
+func (r *PostgresSessionRepo) queryCallOutcomes(ctx context.Context, a *domain.AgentAnalytics, tenantID, agentID, from, to string) error {
+	sql := `
+		WITH outcomes AS (
+			SELECT COALESCE(end_reason, 'unknown') AS end_reason, COUNT(*) AS cnt
+			FROM agent_sessions
+			WHERE agent_id = $1 AND tenant_id = $2 AND started_at >= $3::timestamptz AND started_at <= $4::timestamptz
+			  AND status NOT IN ('connecting', 'active')
+			GROUP BY end_reason
+		),
+		total AS (SELECT COALESCE(SUM(cnt), 1) AS total FROM outcomes)
+		SELECT o.end_reason, o.cnt, o.cnt::float / t.total * 100 AS pct
+		FROM outcomes o, total t
+		ORDER BY o.cnt DESC`
+
+	rows, err := r.pool.Query(ctx, sql, agentID, tenantID, from, to)
+	if err != nil {
+		return fmt.Errorf("querying call outcomes: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var m domain.CallOutcomeMetric
+		if err := rows.Scan(&m.EndReason, &m.Count, &m.Percent); err != nil {
+			return fmt.Errorf("scanning call outcome: %w", err)
+		}
+		a.CallOutcomes = append(a.CallOutcomes, m)
+	}
+	if a.CallOutcomes == nil {
+		a.CallOutcomes = []domain.CallOutcomeMetric{}
+	}
+
+	return nil
+}
+
+func (r *PostgresSessionRepo) queryLatencyTrend(ctx context.Context, a *domain.AgentAnalytics, tenantID, agentID, from, to string) error {
+	sql := `
+		SELECT
+			t.started_at::date::text AS day,
+			COALESCE(AVG(t.total_latency_ms), 0) AS avg_latency_ms,
+			COALESCE(AVG(LENGTH(t.agent_text)), 0) AS avg_response_len
+		FROM agent_session_turns t
+		JOIN agent_sessions s ON s.session_id = t.session_id
+		WHERE s.agent_id = $1 AND s.tenant_id = $2
+		  AND s.started_at >= $3::timestamptz AND s.started_at <= $4::timestamptz
+		GROUP BY day
+		ORDER BY day`
+
+	rows, err := r.pool.Query(ctx, sql, agentID, tenantID, from, to)
+	if err != nil {
+		return fmt.Errorf("querying latency trend: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var d domain.DayLatency
+		if err := rows.Scan(&d.Day, &d.AvgLatencyMs, &d.AvgResponseLen); err != nil {
+			return fmt.Errorf("scanning latency trend: %w", err)
+		}
+		a.LatencyTrend = append(a.LatencyTrend, d)
+	}
+	if a.LatencyTrend == nil {
+		a.LatencyTrend = []domain.DayLatency{}
+	}
+
+	return nil
 }
 
 // scanSession unmarshals a single session row from a pgx.Row.

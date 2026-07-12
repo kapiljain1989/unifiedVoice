@@ -42,7 +42,7 @@ type Agent struct {
 	// AgentID is the unique identifier for this agent.
 	AgentID string `json:"agent_id" db:"agent_id"`
 	// TenantID identifies the tenant that owns this agent.
-	TenantID string `json:"tenant_id" db:"tenant_id"`
+	TenantID string `json:"-" db:"tenant_id"`
 	// CreatedBy is the user ID of who created this agent.
 	CreatedBy string `json:"created_by" db:"created_by"`
 	// Name is the human-readable name of the agent.
@@ -120,7 +120,7 @@ type AgentVersion struct {
 	// AgentID is the parent agent this version belongs to.
 	AgentID string `json:"agent_id" db:"agent_id"`
 	// TenantID identifies the tenant that owns this version.
-	TenantID string `json:"tenant_id" db:"tenant_id"`
+	TenantID string `json:"-" db:"tenant_id"`
 	// Version is the sequential version number (incrementing from 1).
 	Version int `json:"version" db:"version"`
 	// GraphData is the visual execution graph definition.
@@ -206,7 +206,7 @@ type AgentSession struct {
 	// AgentVersion is the agent version number that was deployed.
 	AgentVersion int `json:"agent_version" db:"agent_version"`
 	// TenantID identifies the tenant that owns this session.
-	TenantID string `json:"tenant_id" db:"tenant_id"`
+	TenantID string `json:"-" db:"tenant_id"`
 	// UserID is the authenticated user ID (nil for anonymous sessions).
 	UserID *string `json:"user_id,omitempty" db:"user_id"`
 	// CallerIdentity is the caller's phone number or identifier (for SIP calls).
@@ -290,7 +290,7 @@ type SessionTurn struct {
 	// SessionID identifies the parent session.
 	SessionID string `json:"session_id" db:"session_id"`
 	// TenantID identifies the tenant that owns this turn.
-	TenantID string `json:"tenant_id" db:"tenant_id"`
+	TenantID string `json:"-" db:"tenant_id"`
 	// TurnNumber is the sequential turn number within the session (1-indexed).
 	TurnNumber int `json:"turn_number" db:"turn_number"`
 	// UserText is the user's input transcribed to text (nil if turn is incomplete).
@@ -401,7 +401,7 @@ type AgentCredential struct {
 	// CredentialID is the unique identifier for this credential.
 	CredentialID string `json:"credential_id" db:"credential_id"`
 	// TenantID identifies the tenant that owns this credential.
-	TenantID string `json:"tenant_id" db:"tenant_id"`
+	TenantID string `json:"-" db:"tenant_id"`
 	// Name is a human-readable label for the credential.
 	Name string `json:"name" db:"name"`
 	// CredentialType categorizes what service this credential provides access to.
@@ -488,7 +488,7 @@ type DatabaseQuery struct {
 	// ID is the unique identifier for this query.
 	ID string `json:"id" db:"id"`
 	// TenantID identifies the tenant that owns this query.
-	TenantID string `json:"tenant_id" db:"tenant_id"`
+	TenantID string `json:"-" db:"tenant_id"`
 	// CredentialID references the database credential to use.
 	CredentialID string `json:"credential_id" db:"credential_id"`
 	// Name is a human-readable name for the query.
@@ -530,7 +530,7 @@ type QueryHistory struct {
 	// ID is the unique identifier for this query execution record.
 	ID string `json:"id" db:"id"`
 	// TenantID identifies the tenant that owns this record.
-	TenantID string `json:"tenant_id" db:"tenant_id"`
+	TenantID string `json:"-" db:"tenant_id"`
 	// CredentialID identifies which database was queried.
 	CredentialID string `json:"credential_id" db:"credential_id"`
 	// UserID is the user who initiated the query (or the agent).
@@ -627,7 +627,7 @@ type SIPRoute struct {
 	// ID is the unique identifier for this route.
 	ID string `json:"id" db:"id"`
 	// TenantID identifies the tenant that owns this route.
-	TenantID string `json:"tenant_id" db:"tenant_id"`
+	TenantID string `json:"-" db:"tenant_id"`
 	// CredentialID references the SIP server credentials.
 	CredentialID string `json:"credential_id" db:"credential_id"`
 	// AgentID is the agent that handles calls routed through this number.
@@ -673,7 +673,7 @@ type CallRecording struct {
 	// ID is the unique identifier for this recording.
 	ID string `json:"id" db:"id"`
 	// TenantID identifies the tenant that owns this recording.
-	TenantID string `json:"tenant_id" db:"tenant_id"`
+	TenantID string `json:"-" db:"tenant_id"`
 	// CallSID is the unique identifier for the SIP call.
 	CallSID string `json:"call_sid" db:"call_sid"`
 	// AgentID is the agent that handled the call (if applicable).
@@ -737,6 +737,22 @@ type AgentAnalytics struct {
 	AvgTurnsPerSession float64 `json:"avg_turns_per_session"`
 	// SessionsByDay is a time-series breakdown of sessions by calendar day.
 	SessionsByDay []DayCount `json:"sessions_by_day"`
+	// TalkMinutes summarizes total and average talk time.
+	TalkMinutes TalkMinutesAnalytics `json:"talk_minutes"`
+	// Transfers tracks call transfer metrics and destinations.
+	Transfers TransferAnalytics `json:"transfers"`
+	// Interruptions tracks barge-in / user interruption metrics.
+	Interruptions InterruptionAnalytics `json:"interruptions"`
+	// ToolUsage lists the most-used tools with call counts and latency.
+	ToolUsage []ToolUsageMetric `json:"tool_usage"`
+	// CostEstimate provides estimated LLM, TTS, and STT costs in USD.
+	CostEstimate CostEstimate `json:"cost_estimate"`
+	// CallOutcomes breaks down sessions by end reason.
+	CallOutcomes []CallOutcomeMetric `json:"call_outcomes"`
+	// LatencyTrend tracks daily average latency and response length.
+	LatencyTrend []DayLatency `json:"latency_trend"`
+	// FeedbackSummary aggregates satisfaction ratings from session feedback.
+	FeedbackSummary FeedbackSummary `json:"feedback_summary"`
 }
 
 // DayCount represents a daily count metric (e.g., sessions per day).
@@ -749,6 +765,89 @@ type DayCount struct {
 	Day string `json:"day"`
 	// Count is the metric value for that day.
 	Count int `json:"count"`
+}
+
+// TalkMinutesAnalytics summarizes total and average talk time for an agent.
+type TalkMinutesAnalytics struct {
+	TotalMinutes float64 `json:"total_minutes"`
+	AvgMinutes   float64 `json:"avg_minutes"`
+}
+
+// TransferAnalytics tracks call transfer metrics: total count, rate,
+// blind vs attended breakdown, and top destinations.
+type TransferAnalytics struct {
+	TotalTransfers      int                   `json:"total_transfers"`
+	TransferRate        float64               `json:"transfer_rate"`
+	BlindTransfers      int                   `json:"blind_transfers"`
+	AttendedTransfers   int                   `json:"attended_transfers"`
+	TransferToHumanRate float64               `json:"transfer_to_human_rate"`
+	TopDestinations     []TransferDestination `json:"top_destinations"`
+}
+
+// TransferDestination is a call transfer target with a count of how many
+// times calls were transferred there.
+type TransferDestination struct {
+	Target string `json:"target"`
+	Count  int    `json:"count"`
+}
+
+// InterruptionAnalytics tracks barge-in (user interruption) metrics.
+type InterruptionAnalytics struct {
+	TotalInterruptions int     `json:"total_interruptions"`
+	BargeInRate        float64 `json:"barge_in_rate"`
+	AvgInterruptPoint  float64 `json:"avg_interrupt_point"`
+}
+
+// ToolUsageMetric summarizes usage of a specific tool across sessions.
+type ToolUsageMetric struct {
+	ToolName     string  `json:"tool_name"`
+	CallCount    int     `json:"call_count"`
+	SuccessRate  float64 `json:"success_rate"`
+	AvgLatencyMs float64 `json:"avg_latency_ms"`
+}
+
+// CostEstimate provides estimated costs based on LLM tokens, TTS characters,
+// and STT duration using configurable per-unit rates.
+type CostEstimate struct {
+	LLMCostUSD   float64 `json:"llm_cost_usd"`
+	TTSCostUSD   float64 `json:"tts_cost_usd"`
+	STTCostUSD   float64 `json:"stt_cost_usd"`
+	TotalCostUSD float64 `json:"total_cost_usd"`
+}
+
+// CallOutcomeMetric represents a breakdown of session end reasons.
+type CallOutcomeMetric struct {
+	EndReason string  `json:"end_reason"`
+	Count     int     `json:"count"`
+	Percent   float64 `json:"percent"`
+}
+
+// DayLatency tracks daily latency and response length trends.
+type DayLatency struct {
+	Day            string  `json:"day"`
+	AvgLatencyMs   float64 `json:"avg_latency_ms"`
+	AvgResponseLen float64 `json:"avg_response_len"`
+}
+
+// FeedbackSummary aggregates session feedback ratings for an agent.
+// RatingCounts is indexed 0-4 corresponding to ratings 1-5.
+type FeedbackSummary struct {
+	TotalRatings    int     `json:"total_ratings"`
+	AvgRating       float64 `json:"avg_rating"`
+	RatingCounts    [5]int  `json:"rating_counts"`
+	SatisfactionPct float64 `json:"satisfaction_pct"`
+}
+
+// SessionFeedback stores a user's satisfaction rating for a session,
+// collected via DTMF survey or submitted via API.
+type SessionFeedback struct {
+	FeedbackID string    `json:"feedback_id" db:"feedback_id"`
+	SessionID  string    `json:"session_id" db:"session_id"`
+	AgentID    string    `json:"agent_id" db:"agent_id"`
+	TenantID   string    `json:"-" db:"tenant_id"`
+	Rating     int       `json:"rating" db:"rating"`
+	Source     string    `json:"source" db:"source"`
+	CreatedAt  time.Time `json:"created_at" db:"created_at"`
 }
 
 // AgentTemplate is a pre-built agent configuration that users can use as a starting point.

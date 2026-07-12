@@ -120,7 +120,7 @@ type CampaignRun struct {
 	// AgentID is the ID of the agent being executed in the campaign.
 	AgentID string `json:"agent_id"`
 	// TenantID identifies the tenant that owns this campaign run.
-	TenantID string `json:"tenant_id"`
+	TenantID string `json:"-"`
 	// Status is the current campaign execution state.
 	Status CampaignStatus `json:"status"`
 	// Concurrency is the number of worker tasks that run in parallel.

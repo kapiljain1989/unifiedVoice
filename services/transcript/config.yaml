@@ -24,6 +24,7 @@ kafka:
   brokers:
     - localhost:9094
   completed_topic: stt.completed
+  diarization_completed_topic: diarization.completed
   group_id: transcript
 
 jwt:

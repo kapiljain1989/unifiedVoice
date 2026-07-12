@@ -1,9 +1,10 @@
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata:
   name: elasticsearch
   namespace: unifiedvoice
 spec:
+  serviceName: elasticsearch
   replicas: 1
   selector:
     matchLabels:
@@ -25,6 +26,9 @@ spec:
               value: "false"
             - name: ES_JAVA_OPTS
               value: "-Xms512m -Xmx512m"
+          volumeMounts:
+            - name: esdata
+              mountPath: /usr/share/elasticsearch/data
           readinessProbe:
             httpGet:
               path: /_cluster/health
@@ -38,6 +42,14 @@ spec:
             limits:
               memory: "1536Mi"
               cpu: "1000m"
+  volumeClaimTemplates:
+    - metadata:
+        name: esdata
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 2Gi
 ---
 apiVersion: v1
 kind: Service
@@ -50,3 +62,4 @@ spec:
   ports:
     - port: 9200
       targetPort: 9200
+  clusterIP: None

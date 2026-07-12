@@ -377,18 +377,15 @@ function DocumentsTab() {
                 <SelectTrigger>
                   <SelectValue />
                 </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="naive">General (Recommended)</SelectItem>
-                  <SelectItem value="qa">Q&A Extraction</SelectItem>
-                  <SelectItem value="manual">Manual Delimiter</SelectItem>
-                  <SelectItem value="table">Table</SelectItem>
-                  <SelectItem value="paper">Academic Paper</SelectItem>
-                  <SelectItem value="book">Book</SelectItem>
-                  <SelectItem value="laws">Legal Document</SelectItem>
-                  <SelectItem value="presentation">Presentation</SelectItem>
-                  <SelectItem value="one">Whole Document</SelectItem>
-                  <SelectItem value="knowledge_graph">Knowledge Graph</SelectItem>
-                  <SelectItem value="email">Email</SelectItem>
+                <SelectContent className="w-[420px] **:whitespace-normal">
+                  {Object.entries(CHUNK_METHODS).map(([value, m]) => (
+                    <SelectItem key={value} value={value} label={m.label} className="items-start py-2">
+                      <div>
+                        <div className="font-medium">{m.label}</div>
+                        <div className="text-[11px] text-muted-foreground leading-tight mt-0.5">{m.hint}</div>
+                      </div>
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </div>
@@ -473,18 +470,15 @@ function DocumentsTab() {
                 <SelectTrigger>
                   <SelectValue />
                 </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="naive">General (Recommended)</SelectItem>
-                  <SelectItem value="qa">Q&A Extraction</SelectItem>
-                  <SelectItem value="manual">Manual Delimiter</SelectItem>
-                  <SelectItem value="table">Table</SelectItem>
-                  <SelectItem value="paper">Academic Paper</SelectItem>
-                  <SelectItem value="book">Book</SelectItem>
-                  <SelectItem value="laws">Legal Document</SelectItem>
-                  <SelectItem value="presentation">Presentation</SelectItem>
-                  <SelectItem value="one">Whole Document</SelectItem>
-                  <SelectItem value="knowledge_graph">Knowledge Graph</SelectItem>
-                  <SelectItem value="email">Email</SelectItem>
+                <SelectContent className="w-[420px] **:whitespace-normal">
+                  {Object.entries(CHUNK_METHODS).map(([value, m]) => (
+                    <SelectItem key={value} value={value} label={m.label} className="items-start py-2">
+                      <div>
+                        <div className="font-medium">{m.label}</div>
+                        <div className="text-[11px] text-muted-foreground leading-tight mt-0.5">{m.hint}</div>
+                      </div>
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </div>
@@ -508,6 +502,20 @@ function DocumentsTab() {
     </div>
   );
 }
+
+const CHUNK_METHODS: Record<string, { label: string; hint: string }> = {
+  naive: { label: "General (Recommended)", hint: "Splits by paragraphs with overlap. Best for PDFs, Word docs, and plain text." },
+  qa: { label: "Q&A Extraction", hint: "Extracts question-answer pairs using LLM. Ideal for FAQs, support docs, and interview transcripts." },
+  manual: { label: "Manual Delimiter", hint: "Splits on a custom delimiter you define. Use when your document has a consistent separator." },
+  table: { label: "Table", hint: "Preserves table structure as chunks. Best for spreadsheets, CSVs, and table-heavy PDFs." },
+  paper: { label: "Academic Paper", hint: "Recognizes abstract, sections, and references. Use for research papers and journal articles." },
+  book: { label: "Book", hint: "Splits by chapters and sections. Best for e-books, manuals, and long-form structured docs." },
+  laws: { label: "Legal Document", hint: "Parses articles, clauses, and sections. Use for contracts, regulations, and legal texts." },
+  presentation: { label: "Presentation", hint: "One chunk per slide. Use for PowerPoint/PPTX and keynote files." },
+  one: { label: "Whole Document", hint: "No splitting — entire file becomes one chunk. Use only for short docs under a few pages." },
+  knowledge_graph: { label: "Knowledge Graph", hint: "Extracts entities and relationships via LLM. Best for building structured knowledge from unstructured text." },
+  email: { label: "Email", hint: "Parses email headers, body, and threads. Use for .eml files and email exports." },
+};
 
 const DB_TYPES = [
   { value: "postgres", label: "PostgreSQL" },
@@ -830,15 +838,9 @@ function DatabasesTab() {
 export default function KnowledgePage() {
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight flex items-center gap-2">
-          <Database className="h-6 w-6" />
-          Knowledge
-        </h1>
-        <p className="text-sm text-muted-foreground mt-1">
-          Manage documents and database connections for your agents
-        </p>
-      </div>
+      <p className="text-sm text-muted-foreground">
+        Manage documents and database connections for your agents
+      </p>
 
       <Tabs defaultValue="documents">
         <TabsList>

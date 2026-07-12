@@ -46,11 +46,11 @@ import (
 //	svc.Reset(ctx, agentID)                      // clear for re-run
 type CampaignService interface {
 	Start(ctx context.Context, tenantID, agentID string, concurrency int) error
-	Stop(ctx context.Context, agentID string) error
-	Reset(ctx context.Context, agentID string) error
-	GetStatus(ctx context.Context, agentID string) (*domain.CampaignRun, error)
-	GetRun(agentID string) *domain.CampaignRun
-	List(ctx context.Context) ([]*domain.CampaignRun, error)
+	Stop(ctx context.Context, tenantID, agentID string) error
+	Reset(ctx context.Context, tenantID, agentID string) error
+	GetStatus(ctx context.Context, tenantID, agentID string) (*domain.CampaignRun, error)
+	GetRun(tenantID, agentID string) *domain.CampaignRun
+	List(ctx context.Context, tenantID string) ([]*domain.CampaignRun, error)
 }
 
 // campaignService holds in-memory campaign state keyed by agent ID. Only one
@@ -578,7 +578,7 @@ func (s *campaignService) executeSIPTask(ctx context.Context, graph *CompiledGra
 // Stop cancels a running campaign. Sets the status to "stopped" and cancels
 // the context, which causes worker goroutines to exit after finishing their
 // current task. In-progress tasks complete but no new tasks are dequeued.
-func (s *campaignService) Stop(_ context.Context, agentID string) error {
+func (s *campaignService) Stop(_ context.Context, tenantID, agentID string) error {
 	s.mu.Lock()
 	run, ok := s.running[agentID]
 	s.mu.Unlock()
@@ -588,6 +588,10 @@ func (s *campaignService) Stop(_ context.Context, agentID string) error {
 	}
 
 	run.Mu.Lock()
+	if run.TenantID != tenantID {
+		run.Mu.Unlock()
+		return fmt.Errorf("no campaign running for this agent")
+	}
 	run.Status = domain.CampaignStopped
 	run.Mu.Unlock()
 	run.Cancel()
@@ -599,7 +603,7 @@ func (s *campaignService) Stop(_ context.Context, agentID string) error {
 // Reset removes a campaign from the in-memory running map, clearing its task
 // log and returning it to idle state. Cannot be called while the campaign is
 // running or preparing — it must be stopped or completed first.
-func (s *campaignService) Reset(_ context.Context, agentID string) error {
+func (s *campaignService) Reset(_ context.Context, tenantID, agentID string) error {
 	s.mu.Lock()
 	run, ok := s.running[agentID]
 	if !ok {
@@ -607,6 +611,11 @@ func (s *campaignService) Reset(_ context.Context, agentID string) error {
 		return nil
 	}
 	run.Mu.Lock()
+	if run.TenantID != tenantID {
+		run.Mu.Unlock()
+		s.mu.Unlock()
+		return nil
+	}
 	st := run.Status
 	run.Mu.Unlock()
 	if st == domain.CampaignRunning || st == domain.CampaignPreparing {
@@ -622,7 +631,7 @@ func (s *campaignService) Reset(_ context.Context, agentID string) error {
 // has been started for this agent, returns an idle CampaignRun with an empty
 // task log. The snapshot is a copy so the caller can safely read it without
 // holding the run's mutex.
-func (s *campaignService) GetStatus(_ context.Context, agentID string) (*domain.CampaignRun, error) {
+func (s *campaignService) GetStatus(_ context.Context, tenantID, agentID string) (*domain.CampaignRun, error) {
 	s.mu.Lock()
 	run, ok := s.running[agentID]
 	s.mu.Unlock()
@@ -637,6 +646,14 @@ func (s *campaignService) GetStatus(_ context.Context, agentID string) (*domain.
 
 	run.Mu.Lock()
 	defer run.Mu.Unlock()
+
+	if run.TenantID != tenantID {
+		return &domain.CampaignRun{
+			AgentID: agentID,
+			Status:  domain.CampaignIdle,
+			TaskLog: []domain.CampaignTask{},
+		}, nil
+	}
 
 	snapshot := &domain.CampaignRun{
 		AgentID:        run.AgentID,
@@ -658,22 +675,35 @@ func (s *campaignService) GetStatus(_ context.Context, agentID string) (*domain.
 // GetRun returns the live CampaignRun reference (not a snapshot). Used by the
 // campaign WebSocket handler to read the AudioOut and EventOut channels for
 // real-time streaming. Returns nil if no campaign exists for this agent.
-func (s *campaignService) GetRun(agentID string) *domain.CampaignRun {
+func (s *campaignService) GetRun(tenantID, agentID string) *domain.CampaignRun {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.running[agentID]
+	run, ok := s.running[agentID]
+	if !ok {
+		return nil
+	}
+	run.Mu.Lock()
+	defer run.Mu.Unlock()
+	if run.TenantID != tenantID {
+		return nil
+	}
+	return run
 }
 
 // List returns snapshots of all campaigns (running, stopped, completed, failed)
 // across all agents. Each entry is a copy with summary fields only (no task log)
 // to keep the response lightweight.
-func (s *campaignService) List(_ context.Context) ([]*domain.CampaignRun, error) {
+func (s *campaignService) List(_ context.Context, tenantID string) ([]*domain.CampaignRun, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	var result []*domain.CampaignRun
 	for _, run := range s.running {
 		run.Mu.Lock()
+		if run.TenantID != tenantID {
+			run.Mu.Unlock()
+			continue
+		}
 		snapshot := &domain.CampaignRun{
 			AgentID:        run.AgentID,
 			TenantID:       run.TenantID,

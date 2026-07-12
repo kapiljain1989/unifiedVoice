@@ -20,6 +20,7 @@ import {
   addChunk,
   updateChunk,
   deleteChunks,
+  retrieveChunks,
 } from "@/lib/api/ragflow";
 import type {
   CreateRAGFlowDatasetRequest,
@@ -363,5 +364,33 @@ export function useDeleteChunks() {
         ],
       });
     },
+  });
+}
+
+export function useRetrieveChunks() {
+  return useMutation({
+    mutationFn: ({
+      credentialId,
+      datasetId,
+      question,
+      topK,
+      similarityThreshold,
+      rerankId,
+    }: {
+      credentialId: string;
+      datasetId: string;
+      question: string;
+      topK: number;
+      similarityThreshold: number;
+      rerankId?: string;
+    }) =>
+      retrieveChunks(
+        credentialId,
+        datasetId,
+        question,
+        topK,
+        similarityThreshold,
+        rerankId
+      ),
   });
 }

@@ -34,6 +34,9 @@ type RAGFlowManagementService interface {
 	UpdateChat(ctx context.Context, tenantID, credentialID, chatID string, req integration.UpdateChatRequest) (*integration.ChatAssistant, error)
 	DeleteChats(ctx context.Context, tenantID, credentialID string, ids []string) error
 
+	// Retrieval
+	Retrieve(ctx context.Context, tenantID, credentialID string, req integration.RetrievalRequest) (*integration.RetrievalResult, error)
+
 	// Chunk management (fine-grained document content)
 	GetDatasetFields(ctx context.Context, tenantID, credentialID, datasetID string) ([]string, error)
 	ListChunks(ctx context.Context, tenantID, credentialID, datasetID, docID string) ([]integration.Chunk, error)
@@ -295,4 +298,13 @@ func (s *ragflowManagementService) DeleteChunks(ctx context.Context, tenantID, c
 	}
 	defer client.Close()
 	return client.DeleteChunks(ctx, datasetID, docID, chunkIDs)
+}
+
+func (s *ragflowManagementService) Retrieve(ctx context.Context, tenantID, credentialID string, req integration.RetrievalRequest) (*integration.RetrievalResult, error) {
+	client, err := s.resolveClient(ctx, tenantID, credentialID)
+	if err != nil {
+		return nil, err
+	}
+	defer client.Close()
+	return client.Retrieve(ctx, req)
 }

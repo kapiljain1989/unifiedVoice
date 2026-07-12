@@ -52,7 +52,7 @@ export function RecentJobsTable() {
             icon={FileAudio}
             title="No jobs yet"
             description="Upload an audio file to get started."
-            action={{ label: "Upload Audio", href: "/upload" }}
+            action={{ label: "Upload Audio", href: "/speech-studio?tab=batch" }}
           />
         ) : (
           <Table>

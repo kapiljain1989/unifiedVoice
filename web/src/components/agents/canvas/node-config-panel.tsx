@@ -26,6 +26,7 @@ import { CallTransferConfig } from "./configs/call-transfer-config";
 import { CallControlConfig } from "./configs/call-control-config";
 import { OutboundDialConfig } from "./configs/outbound-dial-config";
 import { ConferenceConfig } from "./configs/conference-config";
+import { DTMFSurveyConfig } from "./configs/dtmf-survey-config";
 import { TextTemplateConfig } from "./configs/text-template-config";
 import { OutputTextConfig } from "./configs/output-text-config";
 import { OutputVoiceConfig } from "./configs/output-voice-config";
@@ -53,6 +54,7 @@ const nodeTypeLabels: Record<string, string> = {
   callControl: "Call Control",
   outboundDial: "Outbound Dial",
   conference: "Conference",
+  dtmfSurvey: "DTMF Survey",
   textTemplate: "Text Template",
   outputText: "Text Output",
   outputVoice: "Voice Output",
@@ -123,6 +125,8 @@ export function NodeConfigPanel() {
         return <OutboundDialConfig config={config} onChange={handleConfigChange} />;
       case "conference":
         return <ConferenceConfig config={config} onChange={handleConfigChange} />;
+      case "dtmfSurvey":
+        return <DTMFSurveyConfig config={config} onChange={handleConfigChange} />;
       case "textTemplate":
         return <TextTemplateConfig config={config} onChange={handleConfigChange} />;
       case "outputText":

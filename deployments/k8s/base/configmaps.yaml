@@ -228,6 +228,7 @@ data:
       brokers:
         - kafka-0.kafka.unifiedvoice.svc.cluster.local:9092
       completed_topic: stt.completed
+      diarization_completed_topic: diarization.completed
       group_id: transcript
     jwt:
       public_key_path: /keys/jwt-public.pem

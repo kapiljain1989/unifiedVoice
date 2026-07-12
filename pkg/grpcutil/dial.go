@@ -13,6 +13,10 @@ func DialService(target string, opts ...grpc.DialOption) (*grpc.ClientConn, erro
 	defaultOpts := []grpc.DialOption{
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithDefaultServiceConfig(`{"loadBalancingPolicy":"round_robin"}`),
+		grpc.WithDefaultCallOptions(
+			grpc.MaxCallRecvMsgSize(50*1024*1024),
+			grpc.MaxCallSendMsgSize(50*1024*1024),
+		),
 	}
 
 	conn, err := grpc.NewClient(target, append(defaultOpts, opts...)...)

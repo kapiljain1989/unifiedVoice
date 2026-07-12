@@ -69,6 +69,8 @@ func main() {
 	healthRegistry.Register(health.MinIOChecker(minioClient.Raw()))
 
 	grpcServer := grpc.NewServer(
+		grpc.MaxRecvMsgSize(50*1024*1024),
+		grpc.MaxSendMsgSize(50*1024*1024),
 		grpc.ChainUnaryInterceptor(
 			grpcutil.RecoveryInterceptor(),
 			grpcutil.LoggingInterceptor(),

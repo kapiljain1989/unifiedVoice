@@ -566,6 +566,7 @@ export type NodeType =
   | "callControl"
   | "outboundDial"
   | "conference"
+  | "dtmfSurvey"
   | "textTemplate"
   | "outputText"
   | "outputVoice"
@@ -782,6 +783,64 @@ export interface SessionFilters {
   sort_order?: "asc" | "desc";
 }
 
+export interface TalkMinutesAnalytics {
+  total_minutes: number;
+  avg_minutes: number;
+}
+
+export interface TransferDestination {
+  target: string;
+  count: number;
+}
+
+export interface TransferAnalytics {
+  total_transfers: number;
+  transfer_rate: number;
+  blind_transfers: number;
+  attended_transfers: number;
+  transfer_to_human_rate: number;
+  top_destinations: TransferDestination[];
+}
+
+export interface InterruptionAnalytics {
+  total_interruptions: number;
+  barge_in_rate: number;
+  avg_interrupt_point: number;
+}
+
+export interface ToolUsageMetric {
+  tool_name: string;
+  call_count: number;
+  success_rate: number;
+  avg_latency_ms: number;
+}
+
+export interface CostEstimate {
+  llm_cost_usd: number;
+  tts_cost_usd: number;
+  stt_cost_usd: number;
+  total_cost_usd: number;
+}
+
+export interface CallOutcomeMetric {
+  end_reason: string;
+  count: number;
+  percent: number;
+}
+
+export interface DayLatency {
+  day: string;
+  avg_latency_ms: number;
+  avg_response_len: number;
+}
+
+export interface FeedbackSummary {
+  total_ratings: number;
+  avg_rating: number;
+  rating_counts: number[];
+  satisfaction_pct: number;
+}
+
 export interface AgentAnalytics {
   total_sessions: number;
   active_sessions: number;
@@ -791,6 +850,14 @@ export interface AgentAnalytics {
   total_turns: number;
   avg_turns_per_session: number;
   sessions_by_day: { day: string; count: number }[];
+  talk_minutes: TalkMinutesAnalytics;
+  transfers: TransferAnalytics;
+  interruptions: InterruptionAnalytics;
+  tool_usage: ToolUsageMetric[];
+  cost_estimate: CostEstimate;
+  call_outcomes: CallOutcomeMetric[];
+  latency_trend: DayLatency[];
+  feedback_summary: FeedbackSummary;
 }
 
 // RAGFlow management types
@@ -833,6 +900,17 @@ export interface RAGFlowChunk {
   content: string;
   docnm_kwd: string;
   available: boolean;
+}
+
+export interface RetrievedChunk {
+  content: string;
+  document_keyword: string;
+  page: number;
+  similarity: number;
+}
+
+export interface RetrievalResult {
+  chunks: RetrievedChunk[];
 }
 
 export interface CreateRAGFlowDatasetRequest {

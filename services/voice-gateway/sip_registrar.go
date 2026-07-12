@@ -307,7 +307,7 @@ type RegistrationStatus struct {
 	Status   string `json:"status"` // "registered" or "inactive"
 }
 
-func (r *SIPRegistrar) Status() []RegistrationStatus {
+func (r *SIPRegistrar) Status(tenantID string) []RegistrationStatus {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -315,9 +315,14 @@ func (r *SIPRegistrar) Status() []RegistrationStatus {
 		return nil
 	}
 
-	rows, err := r.db.Query(
-		`SELECT id, name, address, port, username
-		 FROM sip_trunks WHERE register = true AND status = 'active'`)
+	query := `SELECT id, name, address, port, username FROM sip_trunks WHERE register = true AND status = 'active'`
+	var args []any
+	if tenantID != "" {
+		query += ` AND tenant_id = $1`
+		args = append(args, tenantID)
+	}
+
+	rows, err := r.db.Query(query, args...)
 	if err != nil {
 		return nil
 	}
@@ -345,7 +350,8 @@ func (r *SIPRegistrar) RegisterRoutes(mux *http.ServeMux) {
 			http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
 			return
 		}
-		statuses := r.Status()
+		tenantID := getTenantIDFromContext(req.Context())
+		statuses := r.Status(tenantID)
 		if statuses == nil {
 			statuses = []RegistrationStatus{}
 		}

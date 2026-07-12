@@ -4,6 +4,7 @@ import (
 	"strconv"
 
 	"github.com/gin-gonic/gin"
+	"github.com/oklog/ulid/v2"
 
 	"github.com/unifiedvoice/pkg/auth"
 	apperrors "github.com/unifiedvoice/pkg/errors"
@@ -26,6 +27,7 @@ type HTTPHandler struct {
 	credSvc      service.CredentialService
 	sessionRepo  repository.SessionRepo
 	templateRepo repository.TemplateRepo
+	feedbackRepo repository.FeedbackRepo
 }
 
 // NewHTTPHandler creates the main HTTP handler.
@@ -39,12 +41,14 @@ func NewHTTPHandler(
 	credSvc service.CredentialService,
 	sessionRepo repository.SessionRepo,
 	templateRepo repository.TemplateRepo,
+	feedbackRepo repository.FeedbackRepo,
 ) *HTTPHandler {
 	return &HTTPHandler{
 		agentSvc:     agentSvc,
 		credSvc:      credSvc,
 		sessionRepo:  sessionRepo,
 		templateRepo: templateRepo,
+		feedbackRepo: feedbackRepo,
 	}
 }
 
@@ -114,6 +118,7 @@ func (h *HTTPHandler) RegisterRoutes(r *gin.Engine, validator auth.TokenValidato
 		v1.GET("/agents/:agent_id/sessions", h.ListSessions)
 		v1.GET("/sessions/:session_id", h.GetSession)
 		v1.GET("/sessions/:session_id/turns", h.GetSessionTurns)
+		v1.POST("/sessions/:session_id/feedback", h.SubmitFeedback)
 
 		v1.POST("/credentials", h.CreateCredential)
 		v1.GET("/credentials", h.ListCredentials)
@@ -607,19 +612,27 @@ func (h *HTTPHandler) RollbackVersion(c *gin.Context) {
 //	curl "http://localhost:8097/v1/agents/01J4AGENT.../analytics?from=2024-06-01&to=2024-07-01" \
 //	  -H "Authorization: Bearer $TOKEN"
 func (h *HTTPHandler) GetAgentAnalytics(c *gin.Context) {
-	_, ok := auth.FromGinContext(c)
+	uc, ok := auth.FromGinContext(c)
 	if !ok {
 		httputil.Error(c, apperrors.Unauthorized("authentication required"))
 		return
 	}
 
+	agentID := c.Param("agent_id")
 	from := c.DefaultQuery("from", "2000-01-01")
 	to := c.DefaultQuery("to", "2100-01-01")
 
-	analytics, err := h.sessionRepo.GetAnalytics(c.Request.Context(), c.Param("agent_id"), from, to)
+	analytics, err := h.sessionRepo.GetAnalytics(c.Request.Context(), uc.TenantID, agentID, from, to)
 	if err != nil {
 		httputil.Error(c, apperrors.Wrap(err, "getting agent analytics"))
 		return
+	}
+
+	if h.feedbackRepo != nil {
+		summary, err := h.feedbackRepo.GetSummaryByAgent(c.Request.Context(), agentID, from, to)
+		if err == nil {
+			analytics.FeedbackSummary = *summary
+		}
 	}
 
 	httputil.OK(c, analytics)
@@ -645,7 +658,7 @@ func (h *HTTPHandler) GetAgentAnalytics(c *gin.Context) {
 //	curl "http://localhost:8097/v1/agents/01J4AGENT.../sessions?status=completed&page=1" \
 //	  -H "Authorization: Bearer $TOKEN"
 func (h *HTTPHandler) ListSessions(c *gin.Context) {
-	_, ok := auth.FromGinContext(c)
+	uc, ok := auth.FromGinContext(c)
 	if !ok {
 		httputil.Error(c, apperrors.Unauthorized("authentication required"))
 		return
@@ -664,7 +677,7 @@ func (h *HTTPHandler) ListSessions(c *gin.Context) {
 	filter.Page = page
 	filter.PageSize = pageSize
 
-	sessions, total, err := h.sessionRepo.ListByAgent(c.Request.Context(), c.Param("agent_id"), filter)
+	sessions, total, err := h.sessionRepo.ListByAgent(c.Request.Context(), uc.TenantID, c.Param("agent_id"), filter)
 	if err != nil {
 		httputil.Error(c, apperrors.Wrap(err, "listing sessions"))
 		return
@@ -690,13 +703,13 @@ func (h *HTTPHandler) ListSessions(c *gin.Context) {
 //	curl http://localhost:8097/v1/sessions/01J5SESS... \
 //	  -H "Authorization: Bearer $TOKEN"
 func (h *HTTPHandler) GetSession(c *gin.Context) {
-	_, ok := auth.FromGinContext(c)
+	uc, ok := auth.FromGinContext(c)
 	if !ok {
 		httputil.Error(c, apperrors.Unauthorized("authentication required"))
 		return
 	}
 
-	session, err := h.sessionRepo.GetByID(c.Request.Context(), c.Param("session_id"))
+	session, err := h.sessionRepo.GetByID(c.Request.Context(), uc.TenantID, c.Param("session_id"))
 	if err != nil {
 		httputil.Error(c, apperrors.Wrap(err, "getting session"))
 		return
@@ -735,13 +748,13 @@ func (h *HTTPHandler) GetSession(c *gin.Context) {
 //	  }
 //	]
 func (h *HTTPHandler) GetSessionTurns(c *gin.Context) {
-	_, ok := auth.FromGinContext(c)
+	uc, ok := auth.FromGinContext(c)
 	if !ok {
 		httputil.Error(c, apperrors.Unauthorized("authentication required"))
 		return
 	}
 
-	turns, err := h.sessionRepo.GetTurnsBySession(c.Request.Context(), c.Param("session_id"))
+	turns, err := h.sessionRepo.GetTurnsBySession(c.Request.Context(), uc.TenantID, c.Param("session_id"))
 	if err != nil {
 		httputil.Error(c, apperrors.Wrap(err, "getting session turns"))
 		return
@@ -755,6 +768,59 @@ func (h *HTTPHandler) GetSessionTurns(c *gin.Context) {
 // services (LLM, TTS, STT, database, telephony, RAGFlow, MCP). They are
 // referenced by node configurations in the agent graph and resolved at
 // graph compilation time. Credential values are AES-256 encrypted at rest.
+
+// SubmitFeedback records a satisfaction rating for a session.
+//
+//	POST /v1/sessions/:session_id/feedback
+//
+// Request body:
+//
+//	{"rating": 4}
+//
+// Rating must be 1-5. One rating per session (upserts on conflict).
+func (h *HTTPHandler) SubmitFeedback(c *gin.Context) {
+	uc, ok := auth.FromGinContext(c)
+	if !ok {
+		httputil.Error(c, apperrors.Unauthorized("authentication required"))
+		return
+	}
+
+	sessionID := c.Param("session_id")
+
+	var req struct {
+		Rating int `json:"rating" binding:"required,min=1,max=5"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		httputil.Error(c, apperrors.InvalidInput("rating must be between 1 and 5"))
+		return
+	}
+
+	session, err := h.sessionRepo.GetByID(c.Request.Context(), uc.TenantID, sessionID)
+	if err != nil {
+		httputil.Error(c, apperrors.Wrap(err, "looking up session"))
+		return
+	}
+	if session == nil {
+		httputil.Error(c, apperrors.NotFound("Session", sessionID))
+		return
+	}
+
+	fb := &domain.SessionFeedback{
+		FeedbackID: ulid.Make().String(),
+		SessionID:  sessionID,
+		AgentID:    session.AgentID,
+		TenantID:   uc.TenantID,
+		Rating:     req.Rating,
+		Source:     "api",
+	}
+
+	if err := h.feedbackRepo.Upsert(c.Request.Context(), fb); err != nil {
+		httputil.Error(c, apperrors.Wrap(err, "saving feedback"))
+		return
+	}
+
+	httputil.OK(c, fb)
+}
 
 // CreateCredential stores a new encrypted credential.
 //

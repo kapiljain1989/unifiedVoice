@@ -1,6 +1,5 @@
 "use client";
 
-import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -12,9 +11,17 @@ import {
 import { ConfigInput, CredentialPicker } from "./shared";
 import { useRAGFlowDatasets, useRAGFlowChats } from "@/hooks/use-ragflow";
 
+const LOCAL_RERANKER_ID = "BAAI/bge-reranker-v2-m3@default@HuggingFace";
+
 interface Props {
   config: Record<string, unknown>;
   onChange: (config: Record<string, unknown>) => void;
+}
+
+function rerankModeFromConfig(rerankId: string): "local" | "custom" | "none" {
+  if (!rerankId) return "none";
+  if (rerankId === LOCAL_RERANKER_ID) return "local";
+  return "custom";
 }
 
 export function RAGFlowConfig({ config, onChange }: Props) {
@@ -22,6 +29,8 @@ export function RAGFlowConfig({ config, onChange }: Props) {
   const datasetId = (config.dataset_id as string) ?? "";
   const chatId = (config.chat_id as string) ?? "";
   const fetchMode = (config.fetch_mode as string) ?? "search";
+  const rerankId = String(config.rerank_id ?? "");
+  const rerankMode = rerankModeFromConfig(rerankId);
 
   const { data: datasets, isLoading: datasetsLoading } =
     useRAGFlowDatasets(credentialId);
@@ -141,12 +150,33 @@ export function RAGFlowConfig({ config, onChange }: Props) {
           onChange({ similarity_threshold: parseFloat(v) || 0.5 })
         }
       />
-      <div className="flex items-center justify-between">
+
+      <div className="space-y-1">
         <Label className="text-xs">Reranking</Label>
-        <Switch
-          checked={!!config.reranking}
-          onCheckedChange={(v) => onChange({ reranking: v })}
-        />
+        <Select
+          value={rerankMode}
+          onValueChange={(v) => {
+            if (v === "local") onChange({ rerank_id: LOCAL_RERANKER_ID });
+            else if (v === "none") onChange({ rerank_id: undefined });
+          }}
+        >
+          <SelectTrigger className="h-7 text-xs">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="local">Local (BGE Reranker v2)</SelectItem>
+            <SelectItem value="custom">Custom API Model</SelectItem>
+            <SelectItem value="none">None</SelectItem>
+          </SelectContent>
+        </Select>
+        {rerankMode === "custom" && (
+          <ConfigInput
+            label=""
+            value={rerankId}
+            onChange={(v) => onChange({ rerank_id: v || undefined })}
+            placeholder="model@instance@provider"
+          />
+        )}
       </div>
     </div>
   );

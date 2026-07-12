@@ -13,6 +13,7 @@ import (
 	"github.com/unifiedvoice/services/agent-engine/internal/domain"
 	"github.com/unifiedvoice/services/agent-engine/internal/integration"
 	"github.com/unifiedvoice/services/agent-engine/internal/provider"
+	"github.com/unifiedvoice/services/agent-engine/internal/repository"
 )
 
 // GraphExecutionEngine compiles and executes agent graphs in real-time voice sessions.
@@ -135,7 +136,7 @@ type PreRAGNode struct {
 	ChatID              string            // Chat assistant ID (if using chat mode)
 	TopK                int               // Number of chunks to retrieve
 	SimilarityThreshold float64           // Minimum similarity score (0-1)
-	Reranking           bool              // Enable reranking of results
+	RerankID            string            // Reranking model ID (empty = no reranking)
 	OutputMapping       map[string]string // Chunk field -> session variable mapping
 	FetchMode           string            // "fetch_all", "retrieve", or "chat"
 }
@@ -153,6 +154,7 @@ type PreTemplateNode struct {
 // A session can span multiple turns and supports both WebSocket (browser) and SIP (phone) interactions.
 type ExecutionSession struct {
 	SessionID         string                               // Unique session identifier
+	AgentID           string                               // Agent that owns this session
 	TenantID          string                               // Tenant/organization ID
 	UserID            string                               // User ID
 	Graph             *CompiledGraph                       // Compiled graph definition
@@ -193,6 +195,7 @@ type graphExecutionEngine struct {
 	defaultLLMProvider provider.LLMStreamingProvider
 	defaultTTSProvider provider.TTSStreamingProvider
 	dbSvc              DatabaseService
+	feedbackRepo       repository.FeedbackRepo
 	gatewayURL         string
 	audioBaseURL       string
 	audioStore         *sync.Map
@@ -209,6 +212,7 @@ func NewGraphExecutionEngine(
 	defaultLLM provider.LLMStreamingProvider,
 	defaultTTS provider.TTSStreamingProvider,
 	dbSvc DatabaseService,
+	feedbackRepo repository.FeedbackRepo,
 ) GraphExecutionEngine {
 	return &graphExecutionEngine{
 		credSvc:            credSvc,
@@ -217,6 +221,7 @@ func NewGraphExecutionEngine(
 		defaultLLMProvider: defaultLLM,
 		defaultTTSProvider: defaultTTS,
 		dbSvc:              dbSvc,
+		feedbackRepo:       feedbackRepo,
 		logger:             observability.Logger().Named("graph-engine"),
 	}
 }
@@ -263,7 +268,7 @@ func (e *graphExecutionEngine) LoadGraph(ctx context.Context, graphData domain.G
 				ChatID:              ragCfg.ChatID,
 				TopK:                ragCfg.TopK,
 				SimilarityThreshold: ragCfg.SimilarityThreshold,
-				Reranking:           ragCfg.Reranking,
+				RerankID:            ragCfg.RerankID,
 				OutputMapping:       node.Data.OutputMapping,
 				FetchMode:           ragCfg.FetchMode,
 			})
@@ -342,7 +347,7 @@ func (e *graphExecutionEngine) LoadGraph(ctx context.Context, graphData domain.G
 			}
 			compiled.ToolNodes = append(compiled.ToolNodes, node)
 		case domain.NodeDTMF, domain.NodeCallTransfer, domain.NodeCallControl,
-			domain.NodeConference:
+			domain.NodeConference, domain.NodeDTMFSurvey:
 			compiled.ToolNodes = append(compiled.ToolNodes, node)
 		}
 	}
@@ -454,6 +459,29 @@ func (e *graphExecutionEngine) LoadGraph(ctx context.Context, graphData domain.G
 							},
 						},
 						"required": []string{"action"},
+					},
+				},
+				SourceNodeID: toolNode.ID,
+			})
+		case domain.NodeDTMFSurvey:
+			surveyCfg, _ := parseNodeConfig[domain.DTMFSurveyConfig](toolNode)
+			prompt := "Ask the caller to rate their experience on a scale of 1 to 5"
+			if surveyCfg.Prompt != "" {
+				prompt = surveyCfg.Prompt
+			}
+			compiled.ToolDefs = append(compiled.ToolDefs, LLMToolDefinition{
+				Type: "function",
+				Function: LLMFunctionDef{
+					Name:        "collect_satisfaction_rating",
+					Description: prompt + ". Collects a single DTMF digit as a satisfaction rating.",
+					Parameters: map[string]interface{}{
+						"type": "object",
+						"properties": map[string]interface{}{
+							"prompt": map[string]interface{}{
+								"type":        "string",
+								"description": "What to say to the caller before collecting the rating",
+							},
+						},
 					},
 				},
 				SourceNodeID: toolNode.ID,

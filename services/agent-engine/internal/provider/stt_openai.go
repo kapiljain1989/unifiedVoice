@@ -70,7 +70,7 @@ func NewOpenAISTTProvider(apiKey, baseURL, model string) STTStreamingProvider {
 		apiKey:  apiKey,
 		baseURL: baseURL,
 		model:   model,
-		client:  &http.Client{Timeout: 30 * time.Second},
+		client:  &http.Client{Timeout: 5 * time.Minute},
 		logger:  observability.Logger().Named("stt-openai"),
 	}
 }

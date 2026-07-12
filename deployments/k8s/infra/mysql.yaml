@@ -1,9 +1,10 @@
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata:
   name: mysql
   namespace: unifiedvoice
 spec:
+  serviceName: mysql
   replicas: 1
   selector:
     matchLabels:
@@ -27,6 +28,9 @@ spec:
               value: ragflow
             - name: MYSQL_PASSWORD
               value: ragflow_password
+          volumeMounts:
+            - name: mysqldata
+              mountPath: /var/lib/mysql
           readinessProbe:
             exec:
               command: ["mysqladmin", "ping", "-h", "localhost"]
@@ -39,6 +43,14 @@ spec:
             limits:
               memory: "512Mi"
               cpu: "500m"
+  volumeClaimTemplates:
+    - metadata:
+        name: mysqldata
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi
 ---
 apiVersion: v1
 kind: Service
@@ -51,3 +63,4 @@ spec:
   ports:
     - port: 3306
       targetPort: 3306
+  clusterIP: None

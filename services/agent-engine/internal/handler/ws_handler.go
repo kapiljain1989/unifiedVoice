@@ -232,6 +232,7 @@ func (h *WSHandler) handleConnect(validator auth.TokenValidator) gin.HandlerFunc
 		// audio buffer for STT accumulation, and the tool call limit.
 		execSession := &service.ExecutionSession{
 			SessionID:       session.SessionID,
+			AgentID:         agentID,
 			TenantID:        tenantID,
 			UserID:          userCtx.UserID,
 			Graph:           compiledGraph,

@@ -13,13 +13,15 @@ import (
 	"github.com/unifiedvoice/pkg/observability"
 	"github.com/unifiedvoice/services/transcript/internal/domain"
 	"github.com/unifiedvoice/services/transcript/internal/service"
+	diarizationv1 "github.com/unifiedvoice/proto/gen/diarization/v1"
 	sttv1 "github.com/unifiedvoice/proto/gen/stt/v1"
 )
 
 type Config struct {
-	Brokers        []string `mapstructure:"brokers"`
-	CompletedTopic string   `mapstructure:"completed_topic"`
-	GroupID        string   `mapstructure:"group_id"`
+	Brokers                    []string `mapstructure:"brokers"`
+	CompletedTopic             string   `mapstructure:"completed_topic"`
+	DiarizationCompletedTopic  string   `mapstructure:"diarization_completed_topic"`
+	GroupID                    string   `mapstructure:"group_id"`
 }
 
 type Consumer struct {
@@ -127,6 +129,67 @@ func (c *Consumer) handle(ctx context.Context, msg kafka.Message) error {
 		zap.String("job_id", event.JobId),
 		zap.Int("word_count", t.WordCount),
 	)
+
+	return nil
+}
+
+type DiarizationConsumer struct {
+	reader *kafka.Consumer
+	svc    service.TranscriptService
+	logger *zap.Logger
+}
+
+func NewDiarizationConsumer(cfg Config, svc service.TranscriptService) *DiarizationConsumer {
+	logger := observability.Logger().Named("diarization-consumer")
+
+	dc := &DiarizationConsumer{
+		svc:    svc,
+		logger: logger,
+	}
+
+	dc.reader = kafka.NewConsumer(kafka.ConsumerConfig{
+		Brokers: cfg.Brokers,
+		Topic:   cfg.DiarizationCompletedTopic,
+		GroupID: cfg.GroupID + "-diarization",
+	}, dc.handle)
+
+	return dc
+}
+
+func (dc *DiarizationConsumer) Run(ctx context.Context) error {
+	return dc.reader.Run(ctx)
+}
+
+func (dc *DiarizationConsumer) Close() {
+	dc.reader.Close()
+}
+
+func (dc *DiarizationConsumer) handle(ctx context.Context, msg kafka.Message) error {
+	var event diarizationv1.DiarizationCompletedEvent
+	if err := proto.Unmarshal(msg.Value, &event); err != nil {
+		return fmt.Errorf("unmarshaling DiarizationCompletedEvent: %w", err)
+	}
+
+	dc.logger.Info("received diarization.completed",
+		zap.String("job_id", event.JobId),
+		zap.Int32("speaker_count", event.SpeakerCount),
+		zap.Int("segments", len(event.Segments)),
+	)
+
+	speakers := make([]service.SpeakerSegment, 0, len(event.Segments))
+	for _, seg := range event.Segments {
+		speakers = append(speakers, service.SpeakerSegment{
+			SpeakerID:  seg.SpeakerId,
+			StartMs:    seg.StartMs,
+			EndMs:      seg.EndMs,
+			Confidence: seg.Confidence,
+		})
+	}
+
+	if err := dc.svc.MergeSpeakers(ctx, event.TenantId, event.JobId, speakers); err != nil {
+		dc.logger.Error("failed to merge speakers", zap.String("job_id", event.JobId), zap.Error(err))
+		return fmt.Errorf("merging speakers: %w", err)
+	}
 
 	return nil
 }

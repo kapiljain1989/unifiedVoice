@@ -154,11 +154,11 @@ func (e *graphExecutionEngine) executePreRAGNode(ctx context.Context, session *E
 			topK = 5
 		}
 		result, err := ragClient.Retrieve(ctx, integration.RetrievalRequest{
-			DatasetID:           pr.DatasetID,
+			DatasetIDs:          []string{pr.DatasetID},
 			Question:            userText,
 			TopK:                topK,
 			SimilarityThreshold: pr.SimilarityThreshold,
-			Reranking:           pr.Reranking,
+			RerankID:            pr.RerankID,
 		})
 		if err != nil {
 			elapsed := int(time.Since(start).Milliseconds())

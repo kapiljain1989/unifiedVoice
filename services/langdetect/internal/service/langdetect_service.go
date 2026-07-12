@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/binary"
 	"fmt"
 
 	"go.uber.org/zap"
@@ -45,7 +46,8 @@ func (s *langDetectService) DetectLanguage(ctx context.Context, jobID, tenantID,
 		zap.Int("size_bytes", len(audioData)),
 	)
 
-	// Detect language using provider
+	audioData = truncateWAV(audioData, 30)
+
 	result, err := s.provider.Detect(ctx, audioData)
 	if err != nil {
 		return nil, fmt.Errorf("language detection failed: %w", err)
@@ -58,4 +60,50 @@ func (s *langDetectService) DetectLanguage(ctx context.Context, jobID, tenantID,
 	)
 
 	return result, nil
+}
+
+// truncateWAV returns the first maxSeconds of a PCM WAV file with a valid header.
+// If the audio is shorter or not a valid WAV, returns the original data unchanged.
+func truncateWAV(data []byte, maxSeconds int) []byte {
+	if len(data) < 44 || string(data[0:4]) != "RIFF" || string(data[8:12]) != "WAVE" {
+		return data
+	}
+
+	byteRate := int(binary.LittleEndian.Uint32(data[28:32]))
+	if byteRate == 0 {
+		return data
+	}
+
+	// Find the "data" subchunk
+	dataOffset := 12
+	for dataOffset+8 <= len(data) {
+		chunkID := string(data[dataOffset : dataOffset+4])
+		chunkSize := int(binary.LittleEndian.Uint32(data[dataOffset+4 : dataOffset+8]))
+		if chunkID == "data" {
+			break
+		}
+		dataOffset += 8 + chunkSize
+	}
+	if dataOffset+8 > len(data) {
+		return data
+	}
+
+	headerEnd := dataOffset + 8
+	audioStart := headerEnd
+	audioLen := len(data) - audioStart
+	maxAudioBytes := byteRate * maxSeconds
+
+	if audioLen <= maxAudioBytes {
+		return data
+	}
+
+	truncated := make([]byte, headerEnd+maxAudioBytes)
+	copy(truncated, data[:headerEnd+maxAudioBytes])
+
+	// Fix data chunk size
+	binary.LittleEndian.PutUint32(truncated[dataOffset+4:dataOffset+8], uint32(maxAudioBytes))
+	// Fix RIFF size
+	binary.LittleEndian.PutUint32(truncated[4:8], uint32(len(truncated)-8))
+
+	return truncated
 }

@@ -15,7 +15,7 @@ const fixedOutputVars: Record<string, string> = {
 function getOutputVariable(nodeType: string, config: Record<string, unknown>): string | null {
   if (fixedOutputVars[nodeType]) return fixedOutputVars[nodeType];
   if (nodeType === "tts" && config?.output_mode === "wav") return "tts_audio";
-  if (nodeType === "textTemplate" || nodeType === "ragflow" || nodeType === "dtmf") {
+  if (nodeType === "textTemplate" || nodeType === "ragflow" || nodeType === "dtmf" || nodeType === "dtmfSurvey") {
     const v = config?.output_variable;
     if (typeof v === "string" && v) return v;
   }
@@ -57,6 +57,7 @@ const categoryByType: Record<string, string> = {
   callControl: "telephony",
   outboundDial: "telephony",
   conference: "telephony",
+  dtmfSurvey: "telephony",
   textTemplate: "logic",
   outputText: "output",
   outputVoice: "output",

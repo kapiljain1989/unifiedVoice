@@ -22,12 +22,13 @@ const (
 	wcppSampleRate     = 16000
 	wcppBytesPerSample = 2 // int16
 
-	// Sliding window: process up to 8s, then finalize and reset (no overlap)
-	wcppWindowSec  = 8
-	wcppWindowBytes = wcppSampleRate * wcppBytesPerSample * wcppWindowSec
+	wcppWindowSec   = 8
+	wcppWindowBytes  = wcppSampleRate * wcppBytesPerSample * wcppWindowSec
+	wcppOverlapSec  = 1
+	wcppOverlapBytes = wcppSampleRate * wcppBytesPerSample * wcppOverlapSec
 
 	wcppSilenceRMS     = 300 // int16 RMS threshold
-	wcppEndpointChunks = 8   // ~2s silence = endpoint (avoid triggering on speech pauses)
+	wcppEndpointChunks = 8   // ~2s silence = endpoint
 	wcppSilenceSkip    = 12  // skip inference after ~3s silence
 	wcppInferMs        = 1500
 	wcppMinBufferSec   = 2.5
@@ -104,7 +105,9 @@ func (p *WhisperCppProvider) ProcessChunk(_ context.Context, audioData []byte, l
 
 	if rms < wcppSilenceRMS {
 		p.silChunks++
-		// Endpoint detection: ~1s silence after speech = finalize
+		if p.hasSpeech {
+			p.audioBuffer = append(p.audioBuffer, audioData...)
+		}
 		if p.silChunks >= wcppEndpointChunks && p.partialText != "" {
 			p.lastCommitAudio = make([]byte, len(p.audioBuffer))
 			copy(p.lastCommitAudio, p.audioBuffer)
@@ -117,12 +120,18 @@ func (p *WhisperCppProvider) ProcessChunk(_ context.Context, audioData []byte, l
 		p.hasSpeech = true
 		p.audioBuffer = append(p.audioBuffer, audioData...)
 
-		// Window full: finalize and reset
 		if len(p.audioBuffer) >= wcppWindowBytes {
 			p.lastCommitAudio = make([]byte, len(p.audioBuffer))
 			copy(p.lastCommitAudio, p.audioBuffer)
 			p.commitPartial("window full")
-			p.audioBuffer = nil
+			// Keep last 1s as overlap so boundary words aren't lost
+			if len(p.audioBuffer) > wcppOverlapBytes {
+				overlap := make([]byte, wcppOverlapBytes)
+				copy(overlap, p.audioBuffer[len(p.audioBuffer)-wcppOverlapBytes:])
+				p.audioBuffer = overlap
+			} else {
+				p.audioBuffer = nil
+			}
 			p.bufferGen++
 		}
 	}

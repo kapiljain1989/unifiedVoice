@@ -4,22 +4,14 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   LayoutDashboard,
-  Upload,
-  ListTodo,
-  FileText,
-  Mic,
-  BarChart3,
-  Shield,
-  Settings,
   ChevronLeft,
   ChevronRight,
   AudioLines,
-  Volume2,
   Bot,
   Database,
   Headset,
-  Eye,
-  PhoneCall,
+  Activity,
+  SlidersHorizontal,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -27,19 +19,12 @@ import { useUiStore } from "@/stores/ui-store";
 
 const navItems = [
   { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
-  { label: "Upload", href: "/upload", icon: Upload },
-  { label: "Jobs", href: "/jobs", icon: ListTodo },
-  { label: "Transcripts", href: "/transcripts", icon: FileText },
-  { label: "Live", href: "/live", icon: Mic },
-  { label: "TTS", href: "/tts", icon: Volume2 },
+  { label: "Speech Studio", href: "/speech-studio", icon: AudioLines },
   { label: "Agents", href: "/agents", icon: Bot },
-  { label: "Console", href: "/console", icon: Headset },
-  { label: "Supervisor", href: "/supervisor", icon: Eye },
-  { label: "Calls", href: "/calls", icon: PhoneCall },
+  { label: "Call Center", href: "/call-center", icon: Headset },
   { label: "Knowledge", href: "/knowledge", icon: Database },
-  { label: "Analytics", href: "/analytics", icon: BarChart3 },
-  { label: "Admin", href: "/admin", icon: Shield },
-  { label: "Settings", href: "/settings", icon: Settings },
+  { label: "Monitor", href: "/monitor", icon: Activity },
+  { label: "Administration", href: "/administration", icon: SlidersHorizontal },
 ];
 
 export function Sidebar() {
@@ -62,8 +47,17 @@ export function Sidebar() {
 
       <nav className="flex-1 space-y-1 p-2">
         {navItems.map((item) => {
+          const speechStudioPaths = ["/speech-studio", "/jobs", "/transcripts", "/upload", "/live", "/tts"];
+          const callCenterPaths = ["/call-center", "/console", "/supervisor", "/calls"];
+          const adminPaths = ["/administration", "/settings", "/admin"];
+          const monitorPaths = ["/monitor", "/analytics"];
           const active =
-            pathname === item.href || pathname.startsWith(item.href + "/");
+            pathname === item.href ||
+            pathname.startsWith(item.href + "/") ||
+            (item.href === "/speech-studio" && speechStudioPaths.some((p) => pathname.startsWith(p))) ||
+            (item.href === "/call-center" && callCenterPaths.some((p) => pathname.startsWith(p))) ||
+            (item.href === "/administration" && adminPaths.some((p) => pathname === p || pathname.startsWith(p + "/"))) ||
+            (item.href === "/monitor" && monitorPaths.some((p) => pathname === p || pathname.startsWith(p + "/")));
           return (
             <Link
               key={item.href}

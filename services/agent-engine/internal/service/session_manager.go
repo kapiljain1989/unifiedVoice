@@ -160,7 +160,7 @@ func (m *sessionManager) EndSession(ctx context.Context, sessionID string, reaso
 	delete(m.activeSessions, sessionID)
 	m.mu.Unlock()
 
-	session, err := m.sessionRepo.GetByID(ctx, sessionID)
+	session, err := m.sessionRepo.GetByIDInternal(ctx, sessionID)
 	if err != nil {
 		return fmt.Errorf("getting session: %w", err)
 	}

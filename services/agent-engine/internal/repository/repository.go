@@ -76,20 +76,23 @@ type SessionRepo interface {
 	Create(ctx context.Context, session *domain.AgentSession) error
 	// Update modifies an existing session record (e.g., status, metrics, end reason).
 	Update(ctx context.Context, session *domain.AgentSession) error
-	// GetByID retrieves a session by its unique ID.
-	// Returns nil if not found.
-	GetByID(ctx context.Context, sessionID string) (*domain.AgentSession, error)
-	// ListByAgent retrieves paginated sessions for an agent with optional filtering and sorting.
+	// GetByID retrieves a session by ID, scoped to a specific tenant.
+	// Returns nil if not found or if the session belongs to a different tenant.
+	GetByID(ctx context.Context, tenantID, sessionID string) (*domain.AgentSession, error)
+	// GetByIDInternal retrieves a session by ID without tenant filtering.
+	// For system-level operations only (e.g., session cleanup on pod recovery).
+	GetByIDInternal(ctx context.Context, sessionID string) (*domain.AgentSession, error)
+	// ListByAgent retrieves paginated sessions for an agent, scoped to a tenant.
 	// Returns the sessions list, total count, and error.
-	ListByAgent(ctx context.Context, agentID string, filter SessionFilter) ([]domain.AgentSession, int, error)
-	// GetTurnsBySession retrieves all conversation turns for a session in order.
-	GetTurnsBySession(ctx context.Context, sessionID string) ([]domain.SessionTurn, error)
+	ListByAgent(ctx context.Context, tenantID, agentID string, filter SessionFilter) ([]domain.AgentSession, int, error)
+	// GetTurnsBySession retrieves all conversation turns for a session, scoped to a tenant.
+	GetTurnsBySession(ctx context.Context, tenantID, sessionID string) ([]domain.SessionTurn, error)
 	// BulkInsertTurns performs a batch insert of multiple conversation turns for efficiency.
 	BulkInsertTurns(ctx context.Context, turns []domain.SessionTurn) error
 	// FindActiveSessions retrieves all sessions with status 'connecting' or 'active'.
 	FindActiveSessions(ctx context.Context) ([]domain.AgentSession, error)
-	// GetAnalytics computes session-level analytics for an agent within a time range.
-	GetAnalytics(ctx context.Context, agentID string, from, to string) (*domain.AgentAnalytics, error)
+	// GetAnalytics computes session-level analytics for an agent within a time range, scoped to a tenant.
+	GetAnalytics(ctx context.Context, tenantID, agentID string, from, to string) (*domain.AgentAnalytics, error)
 }
 
 // SessionFilter provides filtering, pagination, and sorting options for session listing.
@@ -135,6 +138,18 @@ type TemplateRepo interface {
 	// GetByID retrieves a template by its ID.
 	// Returns nil if not found or if the template is inactive.
 	GetByID(ctx context.Context, templateID string) (*domain.AgentTemplate, error)
+}
+
+// FeedbackRepo defines the contract for persisting and retrieving session feedback
+// (satisfaction ratings collected via DTMF survey or API submission).
+type FeedbackRepo interface {
+	// Upsert inserts or updates a session feedback record (one rating per session).
+	Upsert(ctx context.Context, fb *domain.SessionFeedback) error
+	// GetBySession retrieves the feedback for a specific session.
+	// Returns nil if no feedback exists.
+	GetBySession(ctx context.Context, sessionID string) (*domain.SessionFeedback, error)
+	// GetSummaryByAgent computes aggregated feedback statistics for an agent within a time range.
+	GetSummaryByAgent(ctx context.Context, agentID, from, to string) (*domain.FeedbackSummary, error)
 }
 
 // DatabaseQueryRepoInterface defines the contract for persisting and retrieving

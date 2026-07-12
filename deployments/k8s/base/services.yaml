@@ -1162,7 +1162,7 @@ spec:
           command: ['sh', '-c', 'until pg_isready -h postgres -U unifiedvoice; do sleep 2; done']
       containers:
         - name: admin
-          image: unifiedvoice/admin:latest
+          image: unifiedvoice/admin:v20260711170943
           imagePullPolicy: Never
           ports:
             - containerPort: 8094
@@ -1414,7 +1414,7 @@ spec:
           command: ['sh', '-c', 'until pg_isready -h postgres -U unifiedvoice; do sleep 2; done']
       containers:
         - name: agent-engine
-          image: unifiedvoice/agent-engine:latest
+          image: unifiedvoice/agent-engine:v20260712142200
           imagePullPolicy: Never
           ports:
             - containerPort: 8097
@@ -1502,7 +1502,7 @@ spec:
           command: ['sh', '-c', 'until pg_isready -h postgres -U unifiedvoice; do sleep 2; done']
       containers:
         - name: voice-gateway
-          image: unifiedvoice/voice-gateway:latest
+          image: unifiedvoice/voice-gateway:v20260711160921
           imagePullPolicy: Never
           ports:
             - containerPort: 8080

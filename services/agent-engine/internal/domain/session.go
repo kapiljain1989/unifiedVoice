@@ -30,7 +30,7 @@ type SessionState struct {
 	// Version is the agent version being executed.
 	Version int `json:"version"`
 	// TenantID identifies the tenant that owns this session.
-	TenantID string `json:"tenant_id"`
+	TenantID string `json:"-"`
 	// UserID is the authenticated user (if applicable).
 	UserID string `json:"user_id"`
 	// Status is the current session state (active, ended, etc.).

@@ -91,7 +91,7 @@ func provisionBuiltinEmbedding(ctx context.Context, tx *sql.Tx, tenantID string,
 
 	_, err = tx.ExecContext(ctx,
 		`INSERT INTO tenant_model (id, create_time, create_date, update_time, update_date, model_name, provider_id, instance_id, model_type, status, extra)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'embedding', 'active', '{"max_tokens": 512}')`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 2, 'active', '{"max_tokens": 512}')`,
 		modelID, nowMs, now, nowMs, now, builtinModelName, providerID, instanceID,
 	)
 	if err != nil {

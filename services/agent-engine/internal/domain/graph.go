@@ -45,6 +45,8 @@ const (
 	NodeOutboundDial NodeType = "outboundDial"
 	// NodeConference joins or creates a conference call.
 	NodeConference NodeType = "conference"
+	// NodeDTMFSurvey collects a post-call satisfaction rating (1-5) via DTMF.
+	NodeDTMFSurvey NodeType = "dtmfSurvey"
 	// NodeTextTemplate generates text using a template engine.
 	NodeTextTemplate NodeType = "textTemplate"
 	// NodeOutputText outputs text to the transcript.
@@ -278,8 +280,8 @@ type RAGFlowConfig struct {
 	TopK int `json:"top_k"`
 	// SimilarityThreshold filters results by minimum similarity score.
 	SimilarityThreshold float64 `json:"similarity_threshold"`
-	// Reranking indicates whether to rerank results using semantic similarity.
-	Reranking bool `json:"reranking"`
+	// RerankID is the reranking model ID (empty = no reranking).
+	RerankID string `json:"rerank_id,omitempty"`
 	// FetchMode specifies the retrieval strategy (e.g., "dense", "hybrid").
 	FetchMode string `json:"fetch_mode,omitempty"`
 }
@@ -443,6 +445,19 @@ type DTMFConfig struct {
 	Prompt string `json:"prompt,omitempty"`
 	// VariableName is the session variable where collected digits are stored.
 	VariableName string `json:"variable_name"`
+}
+
+// DTMFSurveyConfig configures the post-call satisfaction survey node.
+// It collects a single-digit rating (1-5) via DTMF and stores it as session feedback.
+type DTMFSurveyConfig struct {
+	// Prompt is the message played to the caller before collecting the rating.
+	Prompt string `json:"prompt"`
+	// TimeoutS is the maximum wait time in seconds for the caller to respond.
+	TimeoutS int `json:"timeout_s"`
+	// MinRating is the minimum accepted rating value (default 1).
+	MinRating int `json:"min_rating"`
+	// MaxRating is the maximum accepted rating value (default 5).
+	MaxRating int `json:"max_rating"`
 }
 
 // CallTransferConfig configures the call transfer node.

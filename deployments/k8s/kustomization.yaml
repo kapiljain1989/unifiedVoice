@@ -17,6 +17,7 @@ resources:
   - infra/mysql.yaml
   - infra/ragflow.yaml
   - infra/tei-embedding.yaml
+  - infra/tei-reranker.yaml
   - infra/diarization-worker.yaml
   # Application
   - base/configmaps.yaml

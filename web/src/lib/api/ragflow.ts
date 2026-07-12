@@ -7,6 +7,7 @@ import type {
   RAGFlowDocument,
   RAGFlowChatAssistant,
   RAGFlowChunk,
+  RetrievalResult,
   CreateRAGFlowDatasetRequest,
   UpdateRAGFlowDatasetRequest,
   CreateRAGFlowChatRequest,
@@ -241,4 +242,30 @@ export async function deleteChunks(
       params: { credential_id: credentialId },
     }
   );
+}
+
+// --- Retrieval ---
+
+export async function retrieveChunks(
+  credentialId: string,
+  datasetId: string,
+  question: string,
+  topK: number = 5,
+  similarityThreshold: number = 0.2,
+  rerankId: string = ""
+): Promise<RetrievalResult> {
+  const body: Record<string, unknown> = {
+    question,
+    top_k: topK,
+    similarity_threshold: similarityThreshold,
+  };
+  if (rerankId) {
+    body.rerank_id = rerankId;
+  }
+  const res = await apiClient.post<ApiResponse<RetrievalResult>>(
+    `/ragflow/datasets/${datasetId}/retrieve`,
+    body,
+    { params: { credential_id: credentialId }, timeout: 30_000 }
+  );
+  return res.data.data;
 }
