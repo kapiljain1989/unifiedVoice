@@ -9,6 +9,7 @@ import TelephonySettingsPage from "@/app/(portal)/settings/telephony/page";
 import WebhooksPage from "@/app/(portal)/settings/webhooks/page";
 import ApiKeysPage from "@/app/(portal)/settings/api-keys/page";
 import AdvancedSettingsPage from "@/app/(portal)/settings/advanced/page";
+import ProviderSettingsPage from "@/app/(portal)/settings/providers/page";
 import { FlagsTab, ConfigTab } from "@/components/admin/admin-tabs";
 
 const TABS = [
@@ -17,6 +18,7 @@ const TABS = [
   { value: "telephony", label: "Telephony" },
   { value: "webhooks", label: "Webhooks" },
   { value: "api-keys", label: "API Keys" },
+  { value: "providers", label: "Providers" },
   { value: "pipeline", label: "Pipeline" },
   { value: "flags", label: "Feature Flags" },
   { value: "config", label: "System Config" },
@@ -45,6 +47,7 @@ export default function AdministrationPage() {
           {tab === "telephony" && <TelephonySettingsPage />}
           {tab === "webhooks" && <WebhooksPage />}
           {tab === "api-keys" && <ApiKeysPage />}
+          {tab === "providers" && <ProviderSettingsPage />}
           {tab === "pipeline" && <AdvancedSettingsPage />}
           {tab === "flags" && <FlagsTab />}
           {tab === "config" && <ConfigTab />}

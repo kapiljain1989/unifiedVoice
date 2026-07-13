@@ -1055,6 +1055,7 @@ export interface TenantSetting {
   purpose: string;
   credential_id: string;
   model: string;
+  config: Record<string, string>;
   created_at: string;
   updated_at: string;
 }

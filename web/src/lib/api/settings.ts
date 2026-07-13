@@ -15,7 +15,7 @@ export async function fetchSettings(
 export async function upsertSetting(
   category: string,
   purpose: string,
-  body: { credential_id: string; model?: string }
+  body: { credential_id: string; model?: string; config?: Record<string, string> }
 ): Promise<TenantSetting> {
   const res = await apiClient.put<ApiResponse<TenantSetting>>(
     `/settings/${category}/${purpose}`,
