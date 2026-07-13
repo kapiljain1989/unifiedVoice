@@ -24,11 +24,13 @@ export function useUpsertSetting(category: string) {
       purpose,
       credential_id,
       model,
+      config,
     }: {
       purpose: string;
       credential_id: string;
       model?: string;
-    }) => upsertSetting(category, purpose, { credential_id, model }),
+      config?: Record<string, string>;
+    }) => upsertSetting(category, purpose, { credential_id, model, config }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["settings", category] });
       toast.success("Setting saved");

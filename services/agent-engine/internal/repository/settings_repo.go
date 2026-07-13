@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
@@ -27,22 +28,26 @@ func NewPostgresSettingsRepo(pool *pgxpool.Pool) *PostgresSettingsRepo {
 
 func (r *PostgresSettingsRepo) GetByPurpose(ctx context.Context, tenantID, purpose string) (*domain.TenantSetting, error) {
 	var s domain.TenantSetting
+	var configJSON []byte
 	err := r.pool.QueryRow(ctx,
-		`SELECT tenant_id, purpose, credential_id, model, created_at, updated_at
+		`SELECT tenant_id, purpose, credential_id, model, config, created_at, updated_at
 		 FROM tenant_settings WHERE tenant_id = $1 AND purpose = $2`, tenantID, purpose,
-	).Scan(&s.TenantID, &s.Purpose, &s.CredentialID, &s.Model, &s.CreatedAt, &s.UpdatedAt)
+	).Scan(&s.TenantID, &s.Purpose, &s.CredentialID, &s.Model, &configJSON, &s.CreatedAt, &s.UpdatedAt)
 	if err != nil {
 		if err == pgx.ErrNoRows {
 			return nil, nil
 		}
 		return nil, fmt.Errorf("querying tenant setting: %w", err)
 	}
+	if len(configJSON) > 0 {
+		_ = json.Unmarshal(configJSON, &s.Config)
+	}
 	return &s, nil
 }
 
 func (r *PostgresSettingsRepo) ListByTenant(ctx context.Context, tenantID string) ([]domain.TenantSetting, error) {
 	rows, err := r.pool.Query(ctx,
-		`SELECT tenant_id, purpose, credential_id, model, created_at, updated_at
+		`SELECT tenant_id, purpose, credential_id, model, config, created_at, updated_at
 		 FROM tenant_settings WHERE tenant_id = $1 ORDER BY purpose`, tenantID,
 	)
 	if err != nil {
@@ -53,8 +58,12 @@ func (r *PostgresSettingsRepo) ListByTenant(ctx context.Context, tenantID string
 	var settings []domain.TenantSetting
 	for rows.Next() {
 		var s domain.TenantSetting
-		if err := rows.Scan(&s.TenantID, &s.Purpose, &s.CredentialID, &s.Model, &s.CreatedAt, &s.UpdatedAt); err != nil {
+		var configJSON []byte
+		if err := rows.Scan(&s.TenantID, &s.Purpose, &s.CredentialID, &s.Model, &configJSON, &s.CreatedAt, &s.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("scanning tenant setting: %w", err)
+		}
+		if len(configJSON) > 0 {
+			_ = json.Unmarshal(configJSON, &s.Config)
 		}
 		settings = append(settings, s)
 	}
@@ -62,12 +71,16 @@ func (r *PostgresSettingsRepo) ListByTenant(ctx context.Context, tenantID string
 }
 
 func (r *PostgresSettingsRepo) Upsert(ctx context.Context, setting *domain.TenantSetting) error {
-	_, err := r.pool.Exec(ctx,
-		`INSERT INTO tenant_settings (tenant_id, purpose, credential_id, model)
-		 VALUES ($1, $2, $3, $4)
+	configJSON, err := json.Marshal(setting.Config)
+	if err != nil {
+		return fmt.Errorf("marshalling config: %w", err)
+	}
+	_, err = r.pool.Exec(ctx,
+		`INSERT INTO tenant_settings (tenant_id, purpose, credential_id, model, config)
+		 VALUES ($1, $2, $3, $4, $5)
 		 ON CONFLICT (tenant_id, purpose) DO UPDATE
-		 SET credential_id = EXCLUDED.credential_id, model = EXCLUDED.model`,
-		setting.TenantID, setting.Purpose, setting.CredentialID, setting.Model,
+		 SET credential_id = EXCLUDED.credential_id, model = EXCLUDED.model, config = EXCLUDED.config`,
+		setting.TenantID, setting.Purpose, setting.CredentialID, setting.Model, configJSON,
 	)
 	if err != nil {
 		return fmt.Errorf("upserting tenant setting: %w", err)

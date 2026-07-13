@@ -1,0 +1,1 @@
+ALTER TABLE tenant_settings ADD COLUMN IF NOT EXISTS config JSONB NOT NULL DEFAULT '{}';

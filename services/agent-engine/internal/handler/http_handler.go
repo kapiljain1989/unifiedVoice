@@ -1106,48 +1106,11 @@ func (h *HTTPHandler) ListLLMSettings(c *gin.Context) {
 	httputil.OK(c, settings)
 }
 
-// SetLLMSetting maps a purpose to a credential + model.
+// SetLLMSetting maps a purpose to a credential + model + config.
 //
 //	PUT /v1/settings/llm/:purpose
 func (h *HTTPHandler) SetLLMSetting(c *gin.Context) {
-	uc, ok := auth.FromGinContext(c)
-	if !ok {
-		httputil.Error(c, apperrors.Unauthorized("authentication required"))
-		return
-	}
-
-	purpose := c.Param("purpose")
-	var req struct {
-		CredentialID string `json:"credential_id" binding:"required"`
-		Model        string `json:"model"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		httputil.Error(c, apperrors.InvalidInput("invalid request body"))
-		return
-	}
-
-	cred, err := h.credSvc.Get(c.Request.Context(), uc.TenantID, req.CredentialID)
-	if err != nil {
-		httputil.Error(c, apperrors.Wrap(err, "verifying credential"))
-		return
-	}
-	if cred == nil {
-		httputil.Error(c, apperrors.NotFound("Credential", req.CredentialID))
-		return
-	}
-
-	setting := &domain.TenantSetting{
-		TenantID:     uc.TenantID,
-		Purpose:      purpose,
-		CredentialID: req.CredentialID,
-		Model:        req.Model,
-	}
-	if err := h.settingsRepo.Upsert(c.Request.Context(), setting); err != nil {
-		httputil.Error(c, apperrors.Wrap(err, "saving LLM setting"))
-		return
-	}
-
-	httputil.OK(c, setting)
+	h.setSetting(c)
 }
 
 // DeleteLLMSetting removes a purpose mapping.
@@ -1367,8 +1330,9 @@ func (h *HTTPHandler) setSetting(c *gin.Context) {
 
 	purpose := c.Param("purpose")
 	var req struct {
-		CredentialID string `json:"credential_id" binding:"required"`
-		Model        string `json:"model"`
+		CredentialID string            `json:"credential_id" binding:"required"`
+		Model        string            `json:"model"`
+		Config       map[string]string `json:"config"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		httputil.Error(c, apperrors.InvalidInput("invalid request body"))
@@ -1390,6 +1354,7 @@ func (h *HTTPHandler) setSetting(c *gin.Context) {
 		Purpose:      purpose,
 		CredentialID: req.CredentialID,
 		Model:        req.Model,
+		Config:       req.Config,
 	}
 	if err := h.settingsRepo.Upsert(c.Request.Context(), setting); err != nil {
 		httputil.Error(c, apperrors.Wrap(err, "saving setting"))

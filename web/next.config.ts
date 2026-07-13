@@ -100,6 +100,26 @@ const nextConfig: NextConfig = {
         destination: `${process.env.API_AGENT_ENGINE_URL || "http://localhost:8097"}/v1/ragflow`,
       },
       {
+        source: "/api/settings/:path*",
+        destination: `${process.env.API_AGENT_ENGINE_URL || "http://localhost:8097"}/v1/settings/:path*`,
+      },
+      {
+        source: "/api/llm/providers",
+        destination: `${process.env.API_AGENT_ENGINE_URL || "http://localhost:8097"}/v1/llm/providers`,
+      },
+      {
+        source: "/api/stt/providers",
+        destination: `${process.env.API_AGENT_ENGINE_URL || "http://localhost:8097"}/v1/stt/providers`,
+      },
+      {
+        source: "/api/tts/providers",
+        destination: `${process.env.API_AGENT_ENGINE_URL || "http://localhost:8097"}/v1/tts/providers`,
+      },
+      {
+        source: "/api/diarization/providers",
+        destination: `${process.env.API_AGENT_ENGINE_URL || "http://localhost:8097"}/v1/diarization/providers`,
+      },
+      {
         source: "/api/agents/:path*",
         destination: `${process.env.API_AGENT_ENGINE_URL || "http://localhost:8097"}/v1/agents/:path*`,
       },

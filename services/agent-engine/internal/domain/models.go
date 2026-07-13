@@ -453,14 +453,15 @@ type DecryptedCredential struct {
 	Extra map[string]string `json:"extra,omitempty"`
 }
 
-// TenantSetting maps a purpose (e.g. "voice", "text-to-sql") to a credential + model.
+// TenantSetting maps a purpose (e.g. "voice", "text-to-sql") to a credential + model + config.
 type TenantSetting struct {
-	TenantID     string    `json:"tenant_id" db:"tenant_id"`
-	Purpose      string    `json:"purpose" db:"purpose"`
-	CredentialID string    `json:"credential_id" db:"credential_id"`
-	Model        string    `json:"model" db:"model"`
-	CreatedAt    time.Time `json:"created_at" db:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at" db:"updated_at"`
+	TenantID     string            `json:"tenant_id" db:"tenant_id"`
+	Purpose      string            `json:"purpose" db:"purpose"`
+	CredentialID string            `json:"credential_id" db:"credential_id"`
+	Model        string            `json:"model" db:"model"`
+	Config       map[string]string `json:"config" db:"config"`
+	CreatedAt    time.Time         `json:"created_at" db:"created_at"`
+	UpdatedAt    time.Time         `json:"updated_at" db:"updated_at"`
 }
 
 // LLMUsageRecord tracks a single LLM request for billing and analytics.
