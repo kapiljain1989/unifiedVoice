@@ -1,0 +1,90 @@
+{{- if .Values.batch.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: preprocessing
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{ include "unifiedvoice.labels" . | nindent 4 }}
+    app: preprocessing
+spec:
+  replicas: {{ .Values.batch.preprocessing.replicas }}
+  selector:
+    matchLabels:
+      {{ include "unifiedvoice.selectorLabels" . | nindent 6 }}
+      app: preprocessing
+  template:
+    metadata:
+      labels:
+        {{ include "unifiedvoice.labels" . | nindent 8 }}
+        app: preprocessing
+    spec:
+      serviceAccountName: unifiedvoice
+      containers:
+      - name: preprocessing
+        image: {{ .Values.global.imageRegistry }}/preprocessing:latest
+        imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+        ports:
+        - containerPort: 8084
+          name: http
+        env:
+        - name: PREPROCESSING_CONFIG_PATH
+          value: /etc/config/config.yaml
+        volumeMounts:
+        - name: config
+          mountPath: /etc/config
+        - name: tmp
+          mountPath: /tmp
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 65534
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+              - ALL
+        resources:
+          requests:
+            memory: "128Mi"
+            cpu: "100m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: 8084
+          initialDelaySeconds: 10
+          periodSeconds: 10
+      initContainers:
+      - name: wait-kafka
+        image: busybox:1.36
+        command:
+        - sh
+        - -c
+        - until nc -z kafka-0.kafka.{{ .Values.global.namespace }}.svc.cluster.local 9092; do sleep 2; done
+      volumes:
+      - name: config
+        configMap:
+          name: preprocessing-config
+      - name: tmp
+        emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: preprocessing
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{ include "unifiedvoice.labels" . | nindent 4 }}
+    app: preprocessing
+spec:
+  selector:
+    {{ include "unifiedvoice.selectorLabels" . | nindent 4 }}
+    app: preprocessing
+  type: ClusterIP
+  ports:
+  - port: 8084
+    targetPort: 8084
+    name: http
+{{- end }}

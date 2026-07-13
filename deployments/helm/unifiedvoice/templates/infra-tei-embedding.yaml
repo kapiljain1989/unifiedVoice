@@ -1,0 +1,59 @@
+{{- if .Values.infra.teiEmbedding.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tei-embedding
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{ include "unifiedvoice.labels" . | nindent 4 }}
+    app: tei-embedding
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: tei-embedding
+  template:
+    metadata:
+      labels:
+        {{ include "unifiedvoice.labels" . | nindent 8 }}
+        app: tei-embedding
+    spec:
+      containers:
+        - name: tei-embedding
+          image: unifiedvoice/tei-embedding:latest
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8080
+          env:
+            - name: MODEL_NAME
+              value: "BAAI/bge-small-en-v1.5"
+          resources:
+            requests:
+              memory: "1Gi"
+              cpu: "500m"
+            limits:
+              memory: "2Gi"
+              cpu: "2000m"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tei-embedding
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{ include "unifiedvoice.labels" . | nindent 4 }}
+    app: tei-embedding
+spec:
+  selector:
+    app: tei-embedding
+  ports:
+    - port: 8080
+      targetPort: 8080
+{{- end }}

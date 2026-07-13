@@ -1,0 +1,81 @@
+{{- if .Values.infra.indicSTT.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: indic-stt
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{ include "unifiedvoice.labels" . | nindent 4 }}
+    app: indic-stt
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: indic-stt
+  template:
+    metadata:
+      labels:
+        {{ include "unifiedvoice.labels" . | nindent 8 }}
+        app: indic-stt
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8200"
+        prometheus.io/path: "/metrics"
+    spec:
+      containers:
+        - name: indic-stt
+          image: {{ .Values.global.imageRegistry }}/indic-stt:latest
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          ports:
+            - containerPort: 8200
+          env:
+            - name: DEVICE
+              value: {{ .Values.infra.indicSTT.device | quote }}
+            - name: USE_ONNX
+              value: {{ .Values.infra.indicSTT.useOnnx | quote }}
+            - name: PORT
+              value: "8200"
+            {{- if .Values.infra.indicSTT.gpu }}
+            - name: NVIDIA_VISIBLE_DEVICES
+              value: "all"
+            {{- end }}
+          resources:
+            requests:
+              memory: {{ .Values.infra.indicSTT.resources.requests.memory | quote }}
+              cpu: {{ .Values.infra.indicSTT.resources.requests.cpu | quote }}
+            limits:
+              memory: {{ .Values.infra.indicSTT.resources.limits.memory | quote }}
+              cpu: {{ .Values.infra.indicSTT.resources.limits.cpu | quote }}
+              {{- if .Values.infra.indicSTT.gpu }}
+              nvidia.com/gpu: "1"
+              {{- end }}
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8200
+            initialDelaySeconds: 120
+            periodSeconds: 15
+            timeoutSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8200
+            initialDelaySeconds: 180
+            periodSeconds: 30
+            timeoutSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: indic-stt
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{ include "unifiedvoice.labels" . | nindent 4 }}
+    app: indic-stt
+spec:
+  selector:
+    app: indic-stt
+  ports:
+    - port: 8200
+      targetPort: 8200
+{{- end }}

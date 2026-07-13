@@ -1,0 +1,100 @@
+{{- if .Values.web.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{ include "unifiedvoice.labels" . | nindent 4 }}
+    app: web
+spec:
+  replicas: {{ .Values.web.replicas }}
+  selector:
+    matchLabels:
+      {{ include "unifiedvoice.selectorLabels" . | nindent 6 }}
+      app: web
+  template:
+    metadata:
+      labels:
+        {{ include "unifiedvoice.labels" . | nindent 8 }}
+        app: web
+    spec:
+      serviceAccountName: unifiedvoice
+      containers:
+      - name: web
+        image: {{ .Values.global.imageRegistry }}/web:latest
+        imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+        ports:
+        - containerPort: 3000
+          name: http
+        env:
+        - name: API_AUTH_URL
+          value: http://auth:8081
+        - name: API_INGESTION_URL
+          value: http://ingestion:8082
+        - name: API_TRANSCRIPT_URL
+          value: http://transcript:8086
+        - name: API_NOTIFICATION_URL
+          value: http://notification:8090
+        - name: API_BILLING_URL
+          value: http://billing:8092
+        - name: API_ANALYTICS_URL
+          value: http://analytics:8093
+        - name: API_ADMIN_URL
+          value: http://admin:8094
+        - name: API_TTS_URL
+          value: http://tts:8095
+        - name: API_LLM_ENRICHMENT_URL
+          value: http://llm-enrichment:8096
+        - name: API_STREAMING_STT_URL
+          value: http://streaming-stt:8091
+        - name: API_VOICE_GATEWAY_URL
+          value: http://voice-gateway:8080
+        - name: NEXT_PUBLIC_STREAMING_STT_WS_URL
+          value: ws://streaming-stt:8091
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 65534
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+              - ALL
+        resources:
+          requests:
+            memory: "128Mi"
+            cpu: "100m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+        readinessProbe:
+          httpGet:
+            path: /api/health
+            port: 3000
+          initialDelaySeconds: 10
+          periodSeconds: 10
+        livenessProbe:
+          httpGet:
+            path: /api/health
+            port: 3000
+          initialDelaySeconds: 30
+          periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{ include "unifiedvoice.labels" . | nindent 4 }}
+    app: web
+spec:
+  selector:
+    {{ include "unifiedvoice.selectorLabels" . | nindent 4 }}
+    app: web
+  type: ClusterIP
+  ports:
+  - port: 3000
+    targetPort: 3000
+    name: http
+{{- end }}

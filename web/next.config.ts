@@ -145,11 +145,11 @@ const nextConfig: NextConfig = {
       },
       {
         source: "/api/gateway/:path*",
-        destination: `${process.env.API_VOICE_GATEWAY_URL || "http://localhost:8080"}/v1/gateway/:path*`,
+        destination: `${process.env.API_VOICE_GATEWAY_URL || "http://localhost:8098"}/:path*`,
       },
       {
         source: "/api/gateway",
-        destination: `${process.env.API_VOICE_GATEWAY_URL || "http://localhost:8080"}/v1/gateway`,
+        destination: `${process.env.API_VOICE_GATEWAY_URL || "http://localhost:8098"}`,
       },
     ];
   },

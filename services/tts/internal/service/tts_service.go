@@ -15,13 +15,17 @@ import (
 
 const audioBucket = "audio-processed"
 
+type ProviderFactory func(providerName, apiKey, baseURL, model string) (TTSProvider, error)
+
 type ttsService struct {
-	providers map[string]TTSProvider
-	ttsRepo   repository.TTSRepository
-	voiceRepo repository.VoiceRepository
-	storage   StorageClient
-	usage     UsagePublisher
-	logger    *zap.Logger
+	providers      map[string]TTSProvider
+	credResolver   *CredentialResolver
+	providerFactory ProviderFactory
+	ttsRepo        repository.TTSRepository
+	voiceRepo      repository.VoiceRepository
+	storage        StorageClient
+	usage          UsagePublisher
+	logger         *zap.Logger
 }
 
 func NewTTSService(
@@ -45,10 +49,47 @@ func NewTTSService(
 	}
 }
 
+func NewTTSServiceWithCredentials(
+	providers []TTSProvider,
+	ttsRepo repository.TTSRepository,
+	voiceRepo repository.VoiceRepository,
+	storage StorageClient,
+	usage UsagePublisher,
+	credResolver *CredentialResolver,
+	factory ProviderFactory,
+) TTSService {
+	pm := make(map[string]TTSProvider)
+	for _, p := range providers {
+		pm[p.Name()] = p
+	}
+	return &ttsService{
+		providers:       pm,
+		credResolver:    credResolver,
+		providerFactory: factory,
+		ttsRepo:         ttsRepo,
+		voiceRepo:       voiceRepo,
+		storage:         storage,
+		usage:           usage,
+		logger:          observability.Logger().Named("tts"),
+	}
+}
+
 func (s *ttsService) Synthesize(ctx context.Context, input SynthesizeInput) (*domain.TTSRequest, error) {
-	provider, err := s.resolveProvider(input.Provider)
+	providerName := input.Provider
+	if providerName == "" || providerName == "auto" {
+		providerName = providerForLanguage(input.Language)
+	}
+	provider, err := s.resolveProviderForTenant(ctx, input.TenantID, providerName)
 	if err != nil {
-		return nil, err
+		fallback := fallbackProvider(providerName)
+		if fallback != "" {
+			s.logger.Info("primary provider not available, trying fallback",
+				zap.String("primary", providerName), zap.String("fallback", fallback))
+			provider, err = s.resolveProviderForTenant(ctx, input.TenantID, fallback)
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	now := time.Now()
@@ -76,10 +117,22 @@ func (s *ttsService) Synthesize(ctx context.Context, input SynthesizeInput) (*do
 
 	result, err := provider.Synthesize(ctx, input.Text, input.VoiceID, input.Format)
 	if err != nil {
-		_ = s.ttsRepo.UpdateStatus(ctx, reqID, domain.StatusFailed, map[string]interface{}{
-			"error_message": err.Error(),
-		})
-		return nil, fmt.Errorf("synthesis failed: %w", err)
+		fb := fallbackProvider(provider.Name())
+		if fbProvider, fbErr := s.resolveProvider(fb); fbErr == nil {
+			s.logger.Info("synthesis failed, trying fallback provider",
+				zap.String("failed", provider.Name()), zap.String("fallback", fb), zap.Error(err))
+			result, err = fbProvider.Synthesize(ctx, input.Text, input.VoiceID, input.Format)
+			if err == nil {
+				provider = fbProvider
+				ttsReq.Provider = provider.Name()
+			}
+		}
+		if err != nil {
+			_ = s.ttsRepo.UpdateStatus(ctx, reqID, domain.StatusFailed, map[string]interface{}{
+				"error_message": err.Error(),
+			})
+			return nil, fmt.Errorf("synthesis failed: %w", err)
+		}
 	}
 
 	filePath := fmt.Sprintf("%s/tts/%s/audio.%s", input.TenantID, reqID, result.Format)
@@ -121,9 +174,18 @@ func (s *ttsService) Synthesize(ctx context.Context, input SynthesizeInput) (*do
 }
 
 func (s *ttsService) SynthesizeForJob(ctx context.Context, jobID, tenantID, text, voiceID, language, format, providerName string) (*domain.SynthesisResult, error) {
-	provider, err := s.resolveProvider(providerName)
+	if providerName == "" || providerName == "auto" {
+		providerName = providerForLanguage(language)
+	}
+	provider, err := s.resolveProviderForTenant(ctx, tenantID, providerName)
 	if err != nil {
-		return nil, err
+		fallback := fallbackProvider(providerName)
+		if fallback != "" {
+			provider, err = s.resolveProviderForTenant(ctx, tenantID, fallback)
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	s.logger.Info("starting TTS synthesis for job",
@@ -193,7 +255,7 @@ func (s *ttsService) ListVoices(ctx context.Context, provider, language, gender 
 }
 
 func (s *ttsService) resolveProvider(name string) (TTSProvider, error) {
-	if name == "" || name == "auto" {
+	if name == "" {
 		for _, p := range s.providers {
 			return p, nil
 		}
@@ -201,10 +263,59 @@ func (s *ttsService) resolveProvider(name string) (TTSProvider, error) {
 	}
 
 	p, ok := s.providers[name]
-	if !ok {
-		return nil, fmt.Errorf("unknown TTS provider: %s", name)
+	if ok {
+		return p, nil
 	}
-	return p, nil
+
+	return nil, fmt.Errorf("unknown TTS provider: %s", name)
+}
+
+func (s *ttsService) resolveProviderForTenant(ctx context.Context, tenantID, name string) (TTSProvider, error) {
+	if name != "" && name != "auto" {
+		p, ok := s.providers[name]
+		if ok {
+			return p, nil
+		}
+	}
+
+	if s.credResolver != nil && s.providerFactory != nil {
+		cred, err := s.credResolver.Resolve(ctx, tenantID, "tts")
+		if err == nil {
+			p, err := s.providerFactory(cred.Provider, cred.APIKey, cred.BaseURL, cred.Model)
+			if err == nil {
+				return p, nil
+			}
+			s.logger.Warn("failed to create provider from credential", zap.String("provider", cred.Provider), zap.Error(err))
+		}
+	}
+
+	return s.resolveProvider(name)
+}
+
+var indicLanguages = map[string]bool{
+	"hi": true, "bn": true, "ta": true, "te": true, "kn": true,
+	"ml": true, "mr": true, "gu": true, "pa": true, "as": true,
+	"or": true, "ur": true, "ne": true, "si": true, "sa": true,
+	"sd": true, "ks": true, "doi": true, "mni": true, "kok": true,
+	"mai": true, "bo": true,
+}
+
+func providerForLanguage(lang string) string {
+	if indicLanguages[lang] {
+		return "indic-tts"
+	}
+	return "piper"
+}
+
+func fallbackProvider(primary string) string {
+	switch primary {
+	case "piper":
+		return "indic-tts"
+	case "indic-tts":
+		return "piper"
+	default:
+		return ""
+	}
 }
 
 func formatToContentType(format string) string {

@@ -91,13 +91,17 @@ func (th *TrunkHandler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/trunks/apply", th.handleApply)
 	mux.HandleFunc("/api/trunks/acl", th.handleACL)
 	mux.HandleFunc("/api/trunks/security-log", th.handleSecurityLog)
+	mux.HandleFunc("/api/trunks/registrations", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte("[]"))
+	})
 	mux.HandleFunc("/api/trunks/", th.handleTrunkByID)
 }
 
 func (th *TrunkHandler) handleTrunkByID(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	// Skip sub-routes handled by other handlers
-	for _, sub := range []string{"/api/trunks/test", "/api/trunks/apply", "/api/trunks/acl", "/api/trunks/security-log"} {
+	for _, sub := range []string{"/api/trunks/test", "/api/trunks/apply", "/api/trunks/acl", "/api/trunks/security-log", "/api/trunks/registrations"} {
 		if strings.HasPrefix(path, sub) {
 			return
 		}

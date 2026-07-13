@@ -1,0 +1,120 @@
+{{- if .Values.infra.ragflow.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ragflow-config
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{ include "unifiedvoice.labels" . | nindent 4 }}
+    app: ragflow
+data:
+  service_conf.yaml.template: |
+    ragflow:
+      host: 0.0.0.0
+      http_port: 9380
+    admin:
+      host: 0.0.0.0
+      http_port: 9381
+    mysql:
+      name: 'rag_flow'
+      user: 'root'
+      password: 'ragflow_root'
+      host: 'mysql'
+      port: 3306
+      max_connections: 100
+      stale_timeout: 300
+    minio:
+      user: 'minioadmin'
+      password: 'minioadmin'
+      host: 'minio:9000'
+    es:
+      hosts: 'http://elasticsearch:9200'
+      username: ''
+      password: ''
+    redis:
+      db: 1
+      username: ''
+      password: ''
+      host: 'redis:6379'
+    user_default_llm:
+      default_models:
+        embedding_model:
+          name: "BAAI/bge-small-en-v1.5"
+          base_url: "http://tei-embedding:8080"
+          api_key: "empty"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ragflow
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{ include "unifiedvoice.labels" . | nindent 4 }}
+    app: ragflow
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: ragflow
+  template:
+    metadata:
+      labels:
+        {{ include "unifiedvoice.labels" . | nindent 8 }}
+        app: ragflow
+    spec:
+      containers:
+        - name: ragflow
+          image: infiniflow/ragflow:latest
+          ports:
+            - containerPort: 9380
+            - containerPort: 80
+          env:
+            - name: COMPOSE_PROFILES
+              value: "tei-cpu"
+            - name: TEI_MODEL
+              value: "BAAI/bge-small-en-v1.5"
+            - name: API_PROXY_SCHEME
+              value: "python"
+          volumeMounts:
+            - name: ragflow-conf
+              mountPath: /ragflow/conf/service_conf.yaml.template
+              subPath: service_conf.yaml.template
+          readinessProbe:
+            httpGet:
+              path: /api/v1/system/version
+              port: 9380
+            initialDelaySeconds: 90
+            periodSeconds: 15
+            timeoutSeconds: 10
+            failureThreshold: 10
+          resources:
+            requests:
+              memory: "2Gi"
+              cpu: "500m"
+            limits:
+              memory: "6Gi"
+              cpu: "2000m"
+      volumes:
+        - name: ragflow-conf
+          configMap:
+            name: ragflow-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ragflow
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{ include "unifiedvoice.labels" . | nindent 4 }}
+    app: ragflow
+spec:
+  selector:
+    app: ragflow
+  ports:
+    - name: api
+      port: 9380
+      targetPort: 9380
+    - name: web
+      port: 80
+      targetPort: 80
+{{- end }}

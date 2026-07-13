@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Label } from "@/components/ui/label";
-import { useVoices, useSynthesize, useTTSRequests } from "@/hooks/use-tts";
+import { useSynthesize, useTTSRequests } from "@/hooks/use-tts";
 import { fetchAudioBlob } from "@/lib/api/tts";
 import type { TTSRequest } from "@/lib/api/types";
 
@@ -23,12 +23,19 @@ const FORMATS = [
 
 const LANGUAGES = [
   { value: "en", label: "English" },
-  { value: "es", label: "Spanish" },
-  { value: "fr", label: "French" },
-  { value: "de", label: "German" },
-  { value: "ja", label: "Japanese" },
-  { value: "zh", label: "Chinese" },
+  { value: "hi", label: "Hindi" },
 ];
+
+const VOICE_OPTIONS: Record<string, { value: string; label: string }[]> = {
+  en: [
+    { value: "en-female", label: "English Female" },
+    { value: "en-male", label: "English Male" },
+  ],
+  hi: [
+    { value: "hi-female", label: "Hindi Female" },
+    { value: "hi-male", label: "Hindi Male" },
+  ],
+};
 
 function statusColor(status: TTSRequest["status"]) {
   switch (status) {
@@ -41,12 +48,12 @@ function statusColor(status: TTSRequest["status"]) {
 
 export function TTSTab() {
   const [text, setText] = useState("");
-  const [voiceId, setVoiceId] = useState("lessac");
-  const [format, setFormat] = useState("wav");
   const [language, setLanguage] = useState("en");
+  const [voiceId, setVoiceId] = useState("en-female");
+  const [format, setFormat] = useState("wav");
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
 
-  const { data: voices, isLoading: voicesLoading } = useVoices();
+  const voiceOptions = VOICE_OPTIONS[language] ?? VOICE_OPTIONS["en"];
   const { data: history, isLoading: historyLoading } = useTTSRequests(10, 0);
   const synthesize = useSynthesize();
 
@@ -99,29 +106,47 @@ export function TTSTab() {
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div>
+              <Label>Language</Label>
+              <Select
+                value={language}
+                onValueChange={(v) => {
+                  if (v) {
+                    setLanguage(v);
+                    const defaultVoice = VOICE_OPTIONS[v]?.[0]?.value ?? "en-female";
+                    setVoiceId(defaultVoice);
+                  }
+                }}
+              >
+                <SelectTrigger className="w-full mt-1.5">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {LANGUAGES.map((l) => (
+                    <SelectItem key={l.value} value={l.value}>
+                      {l.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div>
               <Label>Voice</Label>
-              {voicesLoading ? (
-                <Skeleton className="h-8 w-full mt-1.5" />
-              ) : (
-                <Select
-                  value={voiceId}
-                  onValueChange={(v) => { if (v) setVoiceId(v); }}
-                >
-                  <SelectTrigger className="w-full mt-1.5">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {(voices ?? []).map((voice) => (
-                      <SelectItem key={voice.id} value={voice.name.toLowerCase()}>
-                        {voice.name} ({voice.gender})
-                      </SelectItem>
-                    ))}
-                    {(!voices || voices.length === 0) && (
-                      <SelectItem value="lessac">Lessac (neutral)</SelectItem>
-                    )}
-                  </SelectContent>
-                </Select>
-              )}
+              <Select
+                value={voiceId}
+                onValueChange={(v) => { if (v) setVoiceId(v); }}
+              >
+                <SelectTrigger className="w-full mt-1.5">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {voiceOptions.map((voice) => (
+                    <SelectItem key={voice.value} value={voice.value}>
+                      {voice.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
 
             <div>
@@ -137,25 +162,6 @@ export function TTSTab() {
                   {FORMATS.map((f) => (
                     <SelectItem key={f.value} value={f.value}>
                       {f.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div>
-              <Label>Language</Label>
-              <Select
-                value={language}
-                onValueChange={(v) => { if (v) setLanguage(v); }}
-              >
-                <SelectTrigger className="w-full mt-1.5">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {LANGUAGES.map((l) => (
-                    <SelectItem key={l.value} value={l.value}>
-                      {l.label}
                     </SelectItem>
                   ))}
                 </SelectContent>

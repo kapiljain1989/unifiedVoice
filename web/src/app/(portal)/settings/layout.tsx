@@ -4,13 +4,16 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 
+const gatewayEnabled = process.env.NEXT_PUBLIC_VOICE_GATEWAY_ENABLED !== "false";
+
 const tabs = [
   { label: "Profile", href: "/settings/profile" },
   { label: "Members", href: "/settings/members" },
   { label: "Webhooks", href: "/settings/webhooks" },
-  { label: "Telephony", href: "/settings/telephony" },
+  ...(gatewayEnabled ? [{ label: "Telephony", href: "/settings/telephony" }] : []),
   { label: "Billing", href: "/settings/billing" },
   { label: "API Keys", href: "/settings/api-keys" },
+  { label: "Providers", href: "/settings/providers" },
   { label: "Advanced", href: "/settings/advanced" },
 ];
 

@@ -23,6 +23,7 @@ import (
 	"github.com/unifiedvoice/pkg/observability"
 	pkgkafka "github.com/unifiedvoice/pkg/kafka"
 	"github.com/unifiedvoice/services/agent-engine/internal/consumer"
+	"github.com/unifiedvoice/services/agent-engine/internal/domain"
 	"github.com/unifiedvoice/services/agent-engine/internal/handler"
 	"github.com/unifiedvoice/services/agent-engine/internal/integration"
 	"github.com/unifiedvoice/services/agent-engine/internal/provider"
@@ -132,7 +133,6 @@ func main() {
 	jwtValidator := pkgauth.NewLocalJWTValidator(publicKey, issuer, audience)
 
 	redisClient := cache.New(cfg.Redis)
-	_ = redisClient
 
 	kafkaProducer := pkgkafka.NewProducer(pkgkafka.ProducerConfig{
 		Brokers: cfg.Kafka.Brokers,
@@ -147,6 +147,8 @@ func main() {
 	sessionRepo := repository.NewPostgresSessionRepo(pool)
 	credentialRepo := repository.NewPostgresCredentialRepo(pool)
 	templateRepo := repository.NewPostgresTemplateRepo(pool)
+	settingsRepo := repository.NewPostgresSettingsRepo(pool)
+	llmUsageRepo := repository.NewPostgresLLMUsageRepo(pool)
 
 	agentSvc := service.NewAgentService(agentRepo, versionRepo, templateRepo)
 
@@ -205,87 +207,73 @@ func main() {
 	if envProvider := os.Getenv("LLM_PROVIDER"); envProvider != "" {
 		llmProviderType = envProvider
 	}
-	if llmProviderType == "" {
-		llmProviderType = "vertex-claude"
-	}
 
-	switch llmProviderType {
-	case "anthropic":
-		apiKey := cfg.LLM.APIKey
-		if envKey := os.Getenv("ANTHROPIC_API_KEY"); envKey != "" {
-			apiKey = envKey
+	if llmProviderType != "" {
+		cred := &domain.DecryptedCredential{
+			APIKey:  cfg.LLM.APIKey,
+			BaseURL: cfg.LLM.BaseURL,
+			Extra:   map[string]string{},
 		}
-		if envModel := os.Getenv("ANTHROPIC_MODEL"); envModel != "" {
-			llmModel = envModel
+
+		switch llmProviderType {
+		case "vertex-claude":
+			projectID := cfg.LLM.ProjectID
+			if envPID := os.Getenv("VERTEX_PROJECT_ID"); envPID != "" {
+				projectID = envPID
+			}
+			if envPID := os.Getenv("ANTHROPIC_VERTEX_PROJECT_ID"); envPID != "" {
+				projectID = envPID
+			}
+			location := cfg.LLM.Location
+			if envLoc := os.Getenv("VERTEX_LOCATION"); envLoc != "" {
+				location = envLoc
+			}
+			if location == "" {
+				location = "us-east5"
+			}
+			if envModel := os.Getenv("VERTEX_MODEL"); envModel != "" {
+				llmModel = envModel
+			}
+			if llmModel == "" {
+				llmModel = "claude-sonnet-4-5"
+			}
+			cred.Extra["project_id"] = projectID
+			cred.Extra["location"] = location
+			cred.Extra["model"] = llmModel
+		default:
+			envKeyMap := map[string]string{
+				"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY",
+				"groq": "GROQ_API_KEY", "mistral": "MISTRAL_API_KEY",
+				"deepseek": "DEEPSEEK_API_KEY", "together-ai": "TOGETHER_API_KEY",
+				"openrouter": "OPENROUTER_API_KEY",
+			}
+			envModelMap := map[string]string{
+				"openai": "OPENAI_MODEL", "anthropic": "ANTHROPIC_MODEL",
+				"groq": "GROQ_MODEL", "mistral": "MISTRAL_MODEL",
+			}
+			if envVar, ok := envKeyMap[llmProviderType]; ok {
+				if envKey := os.Getenv(envVar); envKey != "" {
+					cred.APIKey = envKey
+				}
+			}
+			if envVar, ok := envModelMap[llmProviderType]; ok {
+				if envModel := os.Getenv(envVar); envModel != "" {
+					llmModel = envModel
+				}
+			}
 		}
-		if llmModel == "" {
-			llmModel = "claude-sonnet-4-5-20250514"
-		}
-		baseURL := cfg.LLM.BaseURL
-		if baseURL == "" {
-			baseURL = "https://api.anthropic.com"
-		}
-		if apiKey != "" {
-			llmProvider = provider.NewOpenAILLMProvider(apiKey, baseURL)
-			logger.Info("LLM provider enabled", zap.String("provider", "anthropic"), zap.String("model", llmModel))
-		} else {
-			logger.Warn("anthropic LLM disabled (no api_key or ANTHROPIC_API_KEY)")
-		}
-	case "vertex-claude":
-		projectID := cfg.LLM.ProjectID
-		if envPID := os.Getenv("VERTEX_PROJECT_ID"); envPID != "" {
-			projectID = envPID
-		}
-		if envPID := os.Getenv("ANTHROPIC_VERTEX_PROJECT_ID"); envPID != "" {
-			projectID = envPID
-		}
-		location := cfg.LLM.Location
-		if envLoc := os.Getenv("VERTEX_LOCATION"); envLoc != "" {
-			location = envLoc
-		}
-		if location == "" {
-			location = "us-east5"
-		}
-		if envModel := os.Getenv("VERTEX_MODEL"); envModel != "" {
-			llmModel = envModel
-		}
-		if llmModel == "" {
-			llmModel = "claude-sonnet-4-5"
-		}
-		if projectID != "" {
+
+		if cred.APIKey != "" || llmProviderType == "vertex-claude" || llmProviderType == "ollama" || llmProviderType == "vllm" || llmProviderType == "lmstudio" {
 			var err error
-			llmProvider, err = provider.NewVertexClaudeLLMProvider(provider.VertexClaudeConfig{
-				ProjectID: projectID,
-				Location:  location,
-				Model:     llmModel,
-			})
+			llmProvider, err = providerFactory.CreateLLMProvider(llmProviderType, cred)
 			if err != nil {
-				logger.Error("failed to create vertex claude provider", zap.Error(err))
+				logger.Error("failed to create LLM provider", zap.String("provider", llmProviderType), zap.Error(err))
 			} else {
-				logger.Info("LLM provider enabled", zap.String("provider", "vertex-claude"), zap.String("model", llmModel), zap.String("location", location))
+				logger.Info("LLM provider enabled", zap.String("provider", llmProviderType), zap.String("model", llmModel))
 			}
 		} else {
-			logger.Warn("vertex-claude LLM disabled (no project_id or VERTEX_PROJECT_ID)")
+			logger.Warn("LLM provider disabled (no API key)", zap.String("provider", llmProviderType))
 		}
-	case "openai":
-		apiKey := cfg.LLM.APIKey
-		if envKey := os.Getenv("OPENAI_API_KEY"); envKey != "" {
-			apiKey = envKey
-		}
-		if envModel := os.Getenv("OPENAI_MODEL"); envModel != "" {
-			llmModel = envModel
-		}
-		if llmModel == "" {
-			llmModel = "gpt-4o-mini"
-		}
-		if apiKey != "" {
-			llmProvider = provider.NewOpenAILLMProvider(apiKey, cfg.LLM.BaseURL)
-			logger.Info("LLM provider enabled", zap.String("provider", "openai"), zap.String("model", llmModel))
-		} else {
-			logger.Warn("openai LLM disabled (no api_key or OPENAI_API_KEY)")
-		}
-	default:
-		logger.Warn("unknown LLM provider type", zap.String("type", llmProviderType))
 	}
 
 	piperURL := os.Getenv("PIPER_TTS_URL")
@@ -314,10 +302,13 @@ func main() {
 	sipSvc := service.NewSIPService(sipRouteRepo)
 
 	feedbackRepo := repository.NewPostgresFeedbackRepo(pool)
-	graphEngine := service.NewGraphExecutionEngine(credSvc, providerFactory, mcpPool, llmProvider, defaultTTS, dbSvc, feedbackRepo)
+	providerCache := service.NewProviderCache(redisClient, settingsRepo, credSvc, providerFactory, logger)
+	defer providerCache.Close()
+	graphEngine := service.NewGraphExecutionEngine(credSvc, providerFactory, mcpPool, providerCache, llmProvider, defaultTTS, dbSvc, feedbackRepo, llmUsageRepo)
 
-	httpHandler := handler.NewHTTPHandler(agentSvc, credSvc, sessionRepo, templateRepo, feedbackRepo)
-	wsHandler := handler.NewWSHandler(agentSvc, graphEngine, sessionMgr, credSvc, dbSvc)
+	httpHandler := handler.NewHTTPHandler(agentSvc, credSvc, settingsRepo, sessionRepo, templateRepo, feedbackRepo)
+	sttCorrector := service.NewSTTCorrector(providerCache, logger)
+	wsHandler := handler.NewWSHandler(agentSvc, graphEngine, sessionMgr, credSvc, dbSvc, sttCorrector)
 	ragflowSvc := service.NewRAGFlowManagementService(credSvc)
 	rerankerURL := os.Getenv("RERANKER_URL")
 	if rerankerURL == "" {

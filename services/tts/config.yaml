@@ -31,12 +31,17 @@ openai:
   base_url: https://api.openai.com
 
 piper:
-  base_url: http://localhost:5000
+  base_url: http://localhost:5050
   model: en_US-lessac-medium
   default_voice: en_US-lessac-medium
 
 auth:
   jwt_public_key_path: .keys/jwt-public.pem
 
+indic_tts:
+  base_url: http://localhost:8201
+  default_voice: hi-female
+  default_language: hi
+
 provider:
-  type: piper
+  type: auto

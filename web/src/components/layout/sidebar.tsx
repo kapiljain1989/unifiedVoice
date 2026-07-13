@@ -17,11 +17,13 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { useUiStore } from "@/stores/ui-store";
 
+const gatewayEnabled = process.env.NEXT_PUBLIC_VOICE_GATEWAY_ENABLED !== "false";
+
 const navItems = [
   { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
   { label: "Speech Studio", href: "/speech-studio", icon: AudioLines },
   { label: "Agents", href: "/agents", icon: Bot },
-  { label: "Call Center", href: "/call-center", icon: Headset },
+  ...(gatewayEnabled ? [{ label: "Call Center", href: "/call-center", icon: Headset }] : []),
   { label: "Knowledge", href: "/knowledge", icon: Database },
   { label: "Monitor", href: "/monitor", icon: Activity },
   { label: "Administration", href: "/administration", icon: SlidersHorizontal },

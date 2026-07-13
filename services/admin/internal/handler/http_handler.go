@@ -6,6 +6,7 @@ import (
 	"github.com/unifiedvoice/pkg/auth"
 	apperrors "github.com/unifiedvoice/pkg/errors"
 	"github.com/unifiedvoice/pkg/httputil"
+	"github.com/unifiedvoice/services/admin/internal/domain"
 	"github.com/unifiedvoice/services/admin/internal/service"
 )
 
@@ -33,6 +34,11 @@ func (h *HTTPHandler) RegisterRoutes(r *gin.Engine, validator auth.TokenValidato
 		v1.GET("/config", h.ListConfigs)
 		v1.PUT("/config/:key", h.UpdateConfig)
 	}
+
+	internal := r.Group("/internal/v1/admin")
+	{
+		internal.GET("/flags/:key", h.GetFlagByKey)
+	}
 }
 
 func (h *HTTPHandler) GetHealth(c *gin.Context) {
@@ -46,10 +52,26 @@ func (h *HTTPHandler) GetHealth(c *gin.Context) {
 }
 
 func (h *HTTPHandler) ListTenants(c *gin.Context) {
+	uc, ok := auth.FromGinContext(c)
+	if !ok {
+		httputil.Error(c, apperrors.Unauthorized("invalid token"))
+		return
+	}
+
 	tenants, err := h.adminSvc.ListTenants(c.Request.Context())
 	if err != nil {
 		httputil.Error(c, apperrors.Wrap(err, "failed to list tenants"))
 		return
+	}
+
+	if !uc.HasRole("super_admin") {
+		var filtered []domain.TenantInfo
+		for _, t := range tenants {
+			if t.TenantID == uc.TenantID {
+				filtered = append(filtered, t)
+			}
+		}
+		tenants = filtered
 	}
 
 	httputil.OK(c, gin.H{"tenants": tenants})
@@ -154,4 +176,20 @@ func (h *HTTPHandler) UpdateConfig(c *gin.Context) {
 	}
 
 	httputil.OK(c, cfg)
+}
+
+func (h *HTTPHandler) GetFlagByKey(c *gin.Context) {
+	key := c.Param("key")
+	if key == "" {
+		httputil.Error(c, apperrors.InvalidInput("key is required"))
+		return
+	}
+
+	flag, err := h.adminSvc.GetFlagByKey(c.Request.Context(), key)
+	if err != nil {
+		httputil.Error(c, err)
+		return
+	}
+
+	httputil.OK(c, gin.H{"key": flag.Key, "enabled": flag.Enabled})
 }

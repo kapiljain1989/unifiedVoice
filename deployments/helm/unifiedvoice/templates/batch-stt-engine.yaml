@@ -1,0 +1,88 @@
+{{- if .Values.batch.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: stt-engine
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{ include "unifiedvoice.labels" . | nindent 4 }}
+    app: stt-engine
+spec:
+  replicas: {{ .Values.batch.sttEngine.replicas }}
+  selector:
+    matchLabels:
+      {{ include "unifiedvoice.selectorLabels" . | nindent 6 }}
+      app: stt-engine
+  template:
+    metadata:
+      labels:
+        {{ include "unifiedvoice.labels" . | nindent 8 }}
+        app: stt-engine
+    spec:
+      serviceAccountName: unifiedvoice
+      containers:
+      - name: stt-engine
+        image: {{ .Values.global.imageRegistry }}/stt-engine:latest
+        imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+        ports:
+        - containerPort: 8085
+          name: http
+        env:
+        - name: STT_CONFIG_PATH
+          value: /etc/config/config.yaml
+        - name: AGENT_ENGINE_URL
+          value: http://agent-engine:8097
+        volumeMounts:
+        - name: config
+          mountPath: /etc/config
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 65534
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+              - ALL
+        resources:
+          requests:
+            memory: "128Mi"
+            cpu: "100m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: 8085
+          initialDelaySeconds: 10
+          periodSeconds: 10
+      initContainers:
+      - name: wait-kafka
+        image: busybox:1.36
+        command:
+        - sh
+        - -c
+        - until nc -z kafka-0.kafka.{{ .Values.global.namespace }}.svc.cluster.local 9092; do sleep 2; done
+      volumes:
+      - name: config
+        configMap:
+          name: stt-engine-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: stt-engine
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{ include "unifiedvoice.labels" . | nindent 4 }}
+    app: stt-engine
+spec:
+  selector:
+    {{ include "unifiedvoice.selectorLabels" . | nindent 4 }}
+    app: stt-engine
+  type: ClusterIP
+  ports:
+  - port: 8085
+    targetPort: 8085
+    name: http
+{{- end }}

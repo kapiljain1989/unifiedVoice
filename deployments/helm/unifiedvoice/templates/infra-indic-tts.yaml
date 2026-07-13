@@ -1,0 +1,83 @@
+{{- if .Values.infra.indicTTS.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: indic-tts
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{ include "unifiedvoice.labels" . | nindent 4 }}
+    app: indic-tts
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: indic-tts
+  template:
+    metadata:
+      labels:
+        {{ include "unifiedvoice.labels" . | nindent 8 }}
+        app: indic-tts
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8201"
+        prometheus.io/path: "/metrics"
+    spec:
+      containers:
+        - name: indic-tts
+          image: {{ .Values.global.imageRegistry }}/indic-tts:latest
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          ports:
+            - containerPort: 8201
+          env:
+            - name: DEVICE
+              value: {{ .Values.infra.indicTTS.device | quote }}
+            - name: USE_ONNX
+              value: {{ .Values.infra.indicTTS.useOnnx | quote }}
+            - name: PORT
+              value: "8201"
+            - name: LANGUAGES
+              value: "hi"
+            {{- if .Values.infra.indicTTS.gpu }}
+            - name: NVIDIA_VISIBLE_DEVICES
+              value: "all"
+            {{- end }}
+          resources:
+            requests:
+              memory: {{ .Values.infra.indicTTS.resources.requests.memory | quote }}
+              cpu: {{ .Values.infra.indicTTS.resources.requests.cpu | quote }}
+            limits:
+              memory: {{ .Values.infra.indicTTS.resources.limits.memory | quote }}
+              cpu: {{ .Values.infra.indicTTS.resources.limits.cpu | quote }}
+              {{- if .Values.infra.indicTTS.gpu }}
+              nvidia.com/gpu: "1"
+              {{- end }}
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8201
+            initialDelaySeconds: 120
+            periodSeconds: 15
+            timeoutSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8201
+            initialDelaySeconds: 180
+            periodSeconds: 30
+            timeoutSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: indic-tts
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{ include "unifiedvoice.labels" . | nindent 4 }}
+    app: indic-tts
+spec:
+  selector:
+    app: indic-tts
+  ports:
+    - port: 8201
+      targetPort: 8201
+{{- end }}

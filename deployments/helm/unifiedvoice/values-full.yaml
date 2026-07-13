@@ -1,0 +1,14 @@
+infra:
+  kafka:
+    enabled: true
+  indicSTT:
+    enabled: true
+  indicTTS:
+    enabled: true
+
+batch:
+  enabled: true
+
+featureFlags:
+  batchSttEnabled: true
+  batchDiarizationEnabled: true

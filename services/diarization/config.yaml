@@ -28,3 +28,9 @@ storage:
 provider:
   type: pyannote
   base_url: http://localhost:8089
+
+feature_flag:
+  admin_url: http://localhost:8094
+  flag_key: batch_diarization_enabled
+  poll_interval: 30s
+  default_enabled: true

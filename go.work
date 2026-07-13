@@ -13,6 +13,7 @@ use (
 	./services/ingestion
 	./services/langdetect
 	./services/llm-enrichment
+	./services/llm-gateway
 	./services/notification
 	./services/orchestrator
 	./services/preprocessing

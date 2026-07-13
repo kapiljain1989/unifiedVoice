@@ -43,12 +43,20 @@ func NewPiperProvider(cfg PiperConfig) service.TTSProvider {
 	}
 }
 
+var piperVoiceMap = map[string]string{
+	"en-female": "en_US-lessac-medium",
+	"en-male":   "en_US-ryan-medium",
+}
+
 func (p *piperProvider) Name() string {
 	return "piper"
 }
 
-func (p *piperProvider) Synthesize(ctx context.Context, text, _, format string) (*domain.SynthesisResult, error) {
+func (p *piperProvider) Synthesize(ctx context.Context, text, voiceID, format string) (*domain.SynthesisResult, error) {
 	voice := p.cfg.DefaultVoice
+	if mapped, ok := piperVoiceMap[voiceID]; ok {
+		voice = mapped
+	}
 
 	params := url.Values{}
 	params.Set("text", text)

@@ -1,0 +1,45 @@
+syntax = "proto3";
+package unifiedvoice.stt.v1;
+
+option go_package = "github.com/unifiedvoice/proto/gen/stt/v1;sttv1";
+
+service StreamingSTTService {
+  rpc StreamTranscribe (stream StreamTranscribeRequest) returns (stream StreamTranscribeResponse);
+}
+
+message StreamTranscribeRequest {
+  oneof request {
+    StreamConfig config = 1;
+    bytes audio_chunk = 2;
+  }
+}
+
+message StreamConfig {
+  string tenant_id = 1;
+  string language = 2;
+  int32 sample_rate = 3;
+  string provider = 4;
+  string credential_id = 5;
+}
+
+message StreamTranscribeResponse {
+  oneof result {
+    PartialTranscript partial = 1;
+    FinalTranscript final = 2;
+  }
+}
+
+message PartialTranscript {
+  string text = 1;
+  double confidence = 2;
+  int32 segment_index = 3;
+}
+
+message FinalTranscript {
+  string text = 1;
+  int64 start_ms = 2;
+  int64 end_ms = 3;
+  double confidence = 4;
+  int32 segment_index = 5;
+  string speaker_id = 6;
+}

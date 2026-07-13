@@ -192,10 +192,12 @@ type graphExecutionEngine struct {
 	credSvc            CredentialService
 	providerFactory    provider.ProviderFactory
 	mcpPool            *integration.MCPConnectionPool
+	providerCache      *ProviderCache
 	defaultLLMProvider provider.LLMStreamingProvider
 	defaultTTSProvider provider.TTSStreamingProvider
 	dbSvc              DatabaseService
 	feedbackRepo       repository.FeedbackRepo
+	llmUsageRepo       repository.LLMUsageRepo
 	gatewayURL         string
 	audioBaseURL       string
 	audioStore         *sync.Map
@@ -203,25 +205,27 @@ type graphExecutionEngine struct {
 }
 
 // NewGraphExecutionEngine creates a new GraphExecutionEngine with the given dependencies.
-// credSvc resolves credentials, providerFactory creates STT/LLM/TTS providers,
-// mcpPool manages MCP tool connections, and defaultLLM/defaultTTS are fallbacks when not specified in the graph.
 func NewGraphExecutionEngine(
 	credSvc CredentialService,
 	providerFactory provider.ProviderFactory,
 	mcpPool *integration.MCPConnectionPool,
+	providerCache *ProviderCache,
 	defaultLLM provider.LLMStreamingProvider,
 	defaultTTS provider.TTSStreamingProvider,
 	dbSvc DatabaseService,
 	feedbackRepo repository.FeedbackRepo,
+	llmUsageRepo repository.LLMUsageRepo,
 ) GraphExecutionEngine {
 	return &graphExecutionEngine{
 		credSvc:            credSvc,
 		providerFactory:    providerFactory,
 		mcpPool:            mcpPool,
+		providerCache:      providerCache,
 		defaultLLMProvider: defaultLLM,
 		defaultTTSProvider: defaultTTS,
 		dbSvc:              dbSvc,
 		feedbackRepo:       feedbackRepo,
+		llmUsageRepo:       llmUsageRepo,
 		logger:             observability.Logger().Named("graph-engine"),
 	}
 }
@@ -591,9 +595,21 @@ func (e *graphExecutionEngine) ExecuteTurn(ctx context.Context, session *Executi
 				return fmt.Errorf("creating LLM provider: %w", err)
 			}
 			session.LLMProvider = llmProv
-		} else if e.defaultLLMProvider != nil {
+		} else if e.providerCache != nil {
+			prov, model, _, err := e.providerCache.Resolve(ctx, session.TenantID, "voice")
+			if err == nil {
+				session.LLMProvider = prov
+				if session.Graph.LLMConfig.Model == "" {
+					session.Graph.LLMConfig.Model = model
+				}
+			} else {
+				e.logger.Warn("provider cache miss for voice", zap.Error(err))
+			}
+		}
+		if session.LLMProvider == nil && e.defaultLLMProvider != nil {
 			session.LLMProvider = e.defaultLLMProvider
-		} else if !hasOutputNodes {
+		}
+		if session.LLMProvider == nil && !hasOutputNodes {
 			return fmt.Errorf("no LLM provider available")
 		}
 	}

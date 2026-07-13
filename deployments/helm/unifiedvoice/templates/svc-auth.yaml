@@ -1,0 +1,95 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: auth
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{ include "unifiedvoice.labels" . | nindent 4 }}
+    app: auth
+spec:
+  replicas: {{ .Values.core.auth.replicas }}
+  selector:
+    matchLabels:
+      {{ include "unifiedvoice.selectorLabels" . | nindent 6 }}
+      app: auth
+  template:
+    metadata:
+      labels:
+        {{ include "unifiedvoice.labels" . | nindent 8 }}
+        app: auth
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8081"
+    spec:
+      serviceAccountName: unifiedvoice
+      containers:
+      - name: auth
+        image: {{ .Values.global.imageRegistry }}/auth:latest
+        imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+        ports:
+        - containerPort: 8081
+          name: http
+        env:
+        - name: AUTH_CONFIG_PATH
+          value: /etc/config/config.yaml
+        - name: AUTH_MIGRATIONS_PATH
+          value: /migrations/auth
+        volumeMounts:
+        - name: config
+          mountPath: /etc/config
+        - name: jwt-keys
+          mountPath: /etc/jwt-keys
+          readOnly: true
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 65534
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+              - ALL
+        resources:
+          requests:
+            memory: "128Mi"
+            cpu: "100m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: 8081
+          initialDelaySeconds: 10
+          periodSeconds: 10
+      initContainers:
+      - name: wait-postgres
+        image: postgres:16-alpine
+        command:
+        - sh
+        - -c
+        - until pg_isready -h postgres -U {{ .Values.infra.postgres.user }}; do sleep 2; done
+      volumes:
+      - name: config
+        configMap:
+          name: auth-config
+      - name: jwt-keys
+        secret:
+          secretName: jwt-keys
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: auth
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{ include "unifiedvoice.labels" . | nindent 4 }}
+    app: auth
+spec:
+  selector:
+    {{ include "unifiedvoice.selectorLabels" . | nindent 4 }}
+    app: auth
+  type: ClusterIP
+  ports:
+  - port: 8081
+    targetPort: 8081
+    name: http

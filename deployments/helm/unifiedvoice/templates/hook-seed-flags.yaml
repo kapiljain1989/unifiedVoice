@@ -1,0 +1,26 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: seed-feature-flags
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    app: seed-flags
+spec:
+  ttlSecondsAfterFinished: 300
+  template:
+    spec:
+      containers:
+      - name: seed
+        image: curlimages/curl
+        command: ["/bin/sh", "-c"]
+        args:
+        - |
+          sleep 15
+          curl -sf -X POST http://admin:8094/internal/v1/admin/flags \
+            -H 'Content-Type: application/json' \
+            -d '{"key":"batch_stt_enabled","enabled":{{ .Values.featureFlags.batchSttEnabled }}}' || true
+          curl -sf -X POST http://admin:8094/internal/v1/admin/flags \
+            -H 'Content-Type: application/json' \
+            -d '{"key":"batch_diarization_enabled","enabled":{{ .Values.featureFlags.batchDiarizationEnabled }}}' || true
+      restartPolicy: OnFailure
+  backoffLimit: 3

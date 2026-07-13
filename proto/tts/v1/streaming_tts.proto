@@ -1,0 +1,22 @@
+syntax = "proto3";
+package unifiedvoice.tts.v1;
+
+option go_package = "github.com/unifiedvoice/proto/gen/tts/v1;ttsv1";
+
+service StreamingTTSService {
+  rpc StreamSynthesize (StreamSynthesizeRequest) returns (stream StreamSynthesizeResponse);
+}
+
+message StreamSynthesizeRequest {
+  string tenant_id = 1;
+  string text = 2;
+  string voice = 3;
+  double speed = 4;
+  string format = 5;
+  string provider = 6;
+}
+
+message StreamSynthesizeResponse {
+  bytes audio_chunk = 1;
+  bool is_last = 2;
+}

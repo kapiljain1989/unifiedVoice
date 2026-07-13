@@ -14,6 +14,7 @@ import (
 )
 
 type ConsumerConfig struct {
+	Disabled    bool          `mapstructure:"disabled"`
 	Brokers     []string      `mapstructure:"brokers"`
 	Topic       string        `mapstructure:"topic"`
 	GroupID     string        `mapstructure:"group_id"`
@@ -63,6 +64,10 @@ type Consumer struct {
 }
 
 func NewConsumer(cfg ConsumerConfig, handler MessageHandler) *Consumer {
+	if cfg.Disabled {
+		return &Consumer{handler: handler, cfg: cfg}
+	}
+
 	cfg = cfg.withDefaults()
 
 	r := kafka.NewReader(kafka.ReaderConfig{
@@ -84,6 +89,13 @@ func (c *Consumer) Run(ctx context.Context) error {
 		zap.String("topic", c.cfg.Topic),
 		zap.String("group", c.cfg.GroupID),
 	)
+
+	if c.reader == nil {
+		logger.Info("kafka consumer disabled, idling")
+		<-ctx.Done()
+		return nil
+	}
+
 	logger.Info("starting kafka consumer")
 
 	for {
@@ -150,6 +162,9 @@ func (c *Consumer) RunWithRetry(ctx context.Context, maxRetries int, dlqProducer
 }
 
 func (c *Consumer) Close() error {
+	if c.reader == nil {
+		return nil
+	}
 	return c.reader.Close()
 }
 

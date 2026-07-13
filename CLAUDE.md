@@ -125,7 +125,7 @@ Next.js 16 with App Router. Two route groups: `(auth)` for login/register, `(por
 
 ### Service Ports
 
-Auth:8081, Ingestion:8082, Orchestrator:8083, Preprocessing:8084, STT-Engine:8085, Transcript:8086, Langdetect:8087, Diarization:8088, Translation:8089, Notification:8090, Streaming-STT:8091, Billing:8092, Analytics:8093, Admin:8094, TTS:8095, LLM-Enrichment:8096, Storage:9050
+Auth:8081, Ingestion:8082, Orchestrator:8083, Preprocessing:8084, STT-Engine:8085, Transcript:8086, Langdetect:8087, Diarization:8088, Translation:8089, Notification:8090, Streaming-STT:8091, Billing:8092, Analytics:8093, Admin:8094, TTS:8095, LLM-Enrichment:8096, Storage:9050, Indic-STT:8200 (optional), Indic-TTS:8201 (optional)
 
 ### Infrastructure (Docker Compose)
 

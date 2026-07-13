@@ -30,7 +30,7 @@ type ServiceHealth struct {
 }
 
 type TenantInfo struct {
-	TenantID        string  `json:"tenant_id"`
+	TenantID        string  `json:"-"`
 	OrgName         string  `json:"org_name"`
 	PlanID          string  `json:"plan_id"`
 	PlanName        string  `json:"plan_name"`

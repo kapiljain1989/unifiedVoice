@@ -14,6 +14,7 @@ import { usePipelineCount } from "@/hooks/use-pipelines";
 import { useQuotaStatus } from "@/hooks/use-billing";
 
 export function StatCards() {
+  const batchEnabled = process.env.NEXT_PUBLIC_BATCH_ENABLED !== "false";
   const total = usePipelineCount();
   const completed = usePipelineCount("completed");
   const processing = usePipelineCount("processing");
@@ -27,7 +28,7 @@ export function StatCards() {
     (r) => r.resource === "tts_characters"
   );
 
-  const stats = [
+  const batchStats = [
     {
       label: "Total Jobs",
       value: total.data ?? 0,
@@ -52,6 +53,9 @@ export function StatCards() {
       icon: AlertCircle,
       loading: failed.isLoading,
     },
+  ];
+
+  const quotaStats = [
     {
       label: "STT Quota",
       value: sttQuota
@@ -70,8 +74,11 @@ export function StatCards() {
     },
   ];
 
+  const stats = batchEnabled ? [...batchStats, ...quotaStats] : quotaStats;
+  const cols = batchEnabled ? "lg:grid-cols-6" : "lg:grid-cols-2";
+
   return (
-    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-6">
+    <div className={`grid gap-4 sm:grid-cols-2 ${cols}`}>
       {stats.map((stat) => (
         <Card key={stat.label}>
           <CardHeader className="flex flex-row items-center justify-between pb-2">

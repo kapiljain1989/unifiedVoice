@@ -20,6 +20,17 @@ export function LLMBrainConfig({ config, onChange }: Props) {
         options={[
           { value: "openai", label: "OpenAI" },
           { value: "anthropic", label: "Anthropic" },
+          { value: "groq", label: "Groq" },
+          { value: "mistral", label: "Mistral AI" },
+          { value: "deepseek", label: "DeepSeek" },
+          { value: "together-ai", label: "Together AI" },
+          { value: "fireworks", label: "Fireworks AI" },
+          { value: "openrouter", label: "OpenRouter" },
+          { value: "perplexity", label: "Perplexity" },
+          { value: "cohere", label: "Cohere" },
+          { value: "ollama", label: "Ollama (Local)" },
+          { value: "vllm", label: "vLLM (Local)" },
+          { value: "lmstudio", label: "LM Studio (Local)" },
         ]}
       />
       <ConfigInput
@@ -54,6 +65,13 @@ export function LLMBrainConfig({ config, onChange }: Props) {
         <Switch
           checked={!!config.tools_enabled}
           onCheckedChange={(v) => onChange({ tools_enabled: v })}
+        />
+      </div>
+      <div className="flex items-center justify-between">
+        <Label className="text-xs">Speculative Prefetch</Label>
+        <Switch
+          checked={!!config.enable_prefetch}
+          onCheckedChange={(v) => onChange({ enable_prefetch: v })}
         />
       </div>
       <CredentialPicker

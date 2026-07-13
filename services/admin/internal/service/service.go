@@ -37,6 +37,7 @@ type AdminService interface {
 	CreateFlag(ctx context.Context, req CreateFlagRequest) (*domain.FeatureFlag, error)
 	UpdateFlag(ctx context.Context, id string, req UpdateFlagRequest) (*domain.FeatureFlag, error)
 	DeleteFlag(ctx context.Context, id string) error
+	GetFlagByKey(ctx context.Context, key string) (*domain.FeatureFlag, error)
 
 	GetServiceHealth(ctx context.Context) ([]domain.ServiceHealth, error)
 	ListTenants(ctx context.Context) ([]domain.TenantInfo, error)

@@ -1,0 +1,678 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: auth-config
+  namespace: {{ .Values.global.namespace }}
+data:
+  config.yaml: |
+    server:
+      port: 8081
+      mode: release
+    database:
+      host: postgres
+      port: 5432
+      database: unifiedvoice_auth
+      user: unifiedvoice
+      password: dev_password
+      max_conns: 10
+      min_conns: 2
+    cache:
+      addr: redis:6379
+    obs:
+      service_name: auth
+      environment: kind
+      log_level: info
+      otlp_endpoint: otel-collector:4317
+    jwt:
+      private_key_path: /keys/jwt-private.pem
+      public_key_path: /keys/jwt-public.pem
+      issuer: unifiedvoice
+      audience: unifiedvoice-api
+    agent_engine:
+      url: "http://agent-engine:8097"
+{{- if .Values.batch.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ingestion-config
+  namespace: {{ .Values.global.namespace }}
+data:
+  config.yaml: |
+    server:
+      port: 8082
+      mode: release
+    database:
+      host: postgres
+      port: 5432
+      database: unifiedvoice_ingestion
+      user: unifiedvoice
+      password: dev_password
+      max_conns: 10
+      min_conns: 2
+    obs:
+      service_name: ingestion
+      environment: kind
+      log_level: info
+      otlp_endpoint: otel-collector:4317
+    storage:
+      grpc_addr: storage-svc:9050
+    kafka:
+      brokers:
+        - kafka-0.kafka.{{ .Values.global.namespace }}.svc.cluster.local:9092
+      topic: ingestion.jobs.created
+    kafka_consumer:
+      brokers:
+        - kafka-0.kafka.{{ .Values.global.namespace }}.svc.cluster.local:9092
+      lifecycle_topic: jobs.lifecycle
+      group_id: ingestion-lifecycle
+    billing:
+      url: http://billing:8092
+    jwt:
+      public_key_path: /keys/jwt-public.pem
+      issuer: unifiedvoice
+      audience: unifiedvoice-api
+{{- end }}
+{{- if .Values.batch.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: orchestrator-config
+  namespace: {{ .Values.global.namespace }}
+data:
+  config.yaml: |
+    server:
+      port: 8083
+      mode: release
+    database:
+      host: postgres
+      port: 5432
+      database: unifiedvoice_orchestrator
+      user: unifiedvoice
+      password: dev_password
+      max_conns: 10
+      min_conns: 2
+    obs:
+      service_name: orchestrator
+      environment: kind
+      log_level: info
+      otlp_endpoint: otel-collector:4317
+    redis:
+      addrs:
+        - redis:6379
+    kafka:
+      brokers:
+        - kafka-0.kafka.{{ .Values.global.namespace }}.svc.cluster.local:9092
+      job_created_topic: ingestion.jobs.created
+      preprocess_done_topic: preprocessing.completed
+      preprocess_failed_topic: preprocessing.failed
+      stt_completed_topic: stt.completed
+      stt_failed_topic: stt.failed
+      langdetect_completed_topic: langdetect.completed
+      langdetect_failed_topic: langdetect.failed
+      diarization_completed_topic: diarization.completed
+      diarization_failed_topic: diarization.failed
+      translation_completed_topic: translation.completed
+      translation_failed_topic: translation.failed
+      tts_completed_topic: tts.completed
+      tts_failed_topic: tts.failed
+      llm_completed_topic: llm.completed
+      llm_failed_topic: llm.failed
+      group_id: orchestrator
+    jwt:
+      public_key_path: /keys/jwt-public.pem
+      issuer: unifiedvoice
+      audience: unifiedvoice-api
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: preprocessing-config
+  namespace: {{ .Values.global.namespace }}
+data:
+  config.yaml: |
+    server:
+      port: 8084
+    obs:
+      service_name: preprocessing
+      environment: kind
+      log_level: info
+      otlp_endpoint: otel-collector:4317
+    storage:
+      grpc_addr: storage-svc:9050
+    kafka:
+      brokers:
+        - kafka-0.kafka.{{ .Values.global.namespace }}.svc.cluster.local:9092
+      dispatch_topic: dispatch.preprocessing
+      completed_topic: preprocessing.completed
+      failed_topic: preprocessing.failed
+      group_id: preprocessing
+{{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: storage-svc-config
+  namespace: {{ .Values.global.namespace }}
+data:
+  config.yaml: |
+    server:
+      grpc_port: 9050
+    obs:
+      service_name: storage-svc
+      environment: kind
+      log_level: info
+      otlp_endpoint: otel-collector:4317
+    minio:
+      endpoint: minio:9000
+      access_key: minioadmin
+      secret_key: minioadmin
+      use_ssl: false
+    buckets:
+      - audio-raw
+      - audio-processed
+      - transcripts
+{{- if .Values.batch.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: stt-engine-config
+  namespace: {{ .Values.global.namespace }}
+data:
+  config.yaml: |
+    server:
+      port: 8085
+    obs:
+      service_name: stt-engine
+      environment: kind
+      log_level: info
+      otlp_endpoint: otel-collector:4317
+    storage:
+      grpc_addr: storage-svc:9050
+    kafka:
+      brokers:
+        - kafka-0.kafka.{{ .Values.global.namespace }}.svc.cluster.local:9092
+      dispatch_topic: dispatch.stt
+      completed_topic: stt.completed
+      failed_topic: stt.failed
+      group_id: stt-engine
+    openai:
+      api_key: "not-needed"
+      model: {{ if .Values.infra.indicSTT.enabled }}indic-conformer-600m-multilingual{{ else }}Systran/faster-whisper-small{{ end }}
+      base_url: {{ if .Values.infra.indicSTT.enabled }}http://indic-stt:8200{{ else }}http://whisper:8000/v1{{ end }}
+    indic_conformer:
+      base_url: http://indic-stt:8200
+      model: indic-conformer-600m-multilingual
+    provider:
+      type: {{ if .Values.infra.indicSTT.enabled }}indic-conformer{{ else }}openai{{ end }}
+    feature_flag:
+      admin_url: http://admin:8094
+      flag_key: batch_stt_enabled
+      poll_interval: 30s
+      default_enabled: {{ .Values.featureFlags.batchSttEnabled }}
+{{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: transcript-config
+  namespace: {{ .Values.global.namespace }}
+data:
+  config.yaml: |
+    server:
+      port: 8086
+      mode: release
+    database:
+      host: postgres
+      port: 5432
+      database: unifiedvoice_transcript
+      user: unifiedvoice
+      password: dev_password
+      max_conns: 10
+      min_conns: 2
+    obs:
+      service_name: transcript
+      environment: kind
+      log_level: info
+      otlp_endpoint: otel-collector:4317
+    redis:
+      addrs:
+        - redis:6379
+    kafka:
+      brokers:
+        - kafka-0.kafka.{{ .Values.global.namespace }}.svc.cluster.local:9092
+      completed_topic: stt.completed
+      diarization_completed_topic: diarization.completed
+      group_id: transcript
+      disabled: {{ not .Values.batch.enabled }}
+    jwt:
+      public_key_path: /keys/jwt-public.pem
+      issuer: unifiedvoice
+      audience: unifiedvoice-api
+{{- if .Values.batch.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: langdetect-config
+  namespace: {{ .Values.global.namespace }}
+data:
+  config.yaml: |
+    server:
+      port: 8087
+    obs:
+      service_name: langdetect
+      environment: dev
+      log_level: info
+      otlp_endpoint: otel-collector:4317
+    storage:
+      grpc_addr: storage-svc:9050
+    whisper:
+      base_url: http://whisper:8000
+      model: Systran/faster-whisper-small
+    kafka:
+      brokers:
+        - kafka-0.kafka.{{ .Values.global.namespace }}.svc.cluster.local:9092
+      dispatch_topic: dispatch.langdetect
+      completed_topic: langdetect.completed
+      failed_topic: langdetect.failed
+      group_id: langdetect
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: diarization-config
+  namespace: {{ .Values.global.namespace }}
+data:
+  config.yaml: |
+    server:
+      port: 8088
+    obs:
+      service_name: diarization
+      environment: dev
+      log_level: info
+      otlp_endpoint: otel-collector:4317
+    database:
+      host: postgres
+      port: 5432
+      database: unifiedvoice_diarization
+      user: unifiedvoice
+      password: dev_password
+      max_conns: 10
+    storage:
+      grpc_addr: storage-svc:9050
+    kafka:
+      brokers:
+        - kafka-0.kafka.{{ .Values.global.namespace }}.svc.cluster.local:9092
+      dispatch_topic: dispatch.diarization
+      completed_topic: diarization.completed
+      failed_topic: diarization.failed
+      group_id: diarization
+    provider:
+      type: pyannote
+      base_url: http://diarization-worker:8089
+    feature_flag:
+      admin_url: http://admin:8094
+      flag_key: batch_diarization_enabled
+      poll_interval: 30s
+      default_enabled: {{ .Values.featureFlags.batchDiarizationEnabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: translation-config
+  namespace: {{ .Values.global.namespace }}
+data:
+  config.yaml: |
+    server:
+      port: 8089
+    obs:
+      service_name: translation
+      environment: dev
+      log_level: info
+      otlp_endpoint: otel-collector:4317
+    database:
+      host: postgres
+      port: 5432
+      database: unifiedvoice_translation
+      user: unifiedvoice
+      password: dev_password
+      max_conns: 10
+    kafka:
+      brokers:
+        - kafka-0.kafka.{{ .Values.global.namespace }}.svc.cluster.local:9092
+      dispatch_topic: dispatch.translation
+      completed_topic: translation.completed
+      failed_topic: translation.failed
+      group_id: translation
+    provider:
+      type: stub
+{{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: notification-config
+  namespace: {{ .Values.global.namespace }}
+data:
+  config.yaml: |
+    server:
+      port: 8090
+    obs:
+      service_name: notification
+      environment: dev
+      log_level: info
+      otlp_endpoint: otel-collector:4317
+    database:
+      host: postgres
+      port: 5432
+      database: unifiedvoice_notification
+      user: unifiedvoice
+      password: dev_password
+      max_conns: 10
+    kafka:
+      brokers:
+        - kafka-0.kafka.{{ .Values.global.namespace }}.svc.cluster.local:9092
+      lifecycle_topic: jobs.lifecycle
+      group_id: notification
+      disabled: {{ not .Values.batch.enabled }}
+    agent_kafka:
+      brokers:
+        - kafka-0.kafka.{{ .Values.global.namespace }}.svc.cluster.local:9092
+      agent_lifecycle_topic: agent.sessions.lifecycle
+      group_id: notification-agent
+    auth:
+      jwt_public_key_path: /keys/jwt-public.pem
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: streaming-stt-config
+  namespace: {{ .Values.global.namespace }}
+data:
+  config.yaml: |
+    server:
+      port: 8091
+    obs:
+      service_name: streaming-stt
+      environment: dev
+      log_level: info
+      otlp_endpoint: otel-collector:4317
+    database:
+      host: postgres
+      port: 5432
+      database: unifiedvoice_streaming
+      user: unifiedvoice
+      password: dev_password
+      max_conns: 10
+    auth:
+      jwt_public_key_path: /keys/jwt-public.pem
+    provider:
+      type: {{ if .Values.infra.indicSTT.enabled }}indic-conformer{{ else }}whispercpp{{ end }}
+      base_url: {{ if .Values.infra.indicSTT.enabled }}http://indic-stt:8200{{ else }}http://host.docker.internal:8178{{ end }}
+      diarization_url: http://diarization-worker:8089
+    max_concurrent_streams: 10
+    max_session_duration_seconds: 3600
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: billing-config
+  namespace: {{ .Values.global.namespace }}
+data:
+  config.yaml: |
+    server:
+      port: 8092
+    obs:
+      service_name: billing
+      environment: kind
+      log_level: info
+      otlp_endpoint: otel-collector:4317
+    database:
+      host: postgres
+      port: 5432
+      database: unifiedvoice_billing
+      user: unifiedvoice
+      password: dev_password
+      max_conns: 10
+    kafka_consumer:
+      brokers:
+        - kafka-0.kafka.{{ .Values.global.namespace }}.svc.cluster.local:9092
+      lifecycle_topic: jobs.lifecycle
+      tts_completed_topic: tts.completed
+      agent_lifecycle_topic: agent.sessions.lifecycle
+      gateway_usage_topic: gateway.usage
+      group_id: billing-lifecycle
+      disabled: {{ not .Values.batch.enabled }}
+    kafka_producer:
+      brokers:
+        - kafka-0.kafka.{{ .Values.global.namespace }}.svc.cluster.local:9092
+      topic: billing.alerts
+    auth:
+      jwt_public_key_path: /keys/jwt-public.pem
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: analytics-config
+  namespace: {{ .Values.global.namespace }}
+data:
+  config.yaml: |
+    server:
+      port: 8093
+    obs:
+      service_name: analytics
+      environment: kind
+      log_level: info
+      otlp_endpoint: otel-collector:4317
+    database:
+      host: postgres
+      port: 5432
+      database: unifiedvoice_analytics
+      user: unifiedvoice
+      password: dev_password
+      max_conns: 10
+    kafka_consumer:
+      brokers:
+        - kafka-0.kafka.{{ .Values.global.namespace }}.svc.cluster.local:9092
+      lifecycle_topic: jobs.lifecycle
+      tts_completed_topic: tts.completed
+      group_id: analytics-lifecycle
+      disabled: {{ not .Values.batch.enabled }}
+    auth:
+      jwt_public_key_path: /keys/jwt-public.pem
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: admin-config
+  namespace: {{ .Values.global.namespace }}
+data:
+  config.yaml: |
+    server:
+      port: 8094
+    obs:
+      service_name: admin
+      environment: kind
+      log_level: info
+      otlp_endpoint: otel-collector:4317
+    database:
+      host: postgres
+      port: 5432
+      database: unifiedvoice_admin
+      user: unifiedvoice
+      password: dev_password
+      max_conns: 10
+    auth:
+      jwt_public_key_path: /keys/jwt-public.pem
+    auth_service_url: http://auth:8081
+    billing_service_url: http://billing:8092
+    services:
+      - name: auth
+        url: http://auth:8081
+      - name: ingestion
+        url: http://ingestion:8082
+      - name: orchestrator
+        url: http://orchestrator:8083
+      - name: preprocessing
+        url: http://preprocessing:8084
+      - name: stt-engine
+        url: http://stt-engine:8085
+      - name: transcript
+        url: http://transcript:8086
+      - name: langdetect
+        url: http://langdetect:8087
+      - name: diarization
+        url: http://diarization:8088
+      - name: translation
+        url: http://translation:8089
+      - name: notification
+        url: http://notification:8090
+      - name: streaming-stt
+        url: http://streaming-stt:8091
+      - name: billing
+        url: http://billing:8092
+      - name: analytics
+        url: http://analytics:8093
+      - name: admin
+        url: http://admin:8094
+      - name: tts
+        url: http://tts:8095
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tts-config
+  namespace: {{ .Values.global.namespace }}
+data:
+  config.yaml: |
+    server:
+      port: 8095
+    obs:
+      service_name: tts
+      environment: kind
+      log_level: info
+      otlp_endpoint: otel-collector:4317
+    database:
+      host: postgres
+      port: 5432
+      database: unifiedvoice_tts
+      user: unifiedvoice
+      password: dev_password
+      max_conns: 10
+    storage:
+      grpc_addr: storage-svc:9050
+    kafka:
+      brokers:
+        - kafka-0.kafka.{{ .Values.global.namespace }}.svc.cluster.local:9092
+      dispatch_topic: dispatch.tts
+      completed_topic: tts.completed
+      failed_topic: tts.failed
+      group_id: tts
+      disabled: {{ not .Values.batch.enabled }}
+    openai:
+      api_key: "not-needed"
+      model: tts-1
+      base_url: https://api.openai.com
+    piper:
+      base_url: http://piper-tts:5000
+      model: en_US-lessac-medium
+      default_voice: en_US-lessac-medium
+    indic_tts:
+      base_url: http://indic-tts:8201
+      default_voice: hi-female
+      default_language: hi
+    auth:
+      jwt_public_key_path: /keys/jwt-public.pem
+    provider:
+      type: {{ if .Values.infra.indicTTS.enabled }}indic-tts{{ else }}piper{{ end }}
+{{- if .Values.batch.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: llm-enrichment-config
+  namespace: {{ .Values.global.namespace }}
+data:
+  config.yaml: |
+    server:
+      port: 8096
+    obs:
+      service_name: llm-enrichment
+      environment: kind
+      log_level: info
+      otlp_endpoint: otel-collector:4317
+    database:
+      host: postgres
+      port: 5432
+      database: unifiedvoice_enrichment
+      user: unifiedvoice
+      password: dev_password
+      max_conns: 10
+    kafka:
+      brokers:
+        - kafka-0.kafka.{{ .Values.global.namespace }}.svc.cluster.local:9092
+      dispatch_topic: dispatch.llm
+      completed_topic: llm.completed
+      failed_topic: llm.failed
+      group_id: llm-enrichment
+    transcript:
+      base_url: http://transcript:8086
+    auth:
+      jwt_public_key_path: /keys/jwt-public.pem
+    provider:
+      type: stub
+    vertex:
+      project_id: ""
+      location: us-central1
+      model: gemini-2.0-flash
+    openai:
+      api_key: ""
+      model: gpt-4o-mini
+      base_url: https://api.openai.com
+{{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: agent-engine-config
+  namespace: {{ .Values.global.namespace }}
+data:
+  config.yaml: |
+    server:
+      port: 8097
+      mode: release
+    obs:
+      service_name: agent-engine
+      environment: dev
+      log_level: info
+      otlp_endpoint: otel-collector:4317
+    database:
+      host: postgres
+      port: 5432
+      user: unifiedvoice
+      password: dev_password
+      database: unifiedvoice_agent_engine
+      max_conns: 20
+    redis:
+      addr: redis:6379
+    kafka:
+      brokers:
+        - kafka-0.kafka.{{ .Values.global.namespace }}.svc.cluster.local:9092
+      lifecycle_topic: agent.sessions.lifecycle
+      group_id: agent-engine
+    jwt:
+      public_key_path: /keys/jwt-public.pem
+      issuer: unifiedvoice
+      audience: unifiedvoice-api
+    session:
+      max_concurrent: 50
+      max_duration_s: 3600
+      idle_timeout_s: 300
+    encryption:
+      key_path: /keys/encryption-key
+    ragflow_mysql:
+      dsn: "root:ragflow_root@tcp(mysql:3306)/rag_flow?parseTime=true"
+    ragflow_base_url: "http://ragflow:9380"

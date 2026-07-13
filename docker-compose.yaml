@@ -30,6 +30,7 @@ services:
 
   kafka:
     image: apache/kafka:3.9.0
+    profiles: [batch]
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
@@ -123,6 +124,53 @@ services:
         condition: service_healthy
     volumes:
       - ragflow_data:/ragflow/data
+
+  piper-tts:
+    build: ./services/piper
+    ports:
+      - "5050:5000"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5000/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+  indic-stt:
+    profiles: [indic]
+    build:
+      context: ./infra/indic-stt
+      args:
+        HF_TOKEN: ${HF_TOKEN:-}
+    ports:
+      - "8200:8200"
+    environment:
+      - DEVICE=auto
+      - USE_ONNX=true
+      - PORT=8200
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8200/health')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+
+  indic-tts:
+    profiles: [indic]
+    build: ./infra/indic-tts
+    ports:
+      - "8201:8201"
+    environment:
+      - DEVICE=auto
+      - USE_ONNX=true
+      - LANGUAGES=hi
+      - PORT=8201
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8201/health')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
 
 volumes:
   postgres_data:
