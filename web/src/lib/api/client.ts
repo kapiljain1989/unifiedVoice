@@ -18,7 +18,8 @@ const apiClient = axios.create({
   headers: { "Content-Type": "application/json" },
 });
 
-let accessToken: string | null = null;
+let accessToken: string | null =
+  typeof window !== "undefined" ? sessionStorage.getItem("access_token") : null;
 let isRefreshing = false;
 let pendingRequests: Array<{
   resolve: (token: string) => void;
@@ -27,6 +28,13 @@ let pendingRequests: Array<{
 
 export function setAccessToken(token: string | null) {
   accessToken = token;
+  if (typeof window !== "undefined") {
+    if (token) {
+      sessionStorage.setItem("access_token", token);
+    } else {
+      sessionStorage.removeItem("access_token");
+    }
+  }
 }
 
 export function getAccessToken(): string | null {
