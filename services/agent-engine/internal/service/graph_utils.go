@@ -161,16 +161,23 @@ func isNodeConnected(edges []domain.GraphEdge, nodeID string) bool {
 	return false
 }
 
-// findSentenceBoundary locates the last punctuation mark (. ! ? \n) in text for sentence splitting.
-// Returns the index of the boundary character, or -1 if none found.
-func findSentenceBoundary(text string) int {
+// findChunkBoundary locates a split point in text for TTS chunking.
+// Sentence-ending punctuation (.!?\n) always qualifies.
+// Clause-level punctuation (,;:) qualifies only when the buffer is >= 20 chars
+// to avoid splitting short phrases like "Hi, I'm...".
+func findChunkBoundary(text string) int {
+	clauseBoundary := -1
 	for i := len(text) - 1; i >= 0; i-- {
 		switch text[i] {
 		case '.', '!', '?', '\n':
 			return i
+		case ',', ';', ':':
+			if clauseBoundary < 0 && len(text) >= 20 {
+				clauseBoundary = i
+			}
 		}
 	}
-	return -1
+	return clauseBoundary
 }
 
 // parseNodeConfig deserializes the config object from a graph node into a typed struct.

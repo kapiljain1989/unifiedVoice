@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"go.uber.org/zap"
@@ -23,11 +24,22 @@ func (e *graphExecutionEngine) runTTSPipeline(
 	audioOut chan<- []byte,
 	traceOut chan<- domain.OutTraceEvent,
 ) {
+	var carryover string
 	for sentence := range sentenceIn {
 		select {
 		case <-ctx.Done():
 			return
 		default:
+		}
+
+		sentence = strings.TrimSpace(sentence)
+		if len(sentence) < 3 {
+			carryover += sentence + " "
+			continue
+		}
+		if carryover != "" {
+			sentence = carryover + sentence
+			carryover = ""
 		}
 
 		ttsCtx, ttsCancel := context.WithCancel(ctx)
@@ -36,6 +48,9 @@ func (e *graphExecutionEngine) runTTSPipeline(
 		e.streamTTSToClient(ttsCtx, session, sentence, audioOut, traceOut)
 
 		ttsCancel()
+	}
+	if carryover = strings.TrimSpace(carryover); carryover != "" {
+		e.streamTTSToClient(ctx, session, carryover, audioOut, traceOut)
 	}
 }
 

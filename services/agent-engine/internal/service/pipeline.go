@@ -1,42 +1,69 @@
 package service
 
-// SentenceSplitter splits streamed tokens from an LLM into complete sentences based on punctuation boundaries.
-// It reads tokens from tokenIn, buffers them, and emits complete sentences to sentenceOut when a boundary (. ! ? \n) is found.
-// The final buffer is emitted even if it has no boundary. The sentenceOut channel is closed when tokenIn is exhausted.
-//
-// This is part of the TTS pipeline: LLM tokens -> sentences -> TTS synthesis -> audio.
-//
-// Example:
-//   tokenIn := make(chan string, 100)
-//   sentenceOut := make(chan string, 10)
-//   go SentenceSplitter(tokenIn, sentenceOut)
-//   tokenIn <- "Hello "
-//   tokenIn <- "world. "
-//   tokenIn <- "How are you?"
-//   close(tokenIn)
-//   // sentenceOut receives: "Hello world.", "How are you?"
+import "time"
+
+const (
+	flushTimeout    = 1500 * time.Millisecond
+	minFlushLen     = 15
+)
+
+// SentenceSplitter splits streamed LLM tokens into chunks suitable for TTS synthesis.
+// It emits text at sentence boundaries (.!?\n), clause boundaries (,;:— when buffer >= 20 chars),
+// or after a 1.5s timeout (when buffer >= 15 chars) to keep time-to-first-audio low.
 func SentenceSplitter(tokenIn <-chan string, sentenceOut chan<- string) {
 	defer close(sentenceOut)
 
 	var buffer string
-	for token := range tokenIn {
-		buffer += token
+	timer := time.NewTimer(flushTimeout)
+	timer.Stop()
+	timerRunning := false
 
-		for {
-			boundary := findSentenceBoundary(buffer)
-			if boundary < 0 {
-				break
+	for {
+		select {
+		case token, ok := <-tokenIn:
+			if !ok {
+				if len(buffer) > 0 {
+					sentenceOut <- buffer
+				}
+				return
 			}
-			sentence := buffer[:boundary+1]
-			buffer = buffer[boundary+1:]
-			if len(sentence) > 0 {
-				sentenceOut <- sentence
+			buffer += token
+
+			if !timerRunning && len(buffer) > 0 {
+				timer.Reset(flushTimeout)
+				timerRunning = true
+			}
+
+			for {
+				boundary := findChunkBoundary(buffer)
+				if boundary < 0 {
+					break
+				}
+				chunk := buffer[:boundary+1]
+				buffer = buffer[boundary+1:]
+				if len(chunk) > 0 {
+					sentenceOut <- chunk
+				}
+				if timerRunning {
+					timer.Stop()
+					timerRunning = false
+				}
+				if len(buffer) > 0 {
+					timer.Reset(flushTimeout)
+					timerRunning = true
+				}
+			}
+
+		case <-timer.C:
+			timerRunning = false
+			if len(buffer) >= minFlushLen {
+				sentenceOut <- buffer
+				buffer = ""
+			} else if len(buffer) > 0 {
+				timer.Reset(flushTimeout)
+				timerRunning = true
 			}
 		}
-	}
-
-	if len(buffer) > 0 {
-		sentenceOut <- buffer
 	}
 }
 
