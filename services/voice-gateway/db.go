@@ -59,6 +59,8 @@ func (d *Database) RunMigrations() error {
 		"migrations/008_webhooks.up.sql",
 		"migrations/009_ivr.up.sql",
 		"migrations/010_multi_tenant.up.sql",
+		"migrations/011_tenant_id_text.up.sql",
+		"migrations/012_agent_userid_text.up.sql",
 	}
 
 	for _, f := range files {
