@@ -1,0 +1,140 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: voice-gateway
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{ include "unifiedvoice.labels" . | nindent 4 }}
+    app: voice-gateway
+spec:
+  replicas: {{ .Values.streaming.voiceGateway.replicas }}
+  selector:
+    matchLabels:
+      {{ include "unifiedvoice.selectorLabels" . | nindent 6 }}
+      app: voice-gateway
+  template:
+    metadata:
+      labels:
+        {{ include "unifiedvoice.labels" . | nindent 8 }}
+        app: voice-gateway
+    spec:
+      serviceAccountName: unifiedvoice
+      containers:
+      - name: voice-gateway
+        image: {{ .Values.global.imageRegistry }}/voice-gateway:latest
+        imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+        ports:
+        - containerPort: 8080
+          name: http
+        - containerPort: 5060
+          name: sip-udp
+          protocol: UDP
+        - containerPort: 5060
+          name: sip-tcp
+          protocol: TCP
+        env:
+        - name: VOICEAGENT_MODE
+          value: standalone
+        - name: LISTEN_ADDR
+          value: ":8080"
+        - name: SIP_LISTEN_ADDR
+          value: ":5060"
+        - name: DATABASE_URL
+          value: postgres://{{ .Values.infra.postgres.user }}:{{ .Values.infra.postgres.password }}@postgres:5432/unifiedvoice_voice_gateway
+        - name: STT_URL
+          value: http://streaming-stt:8091
+        - name: TTS_URL
+          value: http://tts:8095
+        - name: REDIS_URL
+          value: redis://redis:6379
+        - name: AGENT_ENGINE_URL
+          value: http://agent-engine:8097
+        - name: UNIFIED_VOICE_AUTH
+          value: "true"
+        - name: JWT_PUBLIC_KEY_PATH
+          value: /etc/jwt-keys/jwt-public.pem
+        - name: ROUTE_PREFIX
+          value: /v1/gateway
+        - name: ESL_HOST
+          value: freeswitch.{{ .Values.global.namespace }}.svc.cluster.local
+        - name: ESL_PORT
+          value: "8022"
+        {{- if .Values.batch.enabled }}
+        - name: KAFKA_BROKERS
+          value: kafka-0.kafka.{{ .Values.global.namespace }}.svc.cluster.local:9092
+        {{- else }}
+        - name: KAFKA_BROKERS
+          value: ""
+        {{- end }}
+        volumeMounts:
+        - name: jwt-keys
+          mountPath: /etc/jwt-keys
+          readOnly: true
+        - name: tmp
+          mountPath: /tmp
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 65534
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+              - ALL
+        resources:
+          requests:
+            memory: "128Mi"
+            cpu: "100m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+        readinessProbe:
+          httpGet:
+            path: /v1/gateway/healthz
+            port: 8080
+          initialDelaySeconds: 10
+          periodSeconds: 10
+        livenessProbe:
+          httpGet:
+            path: /v1/gateway/healthz
+            port: 8080
+          initialDelaySeconds: 30
+          periodSeconds: 10
+      initContainers:
+      - name: wait-postgres
+        image: postgres:16-alpine
+        command:
+        - sh
+        - -c
+        - until pg_isready -h postgres -U {{ .Values.infra.postgres.user }}; do sleep 2; done
+      volumes:
+      - name: jwt-keys
+        secret:
+          secretName: jwt-keys
+      - name: tmp
+        emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: voice-gateway
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{ include "unifiedvoice.labels" . | nindent 4 }}
+    app: voice-gateway
+spec:
+  selector:
+    {{ include "unifiedvoice.selectorLabels" . | nindent 4 }}
+    app: voice-gateway
+  type: ClusterIP
+  ports:
+  - port: 8080
+    targetPort: 8080
+    name: http
+  - port: 5060
+    targetPort: 5060
+    name: sip-udp
+    protocol: UDP
+  - port: 5060
+    targetPort: 5060
+    name: sip-tcp
+    protocol: TCP

@@ -99,6 +99,10 @@ func (s *adminService) DeleteFlag(ctx context.Context, id string) error {
 	return s.flagRepo.Delete(ctx, id)
 }
 
+func (s *adminService) GetFlagByKey(ctx context.Context, key string) (*domain.FeatureFlag, error) {
+	return s.flagRepo.GetByKey(ctx, key)
+}
+
 func (s *adminService) GetServiceHealth(ctx context.Context) ([]domain.ServiceHealth, error) {
 	results := make([]domain.ServiceHealth, len(s.services))
 	var wg sync.WaitGroup

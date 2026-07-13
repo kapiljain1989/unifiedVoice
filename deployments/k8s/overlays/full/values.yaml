@@ -1,0 +1,19 @@
+global:
+  imagePullPolicy: IfNotPresent
+
+infra:
+  kafka:
+    enabled: true
+
+batch:
+  enabled: true
+
+featureFlags:
+  batchSttEnabled: true
+  batchDiarizationEnabled: true
+
+hpa:
+  enabled: true
+
+pdb:
+  enabled: true

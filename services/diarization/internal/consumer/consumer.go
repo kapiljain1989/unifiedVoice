@@ -17,6 +17,7 @@ import (
 )
 
 type Config struct {
+	Disabled       bool     `mapstructure:"disabled"`
 	Brokers        []string `mapstructure:"brokers"`
 	DispatchTopic  string   `mapstructure:"dispatch_topic"`
 	CompletedTopic string   `mapstructure:"completed_topic"`

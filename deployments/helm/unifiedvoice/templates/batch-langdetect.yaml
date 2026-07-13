@@ -1,0 +1,86 @@
+{{- if .Values.batch.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: langdetect
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{ include "unifiedvoice.labels" . | nindent 4 }}
+    app: langdetect
+spec:
+  replicas: {{ .Values.batch.langdetect.replicas }}
+  selector:
+    matchLabels:
+      {{ include "unifiedvoice.selectorLabels" . | nindent 6 }}
+      app: langdetect
+  template:
+    metadata:
+      labels:
+        {{ include "unifiedvoice.labels" . | nindent 8 }}
+        app: langdetect
+    spec:
+      serviceAccountName: unifiedvoice
+      containers:
+      - name: langdetect
+        image: {{ .Values.global.imageRegistry }}/langdetect:latest
+        imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+        ports:
+        - containerPort: 8087
+          name: http
+        env:
+        - name: LANGDETECT_CONFIG_PATH
+          value: /etc/config/config.yaml
+        volumeMounts:
+        - name: config
+          mountPath: /etc/config
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 65534
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+              - ALL
+        resources:
+          requests:
+            memory: "128Mi"
+            cpu: "100m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: 8087
+          initialDelaySeconds: 10
+          periodSeconds: 10
+      initContainers:
+      - name: wait-kafka
+        image: busybox:1.36
+        command:
+        - sh
+        - -c
+        - until nc -z kafka-0.kafka.{{ .Values.global.namespace }}.svc.cluster.local 9092; do sleep 2; done
+      volumes:
+      - name: config
+        configMap:
+          name: langdetect-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: langdetect
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{ include "unifiedvoice.labels" . | nindent 4 }}
+    app: langdetect
+spec:
+  selector:
+    {{ include "unifiedvoice.selectorLabels" . | nindent 4 }}
+    app: langdetect
+  type: ClusterIP
+  ports:
+  - port: 8087
+    targetPort: 8087
+    name: http
+{{- end }}

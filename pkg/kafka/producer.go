@@ -12,6 +12,7 @@ import (
 )
 
 type ProducerConfig struct {
+	Disabled     bool          `mapstructure:"disabled"`
 	Brokers      []string      `mapstructure:"brokers"`
 	Topic        string        `mapstructure:"topic"`
 	BatchSize    int           `mapstructure:"batch_size"`
@@ -35,6 +36,10 @@ type Producer struct {
 }
 
 func NewProducer(cfg ProducerConfig) *Producer {
+	if cfg.Disabled {
+		return &Producer{topic: cfg.Topic}
+	}
+
 	cfg = cfg.withDefaults()
 
 	w := &kafka.Writer{
@@ -51,6 +56,10 @@ func NewProducer(cfg ProducerConfig) *Producer {
 }
 
 func (p *Producer) Publish(ctx context.Context, key string, value []byte) error {
+	if p.writer == nil {
+		return nil
+	}
+
 	headers := injectTraceHeaders(ctx)
 
 	msg := kafka.Message{
@@ -74,6 +83,9 @@ func (p *Producer) PublishProto(ctx context.Context, key string, msg proto.Messa
 }
 
 func (p *Producer) Close() error {
+	if p.writer == nil {
+		return nil
+	}
 	return p.writer.Close()
 }
 

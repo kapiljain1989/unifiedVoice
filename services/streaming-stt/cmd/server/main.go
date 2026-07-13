@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
+	"google.golang.org/grpc"
 
 	pkgauth "github.com/unifiedvoice/pkg/auth"
 	pkgconfig "github.com/unifiedvoice/pkg/config"
@@ -25,10 +27,12 @@ import (
 
 type Config struct {
 	Server struct {
-		Port int `mapstructure:"port"`
+		Port     int `mapstructure:"port"`
+		GRPCPort int `mapstructure:"grpc_port"`
 	} `mapstructure:"server"`
 	Obs                       observability.Config `mapstructure:"obs"`
 	Database                  pkgdb.Config         `mapstructure:"database"`
+	CredentialDB              pkgdb.Config         `mapstructure:"credential_db"`
 	Auth                      AuthConfig           `mapstructure:"auth"`
 	Provider                  ProviderConfig       `mapstructure:"provider"`
 	MaxConcurrentStreams      int                  `mapstructure:"max_concurrent_streams"`
@@ -115,11 +119,34 @@ func main() {
 	if envURL := os.Getenv("DIARIZATION_URL"); envURL != "" {
 		diarizationURL = envURL
 	}
+
+	var credResolver *service.CredentialResolver
+	if cfg.CredentialDB.Host != "" {
+		credPool, err := pkgdb.NewPool(ctx, cfg.CredentialDB)
+		if err != nil {
+			logger.Warn("credential DB not available, using static provider config", zap.Error(err))
+		} else {
+			defer credPool.Close()
+			var encKey []byte
+			encKeyPath := os.Getenv("ENCRYPTION_KEY_PATH")
+			if encKeyPath != "" {
+				encKey, err = os.ReadFile(encKeyPath)
+				if err != nil {
+					logger.Warn("could not read encryption key", zap.Error(err))
+				}
+			}
+			if len(encKey) >= 32 {
+				credResolver = service.NewCredentialResolver(credPool, encKey[:32], logger)
+				logger.Info("credential resolver initialized for dynamic provider routing")
+			}
+		}
+	}
+
 	streamingSvc := service.NewStreamingService(sessionRepo, service.ProviderConfig{
 		Type:    providerType,
 		BaseURL: cfg.Provider.BaseURL,
 		Model:   cfg.Provider.Model,
-	}, agentEngineURL, diarizationURL)
+	}, agentEngineURL, diarizationURL, credResolver)
 
 	// Set up Gin router
 	gin.SetMode(gin.ReleaseMode)
@@ -151,6 +178,26 @@ func main() {
 		}
 	}()
 
+	// Start gRPC server for agent-engine delegation
+	grpcPort := cfg.Server.GRPCPort
+	if grpcPort == 0 {
+		grpcPort = 8092
+	}
+	grpcServer := grpc.NewServer()
+	grpcHandler := handler.NewGRPCHandler(streamingSvc, logger)
+	grpcHandler.Register(grpcServer)
+
+	grpcLis, err := net.Listen("tcp", fmt.Sprintf(":%d", grpcPort))
+	if err != nil {
+		logger.Fatal("failed to listen for gRPC", zap.Int("port", grpcPort), zap.Error(err))
+	}
+	go func() {
+		logger.Info("streaming-stt gRPC server listening", zap.Int("port", grpcPort))
+		if err := grpcServer.Serve(grpcLis); err != nil {
+			logger.Fatal("gRPC server error", zap.Error(err))
+		}
+	}()
+
 	// Graceful shutdown
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
@@ -161,6 +208,8 @@ func main() {
 
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer shutdownCancel()
+
+	grpcServer.GracefulStop()
 
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		logger.Error("server forced shutdown", zap.Error(err))

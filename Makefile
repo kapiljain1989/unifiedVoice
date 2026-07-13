@@ -1,7 +1,9 @@
-.PHONY: setup dev dev-down migrate build test lint clean proto docker-build \
-       docker-build-all kind-up kind-down kind-deploy kind-status kind-logs kind-test kind-test-scale seed
+.PHONY: setup dev dev-full dev-indic dev-down migrate build test lint clean proto docker-build \
+       docker-build-all docker-build-indic-stt docker-build-indic-stt-gpu docker-build-indic-tts docker-build-indic-tts-gpu \
+       kind-up kind-down kind-deploy kind-deploy-streaming kind-status kind-logs kind-test kind-test-scale seed \
+       k8s-deploy k8s-deploy-full k8s-deploy-cloud helm-lint helm-template
 
-SERVICES := auth ingestion orchestrator transcript notification billing analytics admin tts llm-enrichment agent-engine voice-gateway
+SERVICES := auth ingestion orchestrator transcript notification billing analytics admin tts llm-enrichment agent-engine
 ALL_SERVICES := auth storage-svc ingestion orchestrator preprocessing stt-engine transcript langdetect diarization translation notification streaming-stt billing analytics admin tts llm-enrichment agent-engine voice-gateway
 
 # ──────────────────────────────────────────────────────────
@@ -13,10 +15,18 @@ setup:
 
 dev:
 	docker compose up -d
-	@echo "Infrastructure running. Start services with: make run-auth"
+	@echo "Infrastructure running (streaming only). Start services with: make run-auth"
+
+dev-full:
+	docker compose --profile batch up -d
+	@echo "Infrastructure running (with Kafka for batch pipeline). Start services with: make run-auth"
+
+dev-indic:
+	docker compose --profile indic up -d
+	@echo "Infrastructure running with Indic STT/TTS model servers."
 
 dev-down:
-	docker compose down
+	docker compose --profile batch --profile indic down
 
 # ──────────────────────────────────────────────────────────
 # Database
@@ -55,6 +65,8 @@ build:
 	@go build -o bin/stt-engine ./services/stt-engine/cmd/server
 	@echo "Building tts..."
 	@go build -o bin/tts ./services/tts/cmd/server
+	@echo "Building voice-gateway..."
+	@go build -o bin/voice-gateway ./services/voice-gateway
 
 # ──────────────────────────────────────────────────────────
 # Run
@@ -180,7 +192,9 @@ proto:
 		--go-grpc_out=proto/gen --go-grpc_opt=paths=source_relative \
 		common/v1/common.proto storage/v1/storage.proto ingestion/v1/ingestion.proto \
 		orchestrator/v1/orchestrator.proto events/v1/preprocessing.proto \
-		stt/v1/stt.proto tts/v1/tts.proto enrichment/v1/enrichment.proto
+		stt/v1/stt.proto stt/v1/streaming_stt.proto \
+		tts/v1/tts.proto tts/v1/streaming_tts.proto \
+		enrichment/v1/enrichment.proto
 
 # ──────────────────────────────────────────────────────────
 # Docker
@@ -216,6 +230,22 @@ docker-build-tei:
 	@echo "Building Docker image for tei-embedding..."
 	docker build -t unifiedvoice/tei-embedding:latest services/tei-embedding
 
+docker-build-indic-stt:
+	@echo "Building Docker image for indic-stt (CPU)..."
+	docker build --build-arg HF_TOKEN=$(HF_TOKEN) -t unifiedvoice/indic-stt:latest ./infra/indic-stt
+
+docker-build-indic-stt-gpu:
+	@echo "Building Docker image for indic-stt (GPU)..."
+	docker build --build-arg HF_TOKEN=$(HF_TOKEN) -f ./infra/indic-stt/Dockerfile.gpu -t unifiedvoice/indic-stt:latest-gpu ./infra/indic-stt
+
+docker-build-indic-tts:
+	@echo "Building Docker image for indic-tts (CPU)..."
+	docker build -t unifiedvoice/indic-tts:latest ./infra/indic-tts
+
+docker-build-indic-tts-gpu:
+	@echo "Building Docker image for indic-tts (GPU)..."
+	docker build -f ./infra/indic-tts/Dockerfile.gpu -t unifiedvoice/indic-tts:latest-gpu ./infra/indic-tts
+
 docker-build-all: docker-build-web docker-build-piper docker-build-tei
 	@for svc in $(ALL_SERVICES); do \
 		echo "Building Docker image for $$svc..."; \
@@ -235,6 +265,11 @@ kind-down:
 kind-deploy: docker-build-all
 	@./scripts/kind-deploy.sh load-images
 	@./scripts/kind-deploy.sh deploy
+
+kind-deploy-streaming: docker-build-all
+	@./scripts/kind-deploy.sh load-images
+	@./scripts/kind-deploy.sh create-secrets
+	kubectl apply -k deployments/k8s/overlays/streaming
 
 kind-status:
 	@./scripts/kind-deploy.sh status
@@ -321,6 +356,32 @@ kind-test-scale:
 	echo "Cleaning up port-forwards..." ; \
 	pkill -f "kubectl port-forward" 2>/dev/null || true ; \
 	exit $$rc
+
+# ──────────────────────────────────────────────────────────
+# Production K8s
+# ──────────────────────────────────────────────────────────
+
+k8s-deploy:
+	kubectl apply -k deployments/k8s/overlays/streaming
+
+k8s-deploy-full:
+	kubectl apply -k deployments/k8s/overlays/full
+
+k8s-deploy-cloud:
+	kubectl apply -k deployments/k8s/overlays/cloud
+
+# ──────────────────────────────────────────────────────────
+# Helm
+# ──────────────────────────────────────────────────────────
+
+helm-lint:
+	helm lint deployments/helm/unifiedvoice
+
+helm-template:
+	helm template unifiedvoice deployments/helm/unifiedvoice
+
+helm-template-full:
+	helm template unifiedvoice deployments/helm/unifiedvoice -f deployments/helm/unifiedvoice/values-full.yaml
 
 # ──────────────────────────────────────────────────────────
 # Seed

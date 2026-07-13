@@ -346,6 +346,10 @@ Migrations managed with [golang-migrate](https://github.com/golang-migrate/migra
 | `make migrate` | Run database migrations |
 | `make clean` | Remove build artifacts |
 
+## Contributing
+
+We welcome contributions! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines on how to get started.
+
 ## License
 
-All rights reserved.
+Licensed under the [Apache License, Version 2.0](LICENSE). See the [LICENSE](LICENSE) file for details.

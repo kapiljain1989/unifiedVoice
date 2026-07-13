@@ -10,21 +10,25 @@ import { RAGTab } from "@/components/speech-studio/rag-tab";
 
 export default function SpeechStudioPage() {
   const searchParams = useSearchParams();
-  const initialTab = searchParams.get("tab") || "batch";
+  const batchEnabled = process.env.NEXT_PUBLIC_BATCH_ENABLED !== "false";
+  const defaultTab = batchEnabled ? "batch" : "live";
+  const initialTab = searchParams.get("tab") || defaultTab;
   const [tab, setTab] = useState(initialTab);
 
   return (
     <div className="space-y-4">
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList>
-          <TabsTrigger value="batch">Batch</TabsTrigger>
+          {batchEnabled && <TabsTrigger value="batch">Batch</TabsTrigger>}
           <TabsTrigger value="live">Live</TabsTrigger>
           <TabsTrigger value="tts">TTS</TabsTrigger>
           <TabsTrigger value="rag">RAG</TabsTrigger>
         </TabsList>
-        <TabsContent value="batch" className="mt-6">
-          <BatchTab />
-        </TabsContent>
+        {batchEnabled && (
+          <TabsContent value="batch" className="mt-6">
+            <BatchTab />
+          </TabsContent>
+        )}
         <TabsContent value="live" className="mt-6">
           <LiveTab />
         </TabsContent>

@@ -1,0 +1,23 @@
+global:
+  imagePullPolicy: Never
+
+infra:
+  kafka:
+    enabled: true
+  whisper:
+    enabled: true
+  diarizationWorker:
+    enabled: true
+
+batch:
+  enabled: true
+
+featureFlags:
+  batchSttEnabled: true
+  batchDiarizationEnabled: true
+
+hpa:
+  enabled: false
+
+pdb:
+  enabled: false

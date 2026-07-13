@@ -1,0 +1,83 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: storage-svc
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{ include "unifiedvoice.labels" . | nindent 4 }}
+    app: storage-svc
+spec:
+  replicas: {{ .Values.core.storage.replicas }}
+  selector:
+    matchLabels:
+      {{ include "unifiedvoice.selectorLabels" . | nindent 6 }}
+      app: storage-svc
+  template:
+    metadata:
+      labels:
+        {{ include "unifiedvoice.labels" . | nindent 8 }}
+        app: storage-svc
+    spec:
+      serviceAccountName: unifiedvoice
+      containers:
+      - name: storage-svc
+        image: {{ .Values.global.imageRegistry }}/storage-svc:latest
+        imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+        ports:
+        - containerPort: 9050
+          name: grpc
+        env:
+        - name: STORAGE_CONFIG_PATH
+          value: /etc/config/config.yaml
+        volumeMounts:
+        - name: config
+          mountPath: /etc/config
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 65534
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+              - ALL
+        resources:
+          requests:
+            memory: "128Mi"
+            cpu: "100m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+        readinessProbe:
+          tcpSocket:
+            port: 9050
+          initialDelaySeconds: 10
+          periodSeconds: 10
+      initContainers:
+      - name: wait-minio
+        image: busybox:1.36
+        command:
+        - sh
+        - -c
+        - until nc -z minio 9000; do sleep 2; done
+      volumes:
+      - name: config
+        configMap:
+          name: storage-svc-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: storage-svc
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{ include "unifiedvoice.labels" . | nindent 4 }}
+    app: storage-svc
+spec:
+  selector:
+    {{ include "unifiedvoice.selectorLabels" . | nindent 4 }}
+    app: storage-svc
+  type: ClusterIP
+  ports:
+  - port: 9050
+    targetPort: 9050
+    name: grpc

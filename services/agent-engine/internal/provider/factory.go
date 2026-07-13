@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/unifiedvoice/pkg/observability"
 	"github.com/unifiedvoice/services/agent-engine/internal/domain"
 )
 
@@ -17,8 +18,7 @@ type ProviderFactory interface {
 	CreateSTTBatchProvider(providerName string, cred *domain.DecryptedCredential) (STTBatchProvider, error)
 
 	// CreateLLMProvider creates a language model provider.
-	// providerName can be "openai", "anthropic", or "vertex-claude".
-	// Returns an LLMStreamingProvider or error.
+	// Any OpenAI-compatible provider works; only "vertex-claude" needs special handling.
 	CreateLLMProvider(providerName string, cred *domain.DecryptedCredential) (LLMStreamingProvider, error)
 
 	// CreateTTSProvider creates a text-to-speech provider.
@@ -63,6 +63,20 @@ func (f *providerFactory) CreateSTTProvider(name string, cred *domain.DecryptedC
 			model = f.defaults["stt_model"]
 		}
 		return NewOpenAISTTProvider("", baseURL, model), nil
+	case "service":
+		addr := os.Getenv("STREAMING_STT_GRPC_ADDR")
+		if addr == "" {
+			if f.defaults != nil && f.defaults["stt_grpc_addr"] != "" {
+				addr = f.defaults["stt_grpc_addr"]
+			} else {
+				addr = "streaming-stt:8092"
+			}
+		}
+		tenantID := ""
+		if cred.Extra != nil {
+			tenantID = cred.Extra["tenant_id"]
+		}
+		return NewServiceProxySTTProvider(addr, tenantID, observability.Logger()), nil
 	default:
 		return nil, fmt.Errorf("unknown STT provider: %s", name)
 	}
@@ -100,18 +114,35 @@ func (f *providerFactory) CreateSTTBatchProvider(name string, cred *domain.Decry
 	}
 }
 
+// WellKnownBaseURLs maps provider names to their default API base URLs.
+// Users only need to supply an API key when using a well-known provider.
+var WellKnownBaseURLs = map[string]string{
+	"openai":      "https://api.openai.com",
+	"anthropic":   "https://api.anthropic.com",
+	"mistral":     "https://api.mistral.ai",
+	"groq":        "https://api.groq.com/openai",
+	"together-ai": "https://api.together.xyz",
+	"fireworks":   "https://api.fireworks.ai/inference",
+	"openrouter":  "https://openrouter.ai/api",
+	"cohere":      "https://api.cohere.com/compatibility",
+	"deepseek":    "https://api.deepseek.com",
+	"perplexity":  "https://api.perplexity.ai",
+	"ollama":      "http://localhost:11434",
+	"vllm":        "http://localhost:8000",
+	"lmstudio":    "http://localhost:1234",
+}
+
 // CreateLLMProvider creates an LLM provider based on the provider name and credentials.
-// Supports:
-//   - "openai": OpenAI's API (e.g., gpt-4, gpt-4-turbo)
-//   - "anthropic": OpenAI-compatible Anthropic API endpoint
-//   - "vertex-claude": Google Vertex AI Claude models
-// For "vertex-claude", credential.Extra must contain: project_id, location (optional), model (optional)
+// Only "vertex-claude" requires special handling (GCP OAuth); all other providers use
+// the OpenAI-compatible /v1/chat/completions endpoint with (apiKey, baseURL).
 func (f *providerFactory) CreateLLMProvider(name string, cred *domain.DecryptedCredential) (LLMStreamingProvider, error) {
+	if cred.BaseURL == "" {
+		if url, ok := WellKnownBaseURLs[name]; ok {
+			cred.BaseURL = url
+		}
+	}
+
 	switch name {
-	case "openai":
-		return NewOpenAILLMProvider(cred.APIKey, cred.BaseURL), nil
-	case "anthropic":
-		return NewOpenAILLMProvider(cred.APIKey, cred.BaseURL), nil
 	case "vertex-claude":
 		return NewVertexClaudeLLMProvider(VertexClaudeConfig{
 			ProjectID: cred.Extra["project_id"],
@@ -119,7 +150,10 @@ func (f *providerFactory) CreateLLMProvider(name string, cred *domain.DecryptedC
 			Model:     cred.Extra["model"],
 		})
 	default:
-		return nil, fmt.Errorf("unknown LLM provider: %s", name)
+		if cred.BaseURL == "" {
+			return nil, fmt.Errorf("LLM provider %q requires a base_url (not a well-known provider)", name)
+		}
+		return NewOpenAILLMProvider(cred.APIKey, cred.BaseURL), nil
 	}
 }
 
@@ -130,6 +164,20 @@ func (f *providerFactory) CreateTTSProvider(name string, cred *domain.DecryptedC
 	switch name {
 	case "openai":
 		return NewOpenAITTSProvider(cred.APIKey, cred.BaseURL, "tts-1"), nil
+	case "service":
+		addr := os.Getenv("TTS_GRPC_ADDR")
+		if addr == "" {
+			if f.defaults != nil && f.defaults["tts_grpc_addr"] != "" {
+				addr = f.defaults["tts_grpc_addr"]
+			} else {
+				addr = "tts:8096"
+			}
+		}
+		tenantID := ""
+		if cred.Extra != nil {
+			tenantID = cred.Extra["tenant_id"]
+		}
+		return NewServiceProxyTTSProvider(addr, tenantID, observability.Logger()), nil
 	default:
 		return nil, fmt.Errorf("unknown TTS provider: %s", name)
 	}

@@ -35,7 +35,7 @@ const emptyTrunkForm = {
 };
 
 const emptyRouteForm = {
-  did_number: "", trunk_id: "", destination_type: "ai_agent" as DIDRoute["destination_type"],
+  did_pattern: "", trunk_id: "", destination_type: "ai_agent" as DIDRoute["destination_type"],
   destination_value: "", match_type: "exact", priority: "10", enabled: true,
 };
 
@@ -145,8 +145,7 @@ export default function TelephonySettingsPage() {
 
   async function handleCreateRoute() {
     await routeMut.create.mutateAsync({
-      did_number: routeForm.did_number,
-      did_pattern: routeForm.did_number,
+      did_pattern: routeForm.did_pattern,
       match_type: routeForm.match_type,
       trunk_id: routeForm.trunk_id,
       destination_type: routeForm.destination_type,
@@ -163,8 +162,7 @@ export default function TelephonySettingsPage() {
     await routeMut.update.mutateAsync({
       id: editRoute.id,
       data: {
-        did_number: editRouteForm.did_number,
-        did_pattern: editRouteForm.did_number,
+        did_pattern: editRouteForm.did_pattern,
         match_type: editRouteForm.match_type,
         trunk_id: editRouteForm.trunk_id,
         destination_type: editRouteForm.destination_type,
@@ -178,7 +176,7 @@ export default function TelephonySettingsPage() {
 
   function openEditRoute(r: DIDRoute) {
     setEditRouteForm({
-      did_number: r.did_number || r.did_pattern, trunk_id: r.trunk_id || "",
+      did_pattern: r.did_pattern, trunk_id: r.trunk_id || "",
       destination_type: r.destination_type, destination_value: r.destination_value,
       match_type: r.match_type || "exact", priority: String(r.priority || 10),
       enabled: r.enabled !== false,
@@ -370,7 +368,7 @@ export default function TelephonySettingsPage() {
               ) : (
                 routes.map((r) => (
                   <tr key={r.id} className="border-b last:border-0">
-                    <td className="px-4 py-3 font-mono text-xs font-medium">{r.did_pattern || r.did_number}</td>
+                    <td className="px-4 py-3 font-mono text-xs font-medium">{r.did_pattern}</td>
                     <td className="px-4 py-3">
                       <Badge variant="outline" className="text-[10px]">{r.match_type || "exact"}</Badge>
                     </td>
@@ -437,7 +435,7 @@ export default function TelephonySettingsPage() {
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
               <Label className="text-xs">DID Pattern</Label>
-              <Input value={editRouteForm.did_number} onChange={(e) => setEditRouteForm({ ...editRouteForm, did_number: e.target.value })} />
+              <Input value={editRouteForm.did_pattern} onChange={(e) => setEditRouteForm({ ...editRouteForm, did_pattern: e.target.value })} />
             </div>
             <div className="space-y-1">
               <Label className="text-xs">Match Type</Label>
@@ -496,7 +494,7 @@ export default function TelephonySettingsPage() {
           </div>
           <DialogFooter>
             <Button variant="ghost" onClick={() => setEditRoute(null)}>Cancel</Button>
-            <Button onClick={handleUpdateRoute} disabled={!editRouteForm.did_number || !editRouteForm.destination_value}>Save</Button>
+            <Button onClick={handleUpdateRoute} disabled={!editRouteForm.did_pattern || !editRouteForm.destination_value}>Save</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -554,7 +552,7 @@ function RouteFormCard({ form, setForm, onSubmit, onCancel, trunks, registeredTr
   return (
     <div className="rounded-lg border bg-card p-4 space-y-3">
       {/* Quick-add from registered lines */}
-      {registeredTrunks.length > 0 && !form.did_number && (
+      {registeredTrunks.length > 0 && !form.did_pattern && (
         <div className="flex items-center gap-2 flex-wrap">
           <span className="text-xs text-muted-foreground">Registered lines:</span>
           {registeredTrunks.map((t) => (
@@ -563,7 +561,7 @@ function RouteFormCard({ form, setForm, onSubmit, onCancel, trunks, registeredTr
               variant="outline"
               size="sm"
               className="h-6 text-xs px-2"
-              onClick={() => setForm({ ...form, did_number: t.username, trunk_id: t.id })}
+              onClick={() => setForm({ ...form, did_pattern: t.username, trunk_id: t.id })}
             >
               {t.username}
             </Button>
@@ -573,7 +571,7 @@ function RouteFormCard({ form, setForm, onSubmit, onCancel, trunks, registeredTr
       <div className="grid grid-cols-2 gap-3">
         <div className="space-y-1">
           <Label className="text-xs">DID Pattern</Label>
-          <Input placeholder="1001, +15551234567, or *" value={form.did_number} onChange={(e) => setForm({ ...form, did_number: e.target.value })} />
+          <Input placeholder="1001, +15551234567, or *" value={form.did_pattern} onChange={(e) => setForm({ ...form, did_pattern: e.target.value })} />
         </div>
         <div className="space-y-1">
           <Label className="text-xs">Match Type</Label>
@@ -631,7 +629,7 @@ function RouteFormCard({ form, setForm, onSubmit, onCancel, trunks, registeredTr
         </div>
       </div>
       <div className="flex gap-2">
-        <Button size="sm" onClick={onSubmit} disabled={!form.did_number || !form.destination_value}>Create</Button>
+        <Button size="sm" onClick={onSubmit} disabled={!form.did_pattern || !form.destination_value}>Create</Button>
         <Button size="sm" variant="ghost" onClick={onCancel}>Cancel</Button>
       </div>
     </div>

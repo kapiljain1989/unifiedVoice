@@ -1,0 +1,51 @@
+FROM nvidia/cuda:12.1.1-runtime-ubuntu22.04 AS builder
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    python3.10 python3-pip python3.10-dev build-essential \
+    libsndfile1 ffmpeg && \
+    rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY requirements-gpu.txt requirements.txt
+RUN pip3 install --no-cache-dir -r requirements.txt
+
+# HuggingFace token required — model is gated
+ARG HF_TOKEN
+
+# Download model at build time
+RUN python3 -c "from huggingface_hub import login; login(token='${HF_TOKEN}')" && \
+    python3 -c "from transformers import AutoModel; AutoModel.from_pretrained('ai4bharat/indic-conformer-600m-multilingual', trust_remote_code=True)"
+
+COPY export_onnx.py .
+RUN python3 export_onnx.py || true
+
+FROM nvidia/cuda:12.1.1-runtime-ubuntu22.04
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    python3.10 python3-pip libsndfile1 ffmpeg && \
+    rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+COPY --from=builder /usr/local/lib/python3.10/dist-packages /usr/local/lib/python3.10/dist-packages
+COPY --from=builder /usr/local/bin /usr/local/bin
+COPY --from=builder /root/.cache/huggingface /app/.cache/huggingface
+COPY --from=builder /models /models
+
+COPY server.py .
+
+ENV DEVICE=auto
+ENV USE_ONNX=true
+ENV ONNX_MODEL_PATH=/models/indic_conformer.onnx
+ENV HF_HOME=/app/.cache/huggingface
+ENV TRANSFORMERS_OFFLINE=1
+ENV NVIDIA_VISIBLE_DEVICES=all
+ENV PORT=8200
+
+EXPOSE 8200
+
+RUN useradd -r -s /bin/false appuser && \
+    chown -R appuser:appuser /app/.cache
+USER appuser
+
+CMD ["uvicorn", "server:app", "--host", "0.0.0.0", "--port", "8200"]

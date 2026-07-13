@@ -673,6 +673,7 @@ export type CredentialType =
   | "llm_provider"
   | "stt_provider"
   | "tts_provider"
+  | "diarization_provider"
   | "database"
   | "telephony";
 
@@ -1047,4 +1048,21 @@ export interface FeedbackStats {
   accuracy_rate: number;
   text_to_sql_total: number;
   text_to_sql_good: number;
+}
+
+export interface TenantSetting {
+  tenant_id: string;
+  purpose: string;
+  credential_id: string;
+  model: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProviderInfo {
+  name: string;
+  label: string;
+  base_url: string;
+  requires_key: boolean;
+  example_models: string[];
 }

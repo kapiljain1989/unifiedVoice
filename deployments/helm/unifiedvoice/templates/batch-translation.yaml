@@ -1,0 +1,94 @@
+{{- if .Values.batch.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: translation
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{ include "unifiedvoice.labels" . | nindent 4 }}
+    app: translation
+spec:
+  replicas: {{ .Values.batch.translation.replicas }}
+  selector:
+    matchLabels:
+      {{ include "unifiedvoice.selectorLabels" . | nindent 6 }}
+      app: translation
+  template:
+    metadata:
+      labels:
+        {{ include "unifiedvoice.labels" . | nindent 8 }}
+        app: translation
+    spec:
+      serviceAccountName: unifiedvoice
+      containers:
+      - name: translation
+        image: {{ .Values.global.imageRegistry }}/translation:latest
+        imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+        ports:
+        - containerPort: 8089
+          name: http
+        env:
+        - name: TRANSLATION_CONFIG_PATH
+          value: /etc/config/config.yaml
+        - name: TRANSLATION_MIGRATIONS_PATH
+          value: /migrations/translation
+        volumeMounts:
+        - name: config
+          mountPath: /etc/config
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 65534
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+              - ALL
+        resources:
+          requests:
+            memory: "128Mi"
+            cpu: "100m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: 8089
+          initialDelaySeconds: 10
+          periodSeconds: 10
+      initContainers:
+      - name: wait-postgres
+        image: postgres:16-alpine
+        command:
+        - sh
+        - -c
+        - until pg_isready -h postgres -U {{ .Values.infra.postgres.user }}; do sleep 2; done
+      - name: wait-kafka
+        image: busybox:1.36
+        command:
+        - sh
+        - -c
+        - until nc -z kafka-0.kafka.{{ .Values.global.namespace }}.svc.cluster.local 9092; do sleep 2; done
+      volumes:
+      - name: config
+        configMap:
+          name: translation-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: translation
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{ include "unifiedvoice.labels" . | nindent 4 }}
+    app: translation
+spec:
+  selector:
+    {{ include "unifiedvoice.selectorLabels" . | nindent 4 }}
+    app: translation
+  type: ClusterIP
+  ports:
+  - port: 8089
+    targetPort: 8089
+    name: http
+{{- end }}

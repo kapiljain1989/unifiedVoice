@@ -6,7 +6,8 @@
 *.dylib
 bin/
 dist/
-/server
+**/server
+voice-gateway
 
 # Go
 *.test
@@ -44,3 +45,9 @@ coverage.html
 
 # Logs
 *.log
+
+# Build artifacts
+.next/
+
+# Claude Code
+.claude/

@@ -1,0 +1,59 @@
+{{- if .Values.infra.teiReranker.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tei-reranker
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{ include "unifiedvoice.labels" . | nindent 4 }}
+    app: tei-reranker
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: tei-reranker
+  template:
+    metadata:
+      labels:
+        {{ include "unifiedvoice.labels" . | nindent 8 }}
+        app: tei-reranker
+    spec:
+      containers:
+        - name: tei-reranker
+          image: unifiedvoice/tei-reranker:v20260712-onnx
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8080
+          env:
+            - name: MODEL_NAME
+              value: "BAAI/bge-reranker-v2-m3"
+          resources:
+            requests:
+              memory: "2Gi"
+              cpu: "1000m"
+            limits:
+              memory: "4Gi"
+              cpu: "4000m"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 5
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tei-reranker
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{ include "unifiedvoice.labels" . | nindent 4 }}
+    app: tei-reranker
+spec:
+  selector:
+    app: tei-reranker
+  ports:
+    - port: 8080
+      targetPort: 8080
+{{- end }}

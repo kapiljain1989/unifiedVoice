@@ -50,6 +50,23 @@ An agent is a directed graph of nodes connected by edges. When a session starts,
 
 Barge-in is supported: if the user speaks while TTS is playing, TTS stops and a new turn begins.
 
+### Streaming Pipeline (LLM → TTS)
+
+The LLM-to-TTS pipeline uses clause-level chunking to minimize time-to-first-audio:
+
+```
+LLM tokens → SentenceSplitter → TTS synthesis → audio chunks → WebSocket/speaker
+```
+
+`SentenceSplitter` emits text at:
+- **Sentence boundaries** (`.!?\n`) — always split
+- **Clause boundaries** (`,;:`) — split when buffer >= 20 chars
+- **Timeout flush** — after 1.5s with no boundary, flush if buffer >= 15 chars
+
+This delivers first audio within ~0.5-1.5s instead of waiting 2-4s for a full sentence.
+
+Barge-in: if the user speaks while TTS is playing, `BargeInCancel` cancels the current TTS context, stops audio, and starts a new turn.
+
 ### Node Types
 
 | Category | Types |
@@ -270,12 +287,27 @@ Client                              Server
 
 | Type | Provider | Config |
 |------|----------|--------|
-| LLM | OpenAI | `api_key`, models: gpt-4o, gpt-4o-mini |
-| LLM | Vertex Claude | `project_id`, `location`, models: claude-sonnet-4-5, claude-opus-4 |
-| STT | OpenAI Whisper | Streaming with VAD, 16kHz PCM |
+| LLM | OpenAI | `api_key`, models: gpt-4o, gpt-4o-mini. Env: `OPENAI_API_KEY`, `OPENAI_MODEL` |
+| LLM | Anthropic (direct) | `api_key`, models: claude-sonnet-4-5. Env: `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` |
+| LLM | Vertex Claude | `project_id`, `location`, models: claude-sonnet-4-5. Env: `VERTEX_PROJECT_ID`, `VERTEX_LOCATION`, `VERTEX_MODEL` |
+| STT | OpenAI Whisper | Streaming with VAD, 16kHz PCM. Env: `STT_BASE_URL`, `STT_MODEL` |
+| STT | Google Speech | Cloud Speech-to-Text streaming |
 | TTS | OpenAI | HTTP streaming synthesis |
-| TTS | Piper | Local/remote via HTTP |
+| TTS | Piper | Local/remote via HTTP. Env: `PIPER_TTS_URL`, `PIPER_TTS_VOICE` |
 | Telephony | Twilio | Calls, DTMF, transfers, recording, conferencing |
+| Telephony | Asterisk | ARI-based call management |
+
+Set the LLM backend with env `LLM_PROVIDER` (values: `openai`, `anthropic`, `vertex-claude`).
+
+## MCP Tool Integration
+
+MCP (Model Context Protocol) tools are external services the LLM can call during a conversation. The agent-engine includes a full MCP client with connection pooling and three transport modes:
+
+- **stdio** — spawns a subprocess, communicates over stdin/stdout
+- **HTTP** — POST requests to an HTTP endpoint
+- **SSE** — server-sent events for streaming responses
+
+MCP servers are defined per-agent in the graph with a `credential_id` reference. The connection pool (`MCPConnectionPool`) caches connections by URL to avoid reconnecting per turn.
 
 ## Configuration
 
@@ -330,7 +362,10 @@ Migrations in `migrations/agent-engine/`:
 | 001 | `agents`, `agent_versions`, `agent_sessions`, `agent_session_turns`, `agent_credentials`, `agent_templates` |
 | 002 | `database_queries`, `query_history`, `query_feedback` |
 | 003 | `sip_routes`, `call_recordings` |
+| 004 | Campaign template |
+| 005 | Flow templates |
 | 006 | IVR template seed data |
+| 007 | Advanced analytics |
 
 Run migrations:
 
@@ -338,6 +373,23 @@ Run migrations:
 make migrate
 # or manually:
 migrate -path migrations/agent-engine -database "postgres://unifiedvoice:dev_password@localhost:5433/unifiedvoice_agent_engine?sslmode=disable" up
+```
+
+## Building
+
+```bash
+# Build binary (from repo root)
+make build
+# Binary output: bin/agent-engine
+
+# Build single service
+cd services/agent-engine && CGO_ENABLED=0 go build -o ../../bin/agent-engine ./cmd/server
+
+# Build Docker image
+docker build -f services/agent-engine/Dockerfile -t unifiedvoice/agent-engine:latest .
+
+# Build + load into Kind cluster
+make kind-deploy
 ```
 
 ## Running
@@ -353,6 +405,31 @@ make run-agent-engine
 AGENT_ENGINE_CONFIG_PATH=services/agent-engine/config.yaml go run services/agent-engine/cmd/server/main.go
 ```
 
+## Environment Variables
+
+All config keys can be overridden with env prefix `AGENT_ENGINE_` (e.g., `AGENT_ENGINE_SERVER_PORT=9000`).
+
+Additional env vars consumed directly:
+
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `AGENT_ENGINE_CONFIG_PATH` | `services/agent-engine/config.yaml` | Path to YAML config |
+| `AGENT_ENGINE_MIGRATIONS_PATH` | `migrations/agent-engine` | Path to SQL migrations |
+| `AGENT_ENGINE_GATEWAY_URL` | `http://voice-gateway:8080` | Voice gateway URL |
+| `LLM_PROVIDER` | `vertex-claude` | LLM backend: `openai`, `anthropic`, `vertex-claude` |
+| `OPENAI_API_KEY` | — | OpenAI API key (when `LLM_PROVIDER=openai`) |
+| `OPENAI_MODEL` | `gpt-4o-mini` | OpenAI model |
+| `ANTHROPIC_API_KEY` | — | Anthropic API key (when `LLM_PROVIDER=anthropic`) |
+| `ANTHROPIC_MODEL` | `claude-sonnet-4-5-20250514` | Anthropic model |
+| `VERTEX_PROJECT_ID` | — | GCP project (when `LLM_PROVIDER=vertex-claude`) |
+| `VERTEX_LOCATION` | `us-east5` | GCP region |
+| `VERTEX_MODEL` | `claude-sonnet-4-5` | Vertex Claude model |
+| `STT_BASE_URL` | `http://whisper:8000` | Whisper-compatible STT server |
+| `STT_MODEL` | `Systran/faster-whisper-small` | STT model name |
+| `PIPER_TTS_URL` | `http://piper-tts:5000` | Piper TTS server URL |
+| `PIPER_TTS_VOICE` | — | Default Piper voice |
+| `RERANKER_URL` | `http://tei-reranker:8080` | TEI reranker endpoint |
+
 ## Project Layout
 
 ```
@@ -361,43 +438,75 @@ services/agent-engine/
 ├── config.yaml                        # Default config
 ├── internal/
 │   ├── domain/                        # Models, graph definition, node types
+│   │   ├── models.go                  # Agent, AgentVersion, Credential, Session structs
+│   │   ├── graph.go                   # Graph definition, node types, edge model
+│   │   ├── graph_test.go             # Graph model tests
+│   │   ├── messages.go                # WebSocket message types
+│   │   ├── session.go                 # Session and turn models
+│   │   └── campaign.go               # Campaign models
 │   ├── handler/
-│   │   ├── agent_handler.go           # Agent CRUD endpoints
+│   │   ├── http_handler.go            # Agent CRUD, credentials, sessions, templates
 │   │   ├── ws_handler.go              # WebSocket session handler
-│   │   ├── credential_handler.go      # Credential management
 │   │   ├── database_handler.go        # Database/text-to-SQL endpoints
 │   │   ├── ragflow_handler.go         # RAGFlow management endpoints
 │   │   ├── campaign_handler.go        # Campaign batch endpoints
-│   │   ├── sip_handler.go             # SIP routes + Twilio webhooks
-│   │   └── template_handler.go        # Template listing
+│   │   ├── sip_handler.go             # Twilio voice/status/DTMF/media webhooks
+│   │   ├── sip_route_handler.go       # SIP route CRUD
+│   │   └── internal_handler.go        # Internal provisioning + DB context
 │   ├── service/
 │   │   ├── agent_service.go           # Agent lifecycle
 │   │   ├── graph_engine.go            # Core graph execution engine
 │   │   ├── session_manager.go         # Session state (Redis + Postgres)
-│   │   ├── pipeline.go                # Node pipeline orchestration
+│   │   ├── pipeline.go                # Sentence splitter with clause-level chunking
 │   │   ├── node_llm.go                # LLM streaming + tool calls
-│   │   ├── node_tts.go                # TTS streaming
+│   │   ├── node_tts.go                # TTS streaming with barge-in
 │   │   ├── node_tools.go              # Tool execution (MCP, functions)
 │   │   ├── node_enrichment.go         # RAGFlow, DB, variable enrichment
 │   │   ├── node_output.go             # Output node handling
-│   │   ├── graph_utils.go             # Graph compilation utilities
-│   │   ├── credential_service.go      # Credential encryption/CRUD
+│   │   ├── graph_utils.go             # Graph compilation, topological sort, trace helpers
+│   │   ├── credential_service.go      # Credential encryption/CRUD (AES-256-GCM)
 │   │   ├── database_service.go        # Text-to-SQL, query execution
 │   │   ├── campaign_service.go        # Batch campaign execution
 │   │   ├── sip_service.go             # SIP route management
-│   │   └── ragflow_management_service.go
+│   │   ├── ragflow_management_service.go  # RAGFlow dataset/chat management
+│   │   ├── ragflow_provisioning_service.go # RAGFlow user auto-provisioning
+│   │   ├── backpressure.go            # Audio backpressure control
+│   │   └── interfaces.go             # Service interface definitions
+│   ├── consumer/
+│   │   └── lifecycle_producer.go      # Kafka lifecycle event producer
 │   ├── provider/
+│   │   ├── provider.go                # STT/LLM/TTS/Telephony interfaces
 │   │   ├── factory.go                 # Provider construction from credentials
-│   │   ├── openai_llm.go             # OpenAI LLM provider
-│   │   ├── vertex_claude_llm.go      # Vertex AI Claude provider
-│   │   ├── openai_stt.go             # Whisper STT provider
-│   │   ├── openai_tts.go             # OpenAI TTS provider
-│   │   ├── piper_tts.go              # Piper TTS provider
-│   │   └── twilio_telephony.go       # Twilio telephony provider
+│   │   ├── llm_openai.go             # OpenAI-compatible LLM provider
+│   │   ├── llm_vertex_claude.go      # Vertex AI Claude provider
+│   │   ├── stt_openai.go             # Whisper STT provider
+│   │   ├── stt_google.go             # Google Cloud Speech STT
+│   │   ├── tts_openai.go             # OpenAI TTS provider
+│   │   ├── tts_piper.go              # Piper local TTS provider
+│   │   ├── telephony.go              # Telephony interfaces + types
+│   │   ├── telephony_twilio.go       # Twilio telephony provider
+│   │   └── telephony_asterisk.go     # Asterisk ARI telephony provider
 │   ├── integration/
-│   │   ├── mcp_client.go             # MCP JSON-RPC client + connection pool
+│   │   ├── mcp_client.go             # MCP JSON-RPC client
+│   │   ├── mcp_pool.go               # MCP connection pool
+│   │   ├── transport_stdio.go        # MCP stdio transport
+│   │   ├── transport_http.go         # MCP HTTP transport
+│   │   ├── transport_sse.go          # MCP SSE transport
 │   │   ├── ragflow_client.go         # RAGFlow API client
+│   │   ├── ragflow_types.go          # RAGFlow request/response types
+│   │   ├── reranker_client.go        # TEI reranker client
 │   │   └── database_client.go        # External DB query client
-│   └── repository/                    # PostgreSQL repositories
+│   └── repository/                    # PostgreSQL + MySQL repositories
+│       ├── repository.go             # Repository interfaces
+│       ├── agent_repo.go             # Agents + versions
+│       ├── version_repo.go           # Agent versions
+│       ├── session_repo.go           # Sessions + turns
+│       ├── credential_repo.go        # Encrypted credentials
+│       ├── template_repo.go          # Agent templates
+│       ├── sip_route_repo.go         # SIP routes
+│       ├── database_query_repo.go    # Saved queries
+│       ├── query_history_repo.go     # Query history
+│       ├── feedback_repo.go          # User feedback
+│       └── ragflow_user_repo.go      # RAGFlow user provisioning (MySQL)
 └── Dockerfile
 ```

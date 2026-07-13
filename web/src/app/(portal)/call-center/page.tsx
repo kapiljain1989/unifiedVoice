@@ -1,14 +1,17 @@
 "use client";
 
 import { useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { useSearchParams, redirect } from "next/navigation";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { ConsoleTab } from "@/components/call-center/console-tab";
 import { SupervisorTab } from "@/components/call-center/supervisor-tab";
 import { CallsTab } from "@/components/call-center/calls-tab";
 
+const gatewayEnabled = process.env.NEXT_PUBLIC_VOICE_GATEWAY_ENABLED !== "false";
+
 export default function CallCenterPage() {
+  if (!gatewayEnabled) redirect("/dashboard");
   const searchParams = useSearchParams();
   const initialTab = searchParams.get("tab") || "console";
   const [tab, setTab] = useState(initialTab);

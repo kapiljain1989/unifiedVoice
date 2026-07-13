@@ -1,5 +1,6 @@
 server:
   port: 8091
+  grpc_port: 9091
 
 obs:
   service_name: streaming-stt
@@ -18,9 +19,9 @@ auth:
   jwt_public_key_path: .keys/jwt-public.pem
 
 provider:
-  type: whisper
-  base_url: http://localhost:8000
-  model: Systran/faster-whisper-base
+  type: indic-conformer
+  base_url: http://localhost:8200
+  model: indic-conformer-600m-multilingual
 
 max_concurrent_streams: 10
 max_session_duration_seconds: 3600

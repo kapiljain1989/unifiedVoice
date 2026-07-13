@@ -381,6 +381,14 @@ const (
 	CredStatusExpired CredentialStatus = "expired"
 )
 
+// CredentialScope distinguishes platform-managed vs tenant-owned credentials.
+type CredentialScope string
+
+const (
+	CredScopePlatform CredentialScope = "platform"
+	CredScopeTenant   CredentialScope = "tenant"
+)
+
 // AgentCredential stores sensitive authentication data for external services.
 // The EncryptedData field is never exposed in JSON responses.
 //
@@ -412,6 +420,8 @@ type AgentCredential struct {
 	EncryptedData []byte `json:"-" db:"encrypted_data"`
 	// ConnectionConfig contains optional connection parameters (timeouts, retries, etc.).
 	ConnectionConfig ConnectionConfig `json:"connection_config" db:"connection_config"`
+	// Scope is "platform" (super_admin managed, shared) or "tenant" (owner managed, private).
+	Scope CredentialScope `json:"scope" db:"scope"`
 	// Status indicates whether the credential is usable.
 	Status CredentialStatus `json:"status" db:"status"`
 	// LastVerifiedAt is when the credential was last tested (nil if never verified).
@@ -441,6 +451,43 @@ type DecryptedCredential struct {
 	BaseURL string `json:"base_url"`
 	// Extra contains additional configuration key-value pairs.
 	Extra map[string]string `json:"extra,omitempty"`
+}
+
+// TenantSetting maps a purpose (e.g. "voice", "text-to-sql") to a credential + model.
+type TenantSetting struct {
+	TenantID     string    `json:"tenant_id" db:"tenant_id"`
+	Purpose      string    `json:"purpose" db:"purpose"`
+	CredentialID string    `json:"credential_id" db:"credential_id"`
+	Model        string    `json:"model" db:"model"`
+	CreatedAt    time.Time `json:"created_at" db:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at" db:"updated_at"`
+}
+
+// LLMUsageRecord tracks a single LLM request for billing and analytics.
+type LLMUsageRecord struct {
+	TenantID         string `json:"tenant_id" db:"tenant_id"`
+	CredentialID     string `json:"credential_id" db:"credential_id"`
+	Scope            string `json:"scope" db:"scope"`
+	Purpose          string `json:"purpose" db:"purpose"`
+	Provider         string `json:"provider" db:"provider"`
+	Model            string `json:"model" db:"model"`
+	PromptTokens     int    `json:"prompt_tokens" db:"prompt_tokens"`
+	CompletionTokens int    `json:"completion_tokens" db:"completion_tokens"`
+	TotalTokens      int    `json:"total_tokens" db:"total_tokens"`
+	LatencyMs        int    `json:"latency_ms" db:"latency_ms"`
+	Status           string `json:"status" db:"status"`
+}
+
+// LLMUsageSummary aggregates usage stats for a time period.
+type LLMUsageSummary struct {
+	Purpose          string `json:"purpose" db:"purpose"`
+	Provider         string `json:"provider" db:"provider"`
+	Model            string `json:"model" db:"model"`
+	Scope            string `json:"scope" db:"scope"`
+	RequestCount     int    `json:"request_count" db:"request_count"`
+	TotalTokens      int    `json:"total_tokens" db:"total_tokens"`
+	PromptTokens     int    `json:"prompt_tokens" db:"prompt_tokens"`
+	CompletionTokens int    `json:"completion_tokens" db:"completion_tokens"`
 }
 
 // ConnectionConfig specifies optional parameters for connecting to external services.

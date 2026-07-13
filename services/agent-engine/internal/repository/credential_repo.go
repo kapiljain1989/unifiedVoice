@@ -13,22 +13,30 @@ import (
 
 const createCredentialSQL = `
 	INSERT INTO agent_credentials (credential_id, tenant_id, name, credential_type,
-	    provider, encrypted_data, connection_config, status, created_by)
-	VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`
+	    provider, encrypted_data, connection_config, status, scope, created_by)
+	VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`
 
 const getCredentialSQL = `
 	SELECT credential_id, tenant_id, name, credential_type, provider,
-	       encrypted_data, connection_config, status, last_verified_at,
+	       encrypted_data, connection_config, status, scope, last_verified_at,
 	       created_by, created_at, updated_at
 	FROM agent_credentials
 	WHERE credential_id = $1 AND tenant_id = $2`
 
 const listCredentialsByTenantSQL = `
 	SELECT credential_id, tenant_id, name, credential_type, provider,
-	       encrypted_data, connection_config, status, last_verified_at,
+	       encrypted_data, connection_config, status, scope, last_verified_at,
 	       created_by, created_at, updated_at
 	FROM agent_credentials
 	WHERE tenant_id = $1
+	ORDER BY created_at DESC`
+
+const listPlatformCredentialsSQL = `
+	SELECT credential_id, tenant_id, name, credential_type, provider,
+	       encrypted_data, connection_config, status, scope, last_verified_at,
+	       created_by, created_at, updated_at
+	FROM agent_credentials
+	WHERE scope = 'platform'
 	ORDER BY created_at DESC`
 
 const updateCredentialSQL = `
@@ -67,9 +75,13 @@ func (r *PostgresCredentialRepo) Create(ctx context.Context, cred *domain.AgentC
 		return fmt.Errorf("marshaling connection_config: %w", err)
 	}
 
+	scope := cred.Scope
+	if scope == "" {
+		scope = "tenant"
+	}
 	_, err = r.pool.Exec(ctx, createCredentialSQL,
 		cred.CredentialID, cred.TenantID, cred.Name, cred.CredentialType,
-		cred.Provider, cred.EncryptedData, connConfigJSON, cred.Status, cred.CreatedBy,
+		cred.Provider, cred.EncryptedData, connConfigJSON, cred.Status, scope, cred.CreatedBy,
 	)
 	if err != nil {
 		return fmt.Errorf("inserting credential: %w", err)
@@ -86,7 +98,7 @@ func (r *PostgresCredentialRepo) GetByID(ctx context.Context, tenantID, credenti
 
 	err := r.pool.QueryRow(ctx, getCredentialSQL, credentialID, tenantID).Scan(
 		&c.CredentialID, &c.TenantID, &c.Name, &c.CredentialType, &c.Provider,
-		&c.EncryptedData, &connConfigJSON, &c.Status, &c.LastVerifiedAt,
+		&c.EncryptedData, &connConfigJSON, &c.Status, &c.Scope, &c.LastVerifiedAt,
 		&c.CreatedBy, &c.CreatedAt, &c.UpdatedAt,
 	)
 	if err != nil {
@@ -119,7 +131,7 @@ func (r *PostgresCredentialRepo) ListByTenant(ctx context.Context, tenantID stri
 
 		if err := rows.Scan(
 			&c.CredentialID, &c.TenantID, &c.Name, &c.CredentialType, &c.Provider,
-			&c.EncryptedData, &connConfigJSON, &c.Status, &c.LastVerifiedAt,
+			&c.EncryptedData, &connConfigJSON, &c.Status, &c.Scope, &c.LastVerifiedAt,
 			&c.CreatedBy, &c.CreatedAt, &c.UpdatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scanning credential: %w", err)
@@ -153,6 +165,37 @@ func (r *PostgresCredentialRepo) Update(ctx context.Context, cred *domain.AgentC
 		return fmt.Errorf("updating credential: %w", err)
 	}
 	return nil
+}
+
+// ListPlatform retrieves all platform-scoped credentials.
+func (r *PostgresCredentialRepo) ListPlatform(ctx context.Context) ([]domain.AgentCredential, error) {
+	rows, err := r.pool.Query(ctx, listPlatformCredentialsSQL)
+	if err != nil {
+		return nil, fmt.Errorf("listing platform credentials: %w", err)
+	}
+	defer rows.Close()
+
+	var credentials []domain.AgentCredential
+	for rows.Next() {
+		var c domain.AgentCredential
+		var connConfigJSON []byte
+
+		if err := rows.Scan(
+			&c.CredentialID, &c.TenantID, &c.Name, &c.CredentialType, &c.Provider,
+			&c.EncryptedData, &connConfigJSON, &c.Status, &c.Scope, &c.LastVerifiedAt,
+			&c.CreatedBy, &c.CreatedAt, &c.UpdatedAt,
+		); err != nil {
+			return nil, fmt.Errorf("scanning platform credential: %w", err)
+		}
+
+		if err := json.Unmarshal(connConfigJSON, &c.ConnectionConfig); err != nil {
+			return nil, fmt.Errorf("unmarshaling connection_config: %w", err)
+		}
+
+		credentials = append(credentials, c)
+	}
+
+	return credentials, nil
 }
 
 // Delete removes a credential from a tenant's scope by CredentialID and TenantID.

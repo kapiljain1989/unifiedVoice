@@ -132,6 +132,15 @@ UnifiedVoice is an enterprise-grade, event-driven voice AI platform. It processe
 | 18 | storage-svc | 9050 | gRPC | — | — | MinIO file operations (upload, download, presign) |
 | 19 | voice-gateway | 8080+5060 | HTTP+SIP | unifiedvoice_voice_gateway | — | SIP B2BUA, FreeSWITCH ESL, VAD, audio routing |
 
+**Optional Indic Model Servers** (not counted in the 19 Go services — these are Python FastAPI inference servers):
+
+| Service | Port | Model | Languages | Enabled By |
+|---------|------|-------|-----------|-----------|
+| indic-stt | 8200 | AI4Bharat indic-conformer-600m-multilingual | 22 Indian languages | `infra.indicSTT.enabled` |
+| indic-tts | 8201 | AI4Bharat FastPitch + HiFi-GAN | hi, bn, ta, te, kn, ml, mr, gu, pa | `infra.indicTTS.enabled` |
+
+When enabled, these become the default providers for streaming-stt, stt-engine, and tts services. Both support ONNX Runtime acceleration and GPU (CUDA) with auto-detection.
+
 ### 3.2 Internal Service Structure
 
 Every Go service follows this layout:
@@ -287,8 +296,8 @@ The agent-engine is the most complex service (~400 lines main.go, 1199-line grap
 - Anthropic API (direct)
 - OpenAI (GPT-4o)
 
-**STT Providers:** Whisper (local faster-whisper or OpenAI API)
-**TTS Providers:** Piper (local, open-source) or OpenAI
+**STT Providers:** Whisper (local faster-whisper or OpenAI API), AI4Bharat Indic Conformer (optional, 22 Indian languages)
+**TTS Providers:** Piper (local, open-source), OpenAI, or AI4Bharat Indic TTS (optional, 9 Indian languages)
 
 ### 5.2 RAG Pipeline
 
@@ -493,6 +502,8 @@ deployments/k8s/
     diarization-worker.yaml   # Pyannote speaker diarization
     whisper.yaml              # faster-whisper STT
     piper.yaml                # Piper TTS
+    indic-stt.yaml            # AI4Bharat Indic Conformer STT (optional)
+    indic-tts.yaml            # AI4Bharat Indic TTS (optional)
     otel-collector.yaml       # OpenTelemetry collector
     prometheus.yaml           # Metrics
     grafana.yaml              # Dashboards

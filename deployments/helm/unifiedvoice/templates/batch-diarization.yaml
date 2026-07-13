@@ -1,0 +1,96 @@
+{{- if .Values.batch.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: diarization
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{ include "unifiedvoice.labels" . | nindent 4 }}
+    app: diarization
+spec:
+  replicas: {{ .Values.batch.diarization.replicas }}
+  selector:
+    matchLabels:
+      {{ include "unifiedvoice.selectorLabels" . | nindent 6 }}
+      app: diarization
+  template:
+    metadata:
+      labels:
+        {{ include "unifiedvoice.labels" . | nindent 8 }}
+        app: diarization
+    spec:
+      serviceAccountName: unifiedvoice
+      containers:
+      - name: diarization
+        image: {{ .Values.global.imageRegistry }}/diarization:latest
+        imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+        ports:
+        - containerPort: 8088
+          name: http
+        env:
+        - name: DIARIZATION_CONFIG_PATH
+          value: /etc/config/config.yaml
+        - name: DIARIZATION_MIGRATIONS_PATH
+          value: /migrations/diarization
+        - name: STORAGE_GRPC_ADDR
+          value: storage-svc:9050
+        volumeMounts:
+        - name: config
+          mountPath: /etc/config
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 65534
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+              - ALL
+        resources:
+          requests:
+            memory: "128Mi"
+            cpu: "100m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: 8088
+          initialDelaySeconds: 10
+          periodSeconds: 10
+      initContainers:
+      - name: wait-postgres
+        image: postgres:16-alpine
+        command:
+        - sh
+        - -c
+        - until pg_isready -h postgres -U {{ .Values.infra.postgres.user }}; do sleep 2; done
+      - name: wait-kafka
+        image: busybox:1.36
+        command:
+        - sh
+        - -c
+        - until nc -z kafka-0.kafka.{{ .Values.global.namespace }}.svc.cluster.local 9092; do sleep 2; done
+      volumes:
+      - name: config
+        configMap:
+          name: diarization-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: diarization
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    {{ include "unifiedvoice.labels" . | nindent 4 }}
+    app: diarization
+spec:
+  selector:
+    {{ include "unifiedvoice.selectorLabels" . | nindent 4 }}
+    app: diarization
+  type: ClusterIP
+  ports:
+  - port: 8088
+    targetPort: 8088
+    name: http
+{{- end }}

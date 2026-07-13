@@ -1,0 +1,29 @@
+global:
+  imagePullPolicy: IfNotPresent
+
+infra:
+  postgres:
+    enabled: false
+  redis:
+    enabled: false
+  kafka:
+    enabled: true
+  elasticsearch:
+    enabled: true
+  mysql:
+    enabled: true
+  ragflow:
+    enabled: true
+
+batch:
+  enabled: true
+
+featureFlags:
+  batchSttEnabled: true
+  batchDiarizationEnabled: true
+
+hpa:
+  enabled: true
+
+pdb:
+  enabled: true

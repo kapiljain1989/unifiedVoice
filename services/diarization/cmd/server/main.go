@@ -14,6 +14,7 @@ import (
 
 	pkgconfig "github.com/unifiedvoice/pkg/config"
 	"github.com/unifiedvoice/pkg/database"
+	"github.com/unifiedvoice/pkg/featureflag"
 	"github.com/unifiedvoice/pkg/grpcutil"
 	"github.com/unifiedvoice/pkg/health"
 	"github.com/unifiedvoice/pkg/httputil"
@@ -28,16 +29,18 @@ type Config struct {
 	Server struct {
 		Port int `mapstructure:"port"`
 	} `mapstructure:"server"`
-	Obs      observability.Config `mapstructure:"obs"`
-	Database database.Config      `mapstructure:"database"`
-	Kafka    consumer.Config      `mapstructure:"kafka"`
-	Storage  struct {
+	Obs          observability.Config `mapstructure:"obs"`
+	Database     database.Config      `mapstructure:"database"`
+	CredentialDB database.Config      `mapstructure:"credential_db"`
+	Kafka        consumer.Config      `mapstructure:"kafka"`
+	Storage      struct {
 		GRPCAddr string `mapstructure:"grpc_addr"`
 	} `mapstructure:"storage"`
 	Provider struct {
 		Type    string `mapstructure:"type"`
 		BaseURL string `mapstructure:"base_url"`
 	} `mapstructure:"provider"`
+	FeatureFlag featureflag.Config `mapstructure:"feature_flag"`
 }
 
 func main() {
@@ -108,15 +111,39 @@ func main() {
 		logger.Info("using stub diarization provider")
 	}
 
-	diarizationSvc := service.NewDiarizationService(provider, repo, storage)
+	var diarizationSvc *service.DiarizationServiceImpl
+	if cfg.CredentialDB.Host != "" {
+		credPool, credErr := database.NewPool(ctx, cfg.CredentialDB)
+		if credErr != nil {
+			logger.Warn("credential DB not available, using static provider config", zap.Error(credErr))
+			diarizationSvc = service.NewDiarizationService(provider, repo, storage)
+		} else {
+			defer credPool.Close()
+			var encKey []byte
+			if encKeyPath := os.Getenv("ENCRYPTION_KEY_PATH"); encKeyPath != "" {
+				encKey, _ = os.ReadFile(encKeyPath)
+			}
+			if len(encKey) >= 32 {
+				credResolver := service.NewCredentialResolver(credPool, encKey[:32], logger)
+				diarizationSvc = service.NewDiarizationServiceWithCredentials(provider, repo, storage, credResolver)
+				logger.Info("credential resolver initialized for dynamic diarization provider routing")
+			} else {
+				diarizationSvc = service.NewDiarizationService(provider, repo, storage)
+			}
+		}
+	} else {
+		diarizationSvc = service.NewDiarizationService(provider, repo, storage)
+	}
 
-	cons := consumer.New(cfg.Kafka, diarizationSvc)
+	flagClient := featureflag.NewClient(cfg.FeatureFlag, logger)
+	manager := featureflag.NewConsumerManager(flagClient, func() featureflag.ManagedConsumer {
+		return consumer.New(cfg.Kafka, diarizationSvc)
+	}, logger)
 	go func() {
-		if err := cons.Run(ctx); err != nil {
-			logger.Error("consumer error", zap.Error(err))
+		if err := manager.Start(ctx); err != nil {
+			logger.Error("consumer manager error", zap.Error(err))
 		}
 	}()
-	defer cons.Close()
 
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
@@ -127,7 +154,10 @@ func main() {
 	observability.RegisterMetricsHandler(router)
 
 	healthRegistry := health.NewRegistry()
-	healthRegistry.Register(health.KafkaChecker(cfg.Kafka.Brokers))
+	if !cfg.Kafka.Disabled {
+		healthRegistry.Register(health.KafkaChecker(cfg.Kafka.Brokers))
+	}
+	healthRegistry.Register(featureflag.ConsumerManagerChecker(manager, flagClient))
 	health.GinHandler(router, healthRegistry)
 
 	srv := &http.Server{

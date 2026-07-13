@@ -1,0 +1,131 @@
+global:
+  namespace: unifiedvoice
+  imageRegistry: unifiedvoice
+  imagePullPolicy: Never
+
+infra:
+  postgres:
+    enabled: true
+    replicas: 1
+    storage: 1Gi
+    user: unifiedvoice
+    password: dev_password
+  redis:
+    enabled: true
+  minio:
+    enabled: true
+  kafka:
+    enabled: false
+    replicas: 1
+    storage: 1Gi
+  elasticsearch:
+    enabled: true
+  mysql:
+    enabled: true
+  ragflow:
+    enabled: true
+  whisper:
+    enabled: false
+  piper:
+    enabled: true
+  teiEmbedding:
+    enabled: true
+  teiReranker:
+    enabled: false
+  diarizationWorker:
+    enabled: false
+  otelCollector:
+    enabled: false
+  prometheus:
+    enabled: false
+  grafana:
+    enabled: false
+  indicSTT:
+    enabled: false
+    device: auto
+    useOnnx: "true"
+    gpu: false
+    resources:
+      requests:
+        memory: "2Gi"
+        cpu: "1"
+      limits:
+        memory: "6Gi"
+        cpu: "4"
+  indicTTS:
+    enabled: false
+    device: auto
+    useOnnx: "true"
+    gpu: false
+    resources:
+      requests:
+        memory: "1Gi"
+        cpu: "500m"
+      limits:
+        memory: "4Gi"
+        cpu: "2"
+
+core:
+  auth:
+    replicas: 1
+  admin:
+    replicas: 1
+  storage:
+    replicas: 1
+  transcript:
+    replicas: 1
+  notification:
+    replicas: 1
+  billing:
+    replicas: 1
+  analytics:
+    replicas: 1
+  llmGateway:
+    replicas: 1
+
+streaming:
+  stt:
+    replicas: 1
+  tts:
+    replicas: 1
+  agentEngine:
+    replicas: 1
+  voiceGateway:
+    replicas: 1
+
+batch:
+  enabled: false
+  ingestion:
+    replicas: 1
+  orchestrator:
+    replicas: 1
+  sttEngine:
+    replicas: 1
+  diarization:
+    replicas: 1
+  preprocessing:
+    replicas: 1
+  langdetect:
+    replicas: 1
+  translation:
+    replicas: 1
+  llmEnrichment:
+    replicas: 1
+
+web:
+  enabled: true
+  replicas: 1
+
+featureFlags:
+  batchSttEnabled: false
+  batchDiarizationEnabled: false
+
+gateway:
+  enabled: true
+  className: nginx
+
+hpa:
+  enabled: false
+
+pdb:
+  enabled: false

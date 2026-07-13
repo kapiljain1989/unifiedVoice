@@ -108,7 +108,6 @@ export interface SIPTrunk {
 
 export interface DIDRoute {
   id: string;
-  did_number: string;
   did_pattern: string;
   match_type: string;
   trunk_id: string;

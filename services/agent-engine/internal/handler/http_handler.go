@@ -25,20 +25,17 @@ import (
 type HTTPHandler struct {
 	agentSvc     service.AgentService
 	credSvc      service.CredentialService
+	settingsRepo repository.SettingsRepo
 	sessionRepo  repository.SessionRepo
 	templateRepo repository.TemplateRepo
 	feedbackRepo repository.FeedbackRepo
 }
 
 // NewHTTPHandler creates the main HTTP handler.
-//
-// Example (from cmd/server/main.go):
-//
-//	httpHandler := handler.NewHTTPHandler(agentSvc, credSvc, sessionRepo, templateRepo)
-//	httpHandler.RegisterRoutes(router, jwtValidator)
 func NewHTTPHandler(
 	agentSvc service.AgentService,
 	credSvc service.CredentialService,
+	settingsRepo repository.SettingsRepo,
 	sessionRepo repository.SessionRepo,
 	templateRepo repository.TemplateRepo,
 	feedbackRepo repository.FeedbackRepo,
@@ -46,6 +43,7 @@ func NewHTTPHandler(
 	return &HTTPHandler{
 		agentSvc:     agentSvc,
 		credSvc:      credSvc,
+		settingsRepo: settingsRepo,
 		sessionRepo:  sessionRepo,
 		templateRepo: templateRepo,
 		feedbackRepo: feedbackRepo,
@@ -120,14 +118,40 @@ func (h *HTTPHandler) RegisterRoutes(r *gin.Engine, validator auth.TokenValidato
 		v1.GET("/sessions/:session_id/turns", h.GetSessionTurns)
 		v1.POST("/sessions/:session_id/feedback", h.SubmitFeedback)
 
-		v1.POST("/credentials", h.CreateCredential)
 		v1.GET("/credentials", h.ListCredentials)
 		v1.GET("/credentials/:credential_id", h.GetCredential)
-		v1.PUT("/credentials/:credential_id", h.UpdateCredential)
-		v1.DELETE("/credentials/:credential_id", h.DeleteCredential)
 		v1.POST("/credentials/:credential_id/test", h.TestConnection)
 
+		v1.GET("/settings/llm", h.ListLLMSettings)
+		v1.GET("/settings/stt", h.ListSTTSettings)
+		v1.GET("/settings/tts", h.ListTTSSettings)
+		v1.GET("/settings/diarization", h.ListDiarizationSettings)
+
+		v1.GET("/llm/providers", h.ListLLMProviders)
+		v1.GET("/stt/providers", h.ListSTTProviders)
+		v1.GET("/tts/providers", h.ListTTSProviders)
+		v1.GET("/diarization/providers", h.ListDiarizationProviders)
+
 		v1.GET("/templates", h.ListTemplates)
+	}
+
+	ownerOnly := v1.Group("", auth.RequireRole("owner", "super_admin"))
+	{
+		ownerOnly.POST("/credentials", h.CreateCredential)
+		ownerOnly.PUT("/credentials/:credential_id", h.UpdateCredential)
+		ownerOnly.DELETE("/credentials/:credential_id", h.DeleteCredential)
+
+		ownerOnly.PUT("/settings/llm/:purpose", h.SetLLMSetting)
+		ownerOnly.DELETE("/settings/llm/:purpose", h.DeleteLLMSetting)
+
+		ownerOnly.PUT("/settings/stt/:purpose", h.SetSTTSetting)
+		ownerOnly.DELETE("/settings/stt/:purpose", h.DeleteSTTSetting)
+
+		ownerOnly.PUT("/settings/tts/:purpose", h.SetTTSSetting)
+		ownerOnly.DELETE("/settings/tts/:purpose", h.DeleteTTSSetting)
+
+		ownerOnly.PUT("/settings/diarization/:purpose", h.SetDiarizationSetting)
+		ownerOnly.DELETE("/settings/diarization/:purpose", h.DeleteDiarizationSetting)
 	}
 }
 
@@ -1056,4 +1080,337 @@ func (h *HTTPHandler) ListTemplates(c *gin.Context) {
 		templates = []domain.AgentTemplate{}
 	}
 	httputil.OK(c, templates)
+}
+
+// --- LLM Settings ---
+
+// ListLLMSettings returns the tenant's purpose→credential mappings.
+//
+//	GET /v1/settings/llm
+func (h *HTTPHandler) ListLLMSettings(c *gin.Context) {
+	uc, ok := auth.FromGinContext(c)
+	if !ok {
+		httputil.Error(c, apperrors.Unauthorized("authentication required"))
+		return
+	}
+
+	settings, err := h.settingsRepo.ListByTenant(c.Request.Context(), uc.TenantID)
+	if err != nil {
+		httputil.Error(c, apperrors.Wrap(err, "listing LLM settings"))
+		return
+	}
+
+	if settings == nil {
+		settings = []domain.TenantSetting{}
+	}
+	httputil.OK(c, settings)
+}
+
+// SetLLMSetting maps a purpose to a credential + model.
+//
+//	PUT /v1/settings/llm/:purpose
+func (h *HTTPHandler) SetLLMSetting(c *gin.Context) {
+	uc, ok := auth.FromGinContext(c)
+	if !ok {
+		httputil.Error(c, apperrors.Unauthorized("authentication required"))
+		return
+	}
+
+	purpose := c.Param("purpose")
+	var req struct {
+		CredentialID string `json:"credential_id" binding:"required"`
+		Model        string `json:"model"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		httputil.Error(c, apperrors.InvalidInput("invalid request body"))
+		return
+	}
+
+	cred, err := h.credSvc.Get(c.Request.Context(), uc.TenantID, req.CredentialID)
+	if err != nil {
+		httputil.Error(c, apperrors.Wrap(err, "verifying credential"))
+		return
+	}
+	if cred == nil {
+		httputil.Error(c, apperrors.NotFound("Credential", req.CredentialID))
+		return
+	}
+
+	setting := &domain.TenantSetting{
+		TenantID:     uc.TenantID,
+		Purpose:      purpose,
+		CredentialID: req.CredentialID,
+		Model:        req.Model,
+	}
+	if err := h.settingsRepo.Upsert(c.Request.Context(), setting); err != nil {
+		httputil.Error(c, apperrors.Wrap(err, "saving LLM setting"))
+		return
+	}
+
+	httputil.OK(c, setting)
+}
+
+// DeleteLLMSetting removes a purpose mapping.
+//
+//	DELETE /v1/settings/llm/:purpose
+func (h *HTTPHandler) DeleteLLMSetting(c *gin.Context) {
+	uc, ok := auth.FromGinContext(c)
+	if !ok {
+		httputil.Error(c, apperrors.Unauthorized("authentication required"))
+		return
+	}
+
+	purpose := c.Param("purpose")
+	if err := h.settingsRepo.Delete(c.Request.Context(), uc.TenantID, purpose); err != nil {
+		httputil.Error(c, apperrors.Wrap(err, "deleting LLM setting"))
+		return
+	}
+
+	httputil.OK(c, gin.H{"deleted": true})
+}
+
+type llmProviderInfo struct {
+	Name        string   `json:"name"`
+	Label       string   `json:"label"`
+	BaseURL     string   `json:"base_url"`
+	RequiresKey bool     `json:"requires_key"`
+	Models      []string `json:"example_models"`
+}
+
+// ListLLMProviders returns the well-known LLM providers.
+//
+//	GET /v1/llm/providers
+func (h *HTTPHandler) ListLLMProviders(c *gin.Context) {
+	_, ok := auth.FromGinContext(c)
+	if !ok {
+		httputil.Error(c, apperrors.Unauthorized("authentication required"))
+		return
+	}
+
+	providers := []llmProviderInfo{
+		{Name: "openai", Label: "OpenAI", BaseURL: "https://api.openai.com", RequiresKey: true, Models: []string{"gpt-4o", "gpt-4o-mini", "gpt-4-turbo", "o3-mini"}},
+		{Name: "anthropic", Label: "Anthropic", BaseURL: "https://api.anthropic.com", RequiresKey: true, Models: []string{"claude-sonnet-4-5", "claude-haiku-4-5"}},
+		{Name: "groq", Label: "Groq", BaseURL: "https://api.groq.com/openai", RequiresKey: true, Models: []string{"llama-3.3-70b-versatile", "mixtral-8x7b-32768"}},
+		{Name: "mistral", Label: "Mistral AI", BaseURL: "https://api.mistral.ai", RequiresKey: true, Models: []string{"mistral-large-latest", "mistral-small-latest"}},
+		{Name: "deepseek", Label: "DeepSeek", BaseURL: "https://api.deepseek.com", RequiresKey: true, Models: []string{"deepseek-chat", "deepseek-reasoner"}},
+		{Name: "together-ai", Label: "Together AI", BaseURL: "https://api.together.xyz", RequiresKey: true, Models: []string{"meta-llama/Llama-3-70b-chat-hf"}},
+		{Name: "fireworks", Label: "Fireworks AI", BaseURL: "https://api.fireworks.ai/inference", RequiresKey: true, Models: []string{"accounts/fireworks/models/llama-v3p1-70b-instruct"}},
+		{Name: "openrouter", Label: "OpenRouter", BaseURL: "https://openrouter.ai/api", RequiresKey: true, Models: []string{"openai/gpt-4o", "anthropic/claude-sonnet-4-5"}},
+		{Name: "perplexity", Label: "Perplexity", BaseURL: "https://api.perplexity.ai", RequiresKey: true, Models: []string{"sonar-pro", "sonar"}},
+		{Name: "cohere", Label: "Cohere", BaseURL: "https://api.cohere.com/compatibility", RequiresKey: true, Models: []string{"command-r-plus", "command-r"}},
+		{Name: "ollama", Label: "Ollama (Local)", BaseURL: "http://localhost:11434", RequiresKey: false, Models: []string{"llama3", "mistral", "codellama"}},
+		{Name: "vllm", Label: "vLLM (Local)", BaseURL: "http://localhost:8000", RequiresKey: false, Models: []string{"meta-llama/Llama-3-8b-chat-hf"}},
+		{Name: "lmstudio", Label: "LM Studio (Local)", BaseURL: "http://localhost:1234", RequiresKey: false, Models: []string{"loaded-model"}},
+	}
+
+	httputil.OK(c, providers)
+}
+
+// --- STT Settings ---
+
+// ListSTTSettings returns STT-related purpose→credential mappings for the tenant.
+func (h *HTTPHandler) ListSTTSettings(c *gin.Context) {
+	h.listSettingsByPrefix(c, "stt")
+}
+
+// SetSTTSetting maps an STT purpose to a credential + model.
+func (h *HTTPHandler) SetSTTSetting(c *gin.Context) {
+	h.setSetting(c)
+}
+
+// DeleteSTTSetting removes an STT purpose mapping.
+func (h *HTTPHandler) DeleteSTTSetting(c *gin.Context) {
+	h.deleteSetting(c)
+}
+
+// ListSTTProviders returns the well-known STT providers.
+func (h *HTTPHandler) ListSTTProviders(c *gin.Context) {
+	_, ok := auth.FromGinContext(c)
+	if !ok {
+		httputil.Error(c, apperrors.Unauthorized("authentication required"))
+		return
+	}
+
+	providers := []providerInfo{
+		{Name: "deepgram", Label: "Deepgram", BaseURL: "https://api.deepgram.com", RequiresKey: true, Models: []string{"nova-2", "nova-2-general", "nova-2-meeting"}},
+		{Name: "google", Label: "Google Speech-to-Text", BaseURL: "https://speech.googleapis.com", RequiresKey: true, Models: []string{"latest_long", "latest_short", "chirp"}},
+		{Name: "azure", Label: "Azure Cognitive Services", BaseURL: "https://<region>.stt.speech.microsoft.com", RequiresKey: true, Models: []string{"en-US", "hi-IN"}},
+		{Name: "aws", Label: "AWS Transcribe", BaseURL: "https://transcribe.<region>.amazonaws.com", RequiresKey: true, Models: []string{"default"}},
+		{Name: "assemblyai", Label: "AssemblyAI", BaseURL: "https://api.assemblyai.com", RequiresKey: true, Models: []string{"best", "nano"}},
+		{Name: "sarvam", Label: "Sarvam AI", BaseURL: "https://api.sarvam.ai", RequiresKey: true, Models: []string{"saarika:v2"}},
+		{Name: "speechmatics", Label: "Speechmatics", BaseURL: "https://asr.api.speechmatics.com", RequiresKey: true, Models: []string{"enhanced", "standard"}},
+		{Name: "openai", Label: "OpenAI Whisper", BaseURL: "https://api.openai.com", RequiresKey: true, Models: []string{"whisper-1"}},
+		{Name: "whisper", Label: "Local Whisper", BaseURL: "http://whisper:8000", RequiresKey: false, Models: []string{"large-v3", "medium", "small"}},
+		{Name: "whispercpp", Label: "Whisper.cpp (Local)", BaseURL: "http://whispercpp:8080", RequiresKey: false, Models: []string{"ggml-large-v3"}},
+	}
+
+	httputil.OK(c, providers)
+}
+
+// --- TTS Settings ---
+
+// ListTTSSettings returns TTS-related purpose→credential mappings for the tenant.
+func (h *HTTPHandler) ListTTSSettings(c *gin.Context) {
+	h.listSettingsByPrefix(c, "tts")
+}
+
+// SetTTSSetting maps a TTS purpose to a credential + model.
+func (h *HTTPHandler) SetTTSSetting(c *gin.Context) {
+	h.setSetting(c)
+}
+
+// DeleteTTSSetting removes a TTS purpose mapping.
+func (h *HTTPHandler) DeleteTTSSetting(c *gin.Context) {
+	h.deleteSetting(c)
+}
+
+// ListTTSProviders returns the well-known TTS providers.
+func (h *HTTPHandler) ListTTSProviders(c *gin.Context) {
+	_, ok := auth.FromGinContext(c)
+	if !ok {
+		httputil.Error(c, apperrors.Unauthorized("authentication required"))
+		return
+	}
+
+	providers := []providerInfo{
+		{Name: "openai", Label: "OpenAI TTS", BaseURL: "https://api.openai.com", RequiresKey: true, Models: []string{"tts-1", "tts-1-hd"}},
+		{Name: "elevenlabs", Label: "ElevenLabs", BaseURL: "https://api.elevenlabs.io", RequiresKey: true, Models: []string{"eleven_multilingual_v2", "eleven_turbo_v2_5"}},
+		{Name: "deepgram", Label: "Deepgram Aura", BaseURL: "https://api.deepgram.com", RequiresKey: true, Models: []string{"aura-asteria-en", "aura-luna-en"}},
+		{Name: "google", Label: "Google Cloud TTS", BaseURL: "https://texttospeech.googleapis.com", RequiresKey: true, Models: []string{"en-US-Studio-O", "en-US-Neural2-A"}},
+		{Name: "aws-polly", Label: "AWS Polly", BaseURL: "https://polly.<region>.amazonaws.com", RequiresKey: true, Models: []string{"neural", "standard"}},
+		{Name: "huggingface", Label: "HuggingFace", BaseURL: "https://api-inference.huggingface.co", RequiresKey: true, Models: []string{"facebook/mms-tts-eng"}},
+		{Name: "piper", Label: "Piper (Local)", BaseURL: "http://piper:5000", RequiresKey: false, Models: []string{"en_US-lessac-medium", "en_US-amy-medium"}},
+	}
+
+	httputil.OK(c, providers)
+}
+
+// --- Diarization Settings ---
+
+// ListDiarizationSettings returns diarization purpose→credential mappings.
+func (h *HTTPHandler) ListDiarizationSettings(c *gin.Context) {
+	h.listSettingsByPrefix(c, "diarization")
+}
+
+// SetDiarizationSetting maps a diarization purpose to a credential.
+func (h *HTTPHandler) SetDiarizationSetting(c *gin.Context) {
+	h.setSetting(c)
+}
+
+// DeleteDiarizationSetting removes a diarization purpose mapping.
+func (h *HTTPHandler) DeleteDiarizationSetting(c *gin.Context) {
+	h.deleteSetting(c)
+}
+
+// ListDiarizationProviders returns the well-known diarization providers.
+func (h *HTTPHandler) ListDiarizationProviders(c *gin.Context) {
+	_, ok := auth.FromGinContext(c)
+	if !ok {
+		httputil.Error(c, apperrors.Unauthorized("authentication required"))
+		return
+	}
+
+	providers := []providerInfo{
+		{Name: "pyannote", Label: "Pyannote (Local)", BaseURL: "http://pyannote:8089", RequiresKey: false, Models: []string{"pyannote/speaker-diarization-3.1"}},
+		{Name: "deepgram", Label: "Deepgram", BaseURL: "https://api.deepgram.com", RequiresKey: true, Models: []string{"nova-2"}},
+		{Name: "google", Label: "Google Speech", BaseURL: "https://speech.googleapis.com", RequiresKey: true, Models: []string{"latest_long"}},
+		{Name: "azure", Label: "Azure Cognitive", BaseURL: "https://<region>.stt.speech.microsoft.com", RequiresKey: true, Models: []string{"conversation"}},
+		{Name: "aws", Label: "AWS Transcribe", BaseURL: "https://transcribe.<region>.amazonaws.com", RequiresKey: true, Models: []string{"default"}},
+		{Name: "assemblyai", Label: "AssemblyAI", BaseURL: "https://api.assemblyai.com", RequiresKey: true, Models: []string{"best"}},
+		{Name: "speechmatics", Label: "Speechmatics", BaseURL: "https://asr.api.speechmatics.com", RequiresKey: true, Models: []string{"enhanced"}},
+	}
+
+	httputil.OK(c, providers)
+}
+
+// --- Shared settings helpers ---
+
+type providerInfo struct {
+	Name        string   `json:"name"`
+	Label       string   `json:"label"`
+	BaseURL     string   `json:"base_url"`
+	RequiresKey bool     `json:"requires_key"`
+	Models      []string `json:"example_models"`
+}
+
+func (h *HTTPHandler) listSettingsByPrefix(c *gin.Context, prefix string) {
+	uc, ok := auth.FromGinContext(c)
+	if !ok {
+		httputil.Error(c, apperrors.Unauthorized("authentication required"))
+		return
+	}
+
+	all, err := h.settingsRepo.ListByTenant(c.Request.Context(), uc.TenantID)
+	if err != nil {
+		httputil.Error(c, apperrors.Wrap(err, "listing settings"))
+		return
+	}
+
+	var filtered []domain.TenantSetting
+	for _, s := range all {
+		if s.Purpose == prefix || len(s.Purpose) > len(prefix) && s.Purpose[:len(prefix)+1] == prefix+"-" {
+			filtered = append(filtered, s)
+		}
+	}
+	if filtered == nil {
+		filtered = []domain.TenantSetting{}
+	}
+	httputil.OK(c, filtered)
+}
+
+func (h *HTTPHandler) setSetting(c *gin.Context) {
+	uc, ok := auth.FromGinContext(c)
+	if !ok {
+		httputil.Error(c, apperrors.Unauthorized("authentication required"))
+		return
+	}
+
+	purpose := c.Param("purpose")
+	var req struct {
+		CredentialID string `json:"credential_id" binding:"required"`
+		Model        string `json:"model"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		httputil.Error(c, apperrors.InvalidInput("invalid request body"))
+		return
+	}
+
+	cred, err := h.credSvc.Get(c.Request.Context(), uc.TenantID, req.CredentialID)
+	if err != nil {
+		httputil.Error(c, apperrors.Wrap(err, "verifying credential"))
+		return
+	}
+	if cred == nil {
+		httputil.Error(c, apperrors.NotFound("Credential", req.CredentialID))
+		return
+	}
+
+	setting := &domain.TenantSetting{
+		TenantID:     uc.TenantID,
+		Purpose:      purpose,
+		CredentialID: req.CredentialID,
+		Model:        req.Model,
+	}
+	if err := h.settingsRepo.Upsert(c.Request.Context(), setting); err != nil {
+		httputil.Error(c, apperrors.Wrap(err, "saving setting"))
+		return
+	}
+
+	httputil.OK(c, setting)
+}
+
+func (h *HTTPHandler) deleteSetting(c *gin.Context) {
+	uc, ok := auth.FromGinContext(c)
+	if !ok {
+		httputil.Error(c, apperrors.Unauthorized("authentication required"))
+		return
+	}
+
+	purpose := c.Param("purpose")
+	if err := h.settingsRepo.Delete(c.Request.Context(), uc.TenantID, purpose); err != nil {
+		httputil.Error(c, apperrors.Wrap(err, "deleting setting"))
+		return
+	}
+
+	httputil.OK(c, gin.H{"deleted": true})
 }

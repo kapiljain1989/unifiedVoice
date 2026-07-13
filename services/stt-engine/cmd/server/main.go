@@ -13,6 +13,7 @@ import (
 	"go.uber.org/zap"
 
 	pkgconfig "github.com/unifiedvoice/pkg/config"
+	"github.com/unifiedvoice/pkg/featureflag"
 	"github.com/unifiedvoice/pkg/grpcutil"
 	"github.com/unifiedvoice/pkg/health"
 	"github.com/unifiedvoice/pkg/httputil"
@@ -30,8 +31,13 @@ type Config struct {
 	Storage struct {
 		GRPCAddr string `mapstructure:"grpc_addr"`
 	} `mapstructure:"storage"`
-	Kafka  consumer.Config      `mapstructure:"kafka"`
-	OpenAI service.OpenAIConfig `mapstructure:"openai"`
+	Kafka           consumer.Config              `mapstructure:"kafka"`
+	OpenAI          service.OpenAIConfig         `mapstructure:"openai"`
+	IndicConformer  service.IndicConformerConfig  `mapstructure:"indic_conformer"`
+	FeatureFlag     featureflag.Config            `mapstructure:"feature_flag"`
+	Provider struct {
+		Type string `mapstructure:"type"`
+	} `mapstructure:"provider"`
 }
 
 func main() {
@@ -78,18 +84,26 @@ func main() {
 		providers = append(providers, service.NewAgentEngineProvider(agentEngineURL))
 		logger.Info("STT using agent-engine", zap.String("url", agentEngineURL))
 	} else {
-		providers = append(providers, service.NewOpenAIProvider(cfg.OpenAI))
-		logger.Info("STT using direct OpenAI provider")
+		switch cfg.Provider.Type {
+		case "indic-conformer":
+			providers = append(providers, service.NewIndicConformerProvider(cfg.IndicConformer))
+			logger.Info("STT using Indic Conformer provider", zap.String("url", cfg.IndicConformer.BaseURL))
+		default:
+			providers = append(providers, service.NewOpenAIProvider(cfg.OpenAI))
+			logger.Info("STT using direct OpenAI provider")
+		}
 	}
 	sttSvc := service.NewSTTService(providers, storage)
 
-	cons := consumer.New(cfg.Kafka, sttSvc)
+	flagClient := featureflag.NewClient(cfg.FeatureFlag, logger)
+	manager := featureflag.NewConsumerManager(flagClient, func() featureflag.ManagedConsumer {
+		return consumer.New(cfg.Kafka, sttSvc)
+	}, logger)
 	go func() {
-		if err := cons.Run(ctx); err != nil {
-			logger.Error("consumer error", zap.Error(err))
+		if err := manager.Start(ctx); err != nil {
+			logger.Error("consumer manager error", zap.Error(err))
 		}
 	}()
-	defer cons.Close()
 
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
@@ -100,7 +114,10 @@ func main() {
 	observability.RegisterMetricsHandler(router)
 
 	healthRegistry := health.NewRegistry()
-	healthRegistry.Register(health.KafkaChecker(cfg.Kafka.Brokers))
+	if !cfg.Kafka.Disabled {
+		healthRegistry.Register(health.KafkaChecker(cfg.Kafka.Brokers))
+	}
+	healthRegistry.Register(featureflag.ConsumerManagerChecker(manager, flagClient))
 	health.GinHandler(router, healthRegistry)
 
 	srv := &http.Server{

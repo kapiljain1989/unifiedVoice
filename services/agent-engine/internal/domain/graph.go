@@ -223,6 +223,7 @@ type STTConfig struct {
 	VADSensitivity float64 `json:"vad_sensitivity"`
 	// CredentialID references the stored credentials for the STT provider.
 	CredentialID string `json:"credential_id"`
+	EnableCorrection bool `json:"enable_correction,omitempty"`
 }
 
 // LLMBrainConfig configures the LLM brain node.
@@ -248,6 +249,8 @@ type LLMBrainConfig struct {
 	MCPPromptName string `json:"mcp_prompt_name,omitempty"`
 	// MCPPromptArgs are arguments passed to the MCP prompt (optional).
 	MCPPromptArgs map[string]string `json:"mcp_prompt_args,omitempty"`
+	// EnablePrefetch enables speculative LLM prefetching on partial STT results.
+	EnablePrefetch bool `json:"enable_prefetch,omitempty"`
 }
 
 // TTSConfig configures the text-to-speech node.

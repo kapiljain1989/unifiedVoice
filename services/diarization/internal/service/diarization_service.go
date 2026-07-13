@@ -15,10 +15,11 @@ import (
 const processedBucket = "audio-processed"
 
 type DiarizationServiceImpl struct {
-	provider   DiarizationProvider
-	repository repository.DiarizationRepository
-	storage    StorageClient
-	logger     *zap.Logger
+	provider     DiarizationProvider
+	credResolver *CredentialResolver
+	repository   repository.DiarizationRepository
+	storage      StorageClient
+	logger       *zap.Logger
 }
 
 func NewDiarizationService(provider DiarizationProvider, repo repository.DiarizationRepository, storage StorageClient) *DiarizationServiceImpl {
@@ -27,6 +28,16 @@ func NewDiarizationService(provider DiarizationProvider, repo repository.Diariza
 		repository: repo,
 		storage:    storage,
 		logger:     observability.Logger().Named("diarization"),
+	}
+}
+
+func NewDiarizationServiceWithCredentials(provider DiarizationProvider, repo repository.DiarizationRepository, storage StorageClient, credResolver *CredentialResolver) *DiarizationServiceImpl {
+	return &DiarizationServiceImpl{
+		provider:     provider,
+		credResolver: credResolver,
+		repository:   repo,
+		storage:      storage,
+		logger:       observability.Logger().Named("diarization"),
 	}
 }
 
@@ -50,7 +61,22 @@ func (s *DiarizationServiceImpl) Diarize(ctx context.Context, jobID, tenantID, a
 		)
 	}
 
-	segments, err := s.provider.Diarize(ctx, audioData, expectedSpeakers, audioDurationMs)
+	activeProvider := s.provider
+	if s.credResolver != nil {
+		cred, err := s.credResolver.Resolve(ctx, tenantID, "diarization")
+		if err == nil {
+			p, factoryErr := CreateDiarizationProvider(cred.Provider, cred.APIKey, cred.BaseURL)
+			if factoryErr == nil {
+				activeProvider = p
+				s.logger.Info("using tenant-configured diarization provider",
+					zap.String("tenant_id", tenantID),
+					zap.String("provider", cred.Provider),
+				)
+			}
+		}
+	}
+
+	segments, err := activeProvider.Diarize(ctx, audioData, expectedSpeakers, audioDurationMs)
 	if err != nil {
 		return nil, err
 	}

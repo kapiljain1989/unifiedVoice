@@ -49,35 +49,33 @@ var wsUpgrader = websocket.Upgrader{
 //   - Text frames (JSON): session_started, transcript_partial, transcript_final,
 //     llm_token, tool_call_start/end, tts_start/end/stop, trace, session_end, error
 type WSHandler struct {
-	agentSvc    service.AgentService
-	graphEngine service.GraphExecutionEngine
-	sessionMgr  service.SessionManager
-	credSvc     service.CredentialService
-	dbSvc       service.DatabaseService
-	logger      *zap.Logger
+	agentSvc      service.AgentService
+	graphEngine   service.GraphExecutionEngine
+	sessionMgr    service.SessionManager
+	credSvc       service.CredentialService
+	dbSvc         service.DatabaseService
+	sttCorrector  *service.STTCorrector
+	logger        *zap.Logger
 }
 
 // NewWSHandler creates a WebSocket handler wired to agent, graph, session,
-// credential, and database services.
-//
-// Example (from cmd/server/main.go):
-//
-//	wsHandler := handler.NewWSHandler(agentSvc, graphEngine, sessionMgr, credSvc, dbSvc)
-//	wsHandler.RegisterRoutes(router, jwtValidator)
+// credential, database, and STT correction services.
 func NewWSHandler(
 	agentSvc service.AgentService,
 	graphEngine service.GraphExecutionEngine,
 	sessionMgr service.SessionManager,
 	credSvc service.CredentialService,
 	dbSvc service.DatabaseService,
+	sttCorrector *service.STTCorrector,
 ) *WSHandler {
 	return &WSHandler{
-		agentSvc:    agentSvc,
-		graphEngine: graphEngine,
-		sessionMgr:  sessionMgr,
-		credSvc:     credSvc,
-		dbSvc:       dbSvc,
-		logger:      observability.Logger().Named("ws-handler"),
+		agentSvc:      agentSvc,
+		graphEngine:   graphEngine,
+		sessionMgr:    sessionMgr,
+		credSvc:       credSvc,
+		dbSvc:         dbSvc,
+		sttCorrector:  sttCorrector,
+		logger:        observability.Logger().Named("ws-handler"),
 	}
 }
 
@@ -349,6 +347,9 @@ func (h *WSHandler) handleConnect(validator auth.TokenValidator) gin.HandlerFunc
 				if final != nil {
 					jsonOut <- final
 					go func(text string) {
+						if h.sttCorrector != nil && execSession.Graph.STTConfig.EnableCorrection {
+							text = h.sttCorrector.Correct(ctx, execSession, text)
+						}
 						jsonOut <- domain.OutTTSStart{Type: "tts_start"}
 						if err := h.graphEngine.ExecuteTurn(ctx, execSession, text, audioOut, traceOut); err != nil {
 							h.logger.Error("turn execution error", zap.String("session_id", session.SessionID), zap.Error(err))

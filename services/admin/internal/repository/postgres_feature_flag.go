@@ -65,6 +65,26 @@ func (r *postgresFeatureFlagRepo) GetByID(ctx context.Context, id string) (*doma
 	return &f, nil
 }
 
+func (r *postgresFeatureFlagRepo) GetByKey(ctx context.Context, key string) (*domain.FeatureFlag, error) {
+	var f domain.FeatureFlag
+	var metaJSON []byte
+	err := r.pool.QueryRow(ctx,
+		`SELECT id, key, description, enabled, tenant_id, metadata, created_at, updated_at
+		 FROM feature_flags WHERE key = $1 AND tenant_id IS NULL`, key,
+	).Scan(&f.ID, &f.Key, &f.Description, &f.Enabled, &f.TenantID, &metaJSON, &f.CreatedAt, &f.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, apperrors.NotFound("feature_flag", key)
+	}
+	if err != nil {
+		return nil, err
+	}
+	_ = json.Unmarshal(metaJSON, &f.Metadata)
+	if f.Metadata == nil {
+		f.Metadata = map[string]interface{}{}
+	}
+	return &f, nil
+}
+
 func (r *postgresFeatureFlagRepo) Create(ctx context.Context, flag *domain.FeatureFlag) error {
 	metaJSON, _ := json.Marshal(flag.Metadata)
 	return r.pool.QueryRow(ctx,

@@ -29,16 +29,18 @@ type StreamingService struct {
 	providerConfig ProviderConfig
 	agentEngineURL string
 	diarizationURL string
+	credResolver   *CredentialResolver
 	sessions       map[string]*sessionState
 	mu             sync.RWMutex
 }
 
-func NewStreamingService(repo repository.SessionRepository, cfg ProviderConfig, agentEngineURL, diarizationURL string) *StreamingService {
+func NewStreamingService(repo repository.SessionRepository, cfg ProviderConfig, agentEngineURL, diarizationURL string, credResolver *CredentialResolver) *StreamingService {
 	return &StreamingService{
 		repo:           repo,
 		providerConfig: cfg,
 		agentEngineURL: agentEngineURL,
 		diarizationURL: diarizationURL,
+		credResolver:   credResolver,
 		sessions:       make(map[string]*sessionState),
 	}
 }
@@ -47,20 +49,42 @@ func (s *StreamingService) StartSession(ctx context.Context, tenantID, userID, l
 	sessionID := fmt.Sprintf("sess_%d", time.Now().UnixNano())
 
 	var provider StreamingSTTProvider
-	switch s.providerConfig.Type {
-	case "whisper":
-		provider = NewWhisperProvider(s.providerConfig.BaseURL, s.providerConfig.Model)
-	case "agent-engine":
-		url := s.agentEngineURL
-		if url == "" {
-			url = s.providerConfig.BaseURL
+	var providerName string
+
+	if s.credResolver != nil {
+		cred, err := s.credResolver.Resolve(ctx, tenantID, "stt")
+		if err == nil {
+			p, factoryErr := CreateStreamingProvider(cred.Provider, cred.APIKey, cred.BaseURL, cred.Model, language, sessionID, s.diarizationURL)
+			if factoryErr == nil {
+				provider = p
+				providerName = cred.Provider
+			}
 		}
-		provider = NewAgentEngineSTTProvider(url)
-	case "whispercpp":
-		url := s.providerConfig.BaseURL
-		provider = NewWhisperCppProvider(url, language, "", s.diarizationURL, sessionID)
-	default:
-		provider = NewStubProvider()
+	}
+
+	if provider == nil {
+		providerName = s.providerConfig.Type
+		switch s.providerConfig.Type {
+		case "whisper":
+			provider = NewWhisperProvider(s.providerConfig.BaseURL, s.providerConfig.Model)
+		case "agent-engine":
+			url := s.agentEngineURL
+			if url == "" {
+				url = s.providerConfig.BaseURL
+			}
+			provider = NewAgentEngineSTTProvider(url)
+		case "whispercpp":
+			url := s.providerConfig.BaseURL
+			provider = NewWhisperCppProvider(url, language, "", s.diarizationURL, sessionID)
+		case "indic-conformer":
+			url := s.providerConfig.BaseURL
+			if url == "" {
+				url = "http://indic-stt:8200"
+			}
+			provider = NewIndicConformerProvider(url, language, s.diarizationURL, sessionID)
+		default:
+			provider = NewStubProvider()
+		}
 	}
 
 	session := &domain.StreamSession{
@@ -68,7 +92,7 @@ func (s *StreamingService) StartSession(ctx context.Context, tenantID, userID, l
 		TenantID:     tenantID,
 		UserID:       userID,
 		Language:     language,
-		Provider:     s.providerConfig.Type,
+		Provider:     providerName,
 		Model:        "",
 		Status:       domain.SessionActive,
 		DurationMs:   0,

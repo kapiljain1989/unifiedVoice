@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
+	"google.golang.org/grpc"
 
 	"github.com/unifiedvoice/pkg/auth"
 	pkgconfig "github.com/unifiedvoice/pkg/config"
@@ -29,17 +31,20 @@ import (
 
 type Config struct {
 	Server struct {
-		Port int `mapstructure:"port"`
+		Port     int `mapstructure:"port"`
+		GRPCPort int `mapstructure:"grpc_port"`
 	} `mapstructure:"server"`
-	Obs      observability.Config `mapstructure:"obs"`
-	Database database.Config      `mapstructure:"database"`
-	Storage  struct {
+	Obs          observability.Config `mapstructure:"obs"`
+	Database     database.Config      `mapstructure:"database"`
+	CredentialDB database.Config      `mapstructure:"credential_db"`
+	Storage      struct {
 		GRPCAddr string `mapstructure:"grpc_addr"`
 	} `mapstructure:"storage"`
-	Kafka  consumer.Config       `mapstructure:"kafka"`
-	OpenAI provider.OpenAIConfig `mapstructure:"openai"`
-	Piper  provider.PiperConfig  `mapstructure:"piper"`
-	Auth   struct {
+	Kafka    consumer.Config          `mapstructure:"kafka"`
+	OpenAI   provider.OpenAIConfig    `mapstructure:"openai"`
+	Piper    provider.PiperConfig     `mapstructure:"piper"`
+	IndicTTS provider.IndicTTSConfig  `mapstructure:"indic_tts"`
+	Auth     struct {
 		JWTPublicKeyPath string `mapstructure:"jwt_public_key_path"`
 	} `mapstructure:"auth"`
 	Provider struct {
@@ -107,9 +112,15 @@ func main() {
 		providers = append(providers, provider.NewOpenAIProvider(cfg.OpenAI))
 	case "piper":
 		providers = append(providers, provider.NewPiperProvider(cfg.Piper))
+	case "indic-tts":
+		providers = append(providers, provider.NewIndicTTSProvider(cfg.IndicTTS))
+	case "auto":
+		providers = append(providers, provider.NewPiperProvider(cfg.Piper))
+		providers = append(providers, provider.NewIndicTTSProvider(cfg.IndicTTS))
 	case "all":
 		providers = append(providers, provider.NewOpenAIProvider(cfg.OpenAI))
 		providers = append(providers, provider.NewPiperProvider(cfg.Piper))
+		providers = append(providers, provider.NewIndicTTSProvider(cfg.IndicTTS))
 		providers = append(providers, provider.NewStubProvider())
 	default:
 		providers = append(providers, provider.NewStubProvider())
@@ -119,7 +130,30 @@ func main() {
 	voiceRepo := repository.NewPostgresVoiceRepository(pool, logger)
 
 	usagePub := service.NewKafkaUsagePublisher(cfg.Kafka.Brokers, cfg.Kafka.CompletedTopic)
-	ttsSvc := service.NewTTSService(providers, ttsRepo, voiceRepo, storage, usagePub)
+
+	var ttsSvc service.TTSService
+	if cfg.CredentialDB.Host != "" {
+		credPool, credErr := database.NewPool(ctx, cfg.CredentialDB)
+		if credErr != nil {
+			logger.Warn("credential DB not available, using static provider config", zap.Error(credErr))
+			ttsSvc = service.NewTTSService(providers, ttsRepo, voiceRepo, storage, usagePub)
+		} else {
+			defer credPool.Close()
+			var encKey []byte
+			if encKeyPath := os.Getenv("ENCRYPTION_KEY_PATH"); encKeyPath != "" {
+				encKey, _ = os.ReadFile(encKeyPath)
+			}
+			if len(encKey) >= 32 {
+				credResolver := service.NewCredentialResolver(credPool, encKey[:32], logger)
+				ttsSvc = service.NewTTSServiceWithCredentials(providers, ttsRepo, voiceRepo, storage, usagePub, credResolver, provider.CreateTTSProvider)
+				logger.Info("credential resolver initialized for dynamic TTS provider routing")
+			} else {
+				ttsSvc = service.NewTTSService(providers, ttsRepo, voiceRepo, storage, usagePub)
+			}
+		}
+	} else {
+		ttsSvc = service.NewTTSService(providers, ttsRepo, voiceRepo, storage, usagePub)
+	}
 
 	cons := consumer.New(cfg.Kafka, ttsSvc)
 	go func() {
@@ -170,6 +204,26 @@ func main() {
 		}
 	}()
 
+	// Start gRPC server for agent-engine delegation
+	grpcPort := cfg.Server.GRPCPort
+	if grpcPort == 0 {
+		grpcPort = 8096
+	}
+	grpcServer := grpc.NewServer()
+	grpcHandler := handler.NewGRPCHandler(ttsSvc, logger)
+	grpcHandler.Register(grpcServer)
+
+	grpcLis, err := net.Listen("tcp", fmt.Sprintf(":%d", grpcPort))
+	if err != nil {
+		logger.Fatal("failed to listen for gRPC", zap.Int("port", grpcPort), zap.Error(err))
+	}
+	go func() {
+		logger.Info("tts gRPC server listening", zap.Int("port", grpcPort))
+		if err := grpcServer.Serve(grpcLis); err != nil {
+			logger.Fatal("gRPC server error", zap.Error(err))
+		}
+	}()
+
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
@@ -179,6 +233,8 @@ func main() {
 
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer shutdownCancel()
+
+	grpcServer.GracefulStop()
 
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		logger.Error("server forced shutdown", zap.Error(err))

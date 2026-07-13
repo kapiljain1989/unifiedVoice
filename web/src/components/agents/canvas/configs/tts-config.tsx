@@ -16,6 +16,13 @@ export function TTSConfigPanel({ config, onChange }: Props) {
         onChange={(v) => onChange({ provider: v })}
         options={[
           { value: "openai", label: "OpenAI" },
+          { value: "elevenlabs", label: "ElevenLabs" },
+          { value: "deepgram", label: "Deepgram Aura" },
+          { value: "google", label: "Google Cloud TTS" },
+          { value: "aws-polly", label: "AWS Polly" },
+          { value: "huggingface", label: "HuggingFace" },
+          { value: "piper", label: "Piper (Local)" },
+          { value: "service", label: "Service (Delegate)" },
         ]}
       />
       <ConfigInput
