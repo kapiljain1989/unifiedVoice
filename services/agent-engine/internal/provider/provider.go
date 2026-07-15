@@ -216,4 +216,5 @@ type TTSConfig struct {
 	Speed      float64 // Playback speed (0.5-4.0, default 1.0)
 	Format     string  // Audio format (e.g., "pcm", "mp3", "wav")
 	SampleRate int     // Sample rate in Hz (e.g., 16000)
+	Language   string  // Language code for provider routing (e.g., "hi", "en")
 }

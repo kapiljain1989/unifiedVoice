@@ -40,12 +40,14 @@ func (h *openAISTTHandle) ID() string { return h.id }
 // It supports both cloud (api.openai.com) and local Whisper deployments.
 // Audio is buffered and transcribed when silence is detected.
 type OpenAISTTProvider struct {
-	apiKey  string
-	baseURL string
-	model   string
-	client  *http.Client
-	logger  *zap.Logger
-	counter atomic.Int64 // For generating unique stream IDs
+	apiKey   string
+	baseURL  string
+	model    string
+	endpoint string // resolved transcription path: "/v1/audio/transcriptions" or "/inference"
+	client   *http.Client
+	logger   *zap.Logger
+	counter  atomic.Int64 // For generating unique stream IDs
+	endpointOnce sync.Once
 }
 
 // NewOpenAISTTProvider creates a new OpenAI Whisper STT provider.
@@ -211,6 +213,24 @@ func (p *OpenAISTTProvider) transcribe(ctx context.Context, audioData []byte, la
 	}, nil
 }
 
+func (p *OpenAISTTProvider) resolveEndpoint() string {
+	p.endpointOnce.Do(func() {
+		// Try OpenAI-compatible endpoint first
+		resp, err := p.client.Head(p.baseURL + "/v1/audio/transcriptions")
+		if err == nil {
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusNotFound {
+				p.endpoint = "/v1/audio/transcriptions"
+				p.logger.Info("using OpenAI-compatible endpoint", zap.String("url", p.baseURL+p.endpoint))
+				return
+			}
+		}
+		p.endpoint = "/inference"
+		p.logger.Info("using whisper-cpp endpoint", zap.String("url", p.baseURL+p.endpoint))
+	})
+	return p.endpoint
+}
+
 // Transcribe performs a single-shot transcription of pre-built WAV audio.
 // Implements STTBatchProvider for the internal /stt/transcribe endpoint.
 func (p *OpenAISTTProvider) Transcribe(ctx context.Context, wavData []byte, language string) (*STTBatchResult, error) {
@@ -241,7 +261,8 @@ func (p *OpenAISTTProvider) Transcribe(ctx context.Context, wavData []byte, lang
 	_ = writer.WriteField("language", lang)
 	writer.Close()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.baseURL+"/v1/audio/transcriptions", &body)
+	endpoint := p.resolveEndpoint()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.baseURL+endpoint, &body)
 	if err != nil {
 		return nil, fmt.Errorf("creating request: %w", err)
 	}

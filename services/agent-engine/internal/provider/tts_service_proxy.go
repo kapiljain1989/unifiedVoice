@@ -97,6 +97,7 @@ func (p *ServiceProxyTTSProvider) Synthesize(ctx context.Context, text string, c
 		Speed:    speed,
 		Format:   format,
 		Provider: "auto",
+		Language: config.Language,
 	}
 
 	stream, err := client.StreamSynthesize(ctx, req)

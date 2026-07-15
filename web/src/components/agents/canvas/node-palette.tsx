@@ -26,6 +26,7 @@ import {
   MessageCircle,
   AudioLines,
   CircleStop,
+  Languages,
   type LucideIcon,
 } from "lucide-react";
 import type { NodeType } from "@/lib/api/types";
@@ -62,6 +63,7 @@ const palette: PaletteGroup[] = [
     items: [
       { type: "llmBrain", label: "LLM Brain", icon: Brain },
       { type: "conversationMemory", label: "Memory", icon: MessageSquare },
+      { type: "translate", label: "Translate", icon: Languages },
     ],
   },
   {

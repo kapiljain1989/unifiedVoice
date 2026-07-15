@@ -1,7 +1,8 @@
 .PHONY: setup dev dev-full dev-indic dev-down migrate build test lint clean proto docker-build \
        docker-build-all docker-build-indic-stt docker-build-indic-stt-gpu docker-build-indic-tts docker-build-indic-tts-gpu \
        kind-up kind-down kind-deploy kind-deploy-streaming kind-status kind-logs kind-test kind-test-scale seed \
-       k8s-deploy k8s-deploy-full k8s-deploy-cloud helm-lint helm-template
+       k8s-deploy k8s-deploy-full k8s-deploy-cloud helm-lint helm-template \
+       run-streaming stop-streaming restart-streaming streaming-status
 
 SERVICES := auth ingestion orchestrator transcript notification billing analytics admin tts llm-enrichment agent-engine
 ALL_SERVICES := auth storage-svc ingestion orchestrator preprocessing stt-engine transcript langdetect diarization translation notification streaming-stt billing analytics admin tts llm-enrichment agent-engine voice-gateway
@@ -128,6 +129,19 @@ run-agent-engine:
 
 run-voice-gateway:
 	go run ./services/voice-gateway
+
+run-streaming:
+	@./scripts/run-streaming.sh start
+
+stop-streaming:
+	@./scripts/run-streaming.sh stop
+
+restart-streaming: stop-streaming
+	@sleep 2
+	@./scripts/run-streaming.sh start
+
+streaming-status:
+	@./scripts/run-streaming.sh status
 
 run-docs:
 	@echo "API docs at http://localhost:8090"

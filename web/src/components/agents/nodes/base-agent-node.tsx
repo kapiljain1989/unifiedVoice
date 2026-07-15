@@ -15,6 +15,10 @@ const fixedOutputVars: Record<string, string> = {
 function getOutputVariable(nodeType: string, config: Record<string, unknown>): string | null {
   if (fixedOutputVars[nodeType]) return fixedOutputVars[nodeType];
   if (nodeType === "tts" && config?.output_mode === "wav") return "tts_audio";
+  if (nodeType === "translate") {
+    const v = config?.output_variable;
+    if (typeof v === "string" && v) return v;
+  }
   if (nodeType === "textTemplate" || nodeType === "ragflow" || nodeType === "dtmf" || nodeType === "dtmfSurvey") {
     const v = config?.output_variable;
     if (typeof v === "string" && v) return v;
@@ -42,6 +46,7 @@ const categoryByType: Record<string, string> = {
   tts: "speech",
   llmBrain: "intelligence",
   conversationMemory: "intelligence",
+  translate: "intelligence",
   ragflow: "tools",
   mcpTool: "tools",
   function: "tools",

@@ -31,6 +31,7 @@ import { TextTemplateConfig } from "./configs/text-template-config";
 import { OutputTextConfig } from "./configs/output-text-config";
 import { OutputVoiceConfig } from "./configs/output-voice-config";
 import { OutputEndConfig } from "./configs/output-end-config";
+import { TranslateConfig } from "./configs/translate-config";
 import { NodeOutputMapping } from "./configs/node-output-mapping";
 
 const nodeTypeLabels: Record<string, string> = {
@@ -55,6 +56,7 @@ const nodeTypeLabels: Record<string, string> = {
   outboundDial: "Outbound Dial",
   conference: "Conference",
   dtmfSurvey: "DTMF Survey",
+  translate: "Translate",
   textTemplate: "Text Template",
   outputText: "Text Output",
   outputVoice: "Voice Output",
@@ -127,6 +129,8 @@ export function NodeConfigPanel() {
         return <ConferenceConfig config={config} onChange={handleConfigChange} />;
       case "dtmfSurvey":
         return <DTMFSurveyConfig config={config} onChange={handleConfigChange} />;
+      case "translate":
+        return <TranslateConfig config={config} onChange={handleConfigChange} />;
       case "textTemplate":
         return <TextTemplateConfig config={config} onChange={handleConfigChange} />;
       case "outputText":

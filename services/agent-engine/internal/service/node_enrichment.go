@@ -10,6 +10,7 @@ import (
 
 	"github.com/unifiedvoice/services/agent-engine/internal/domain"
 	"github.com/unifiedvoice/services/agent-engine/internal/integration"
+	"github.com/unifiedvoice/services/agent-engine/internal/provider"
 )
 
 // executePreQueryNode runs a saved database query before the LLM turn.
@@ -257,6 +258,145 @@ func (e *graphExecutionEngine) executePreTemplateNode(session *ExecutionSession,
 	e.logger.Info("text template rendered",
 		zap.String("output_var", pt.OutputVariable),
 		zap.Int("rendered_len", len(rendered)),
+	)
+}
+
+func (e *graphExecutionEngine) executePreTranslateNode(ctx context.Context, session *ExecutionSession, pt PreTranslateNode, traceOut chan<- domain.OutTraceEvent) {
+	traceOut <- domain.OutTraceEvent{
+		Type:      "trace",
+		NodeID:    pt.NodeID,
+		NodeType:  string(domain.NodeTranslate),
+		Event:     "enter",
+		Timestamp: time.Now().UnixMilli(),
+	}
+	start := time.Now()
+
+	inputVar := pt.InputVariable
+	if inputVar == "" {
+		inputVar = "user_input"
+	}
+	var inputText string
+	if v, ok := session.Variables[inputVar]; ok {
+		if s, ok := v.(string); ok {
+			inputText = s
+		}
+	}
+	if inputText == "" {
+		elapsed := int(time.Since(start).Milliseconds())
+		e.logger.Warn("translate node: no input text", zap.String("var", inputVar))
+		traceOut <- domain.OutTraceEvent{
+			Type:       "trace",
+			NodeID:     pt.NodeID,
+			NodeType:   string(domain.NodeTranslate),
+			Event:      "exit",
+			DurationMs: &elapsed,
+			Timestamp:  time.Now().UnixMilli(),
+		}
+		return
+	}
+
+	var llmProv provider.LLMStreamingProvider
+	if pt.CredentialID != "" {
+		_, cred, err := e.credSvc.GetDecrypted(ctx, session.TenantID, pt.CredentialID)
+		if err == nil && cred != nil {
+			provName := pt.Provider
+			if provName == "" {
+				provName = session.Graph.LLMConfig.Provider
+			}
+			if prov, err := e.providerFactory.CreateLLMProvider(provName, cred); err == nil {
+				llmProv = prov
+			}
+		}
+	}
+	if llmProv == nil {
+		llmProv = session.LLMProvider
+	}
+	if llmProv == nil {
+		llmProv = e.defaultLLMProvider
+	}
+	if llmProv == nil {
+		elapsed := int(time.Since(start).Milliseconds())
+		e.logger.Warn("translate node: no LLM provider available")
+		traceOut <- domain.OutTraceEvent{
+			Type:       "trace",
+			NodeID:     pt.NodeID,
+			NodeType:   string(domain.NodeTranslate),
+			Event:      "error",
+			DurationMs: &elapsed,
+			Timestamp:  time.Now().UnixMilli(),
+		}
+		return
+	}
+
+	srcLang := pt.SourceLanguage
+	if srcLang == "" || srcLang == "auto" {
+		srcLang = "the source language"
+	}
+	systemPrompt := fmt.Sprintf(
+		"You are a translation engine. Translate the following text from %s to %s. "+
+			"Output ONLY the translated text, with no explanations, notes, or formatting.",
+		srcLang, pt.TargetLanguage,
+	)
+	messages := []provider.LLMMessage{
+		{Role: "system", Content: systemPrompt},
+		{Role: "user", Content: inputText},
+	}
+
+	model := pt.Model
+	if model == "" {
+		model = session.Graph.LLMConfig.Model
+	}
+	llmConfig := provider.LLMConfig{
+		Model:       model,
+		Temperature: 0.1,
+		MaxTokens:   2048,
+	}
+
+	chunks, err := llmProv.StreamCompletion(ctx, messages, nil, llmConfig)
+	if err != nil {
+		elapsed := int(time.Since(start).Milliseconds())
+		e.logger.Warn("translate node: LLM call failed", zap.Error(err))
+		traceOut <- domain.OutTraceEvent{
+			Type:       "trace",
+			NodeID:     pt.NodeID,
+			NodeType:   string(domain.NodeTranslate),
+			Event:      "error",
+			DurationMs: &elapsed,
+			Timestamp:  time.Now().UnixMilli(),
+		}
+		return
+	}
+
+	var translated strings.Builder
+	for chunk := range chunks {
+		if chunk.Type == provider.LLMChunkTextDelta {
+			translated.WriteString(chunk.Text)
+		}
+	}
+
+	if session.Variables == nil {
+		session.Variables = make(domain.SessionVariables)
+	}
+	outputVar := pt.OutputVariable
+	if outputVar == "" {
+		outputVar = "translated_text"
+	}
+	session.Variables[outputVar] = strings.TrimSpace(translated.String())
+
+	elapsed := int(time.Since(start).Milliseconds())
+	traceOut <- domain.OutTraceEvent{
+		Type:       "trace",
+		NodeID:     pt.NodeID,
+		NodeType:   string(domain.NodeTranslate),
+		Event:      "exit",
+		DurationMs: &elapsed,
+		Timestamp:  time.Now().UnixMilli(),
+	}
+	e.logger.Info("translate node completed",
+		zap.String("output_var", outputVar),
+		zap.Int("input_len", len(inputText)),
+		zap.Int("output_len", translated.Len()),
+		zap.Int("ms", elapsed),
 	)
 }
 

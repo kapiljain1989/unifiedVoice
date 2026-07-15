@@ -47,6 +47,7 @@ export default function AgentSessionsPage({
         <Button
           variant="ghost"
           size="icon-sm"
+          nativeButton={false}
           render={<Link href={`/agents/${agentId}`} />}
         >
           <ArrowLeft className="h-4 w-4" />

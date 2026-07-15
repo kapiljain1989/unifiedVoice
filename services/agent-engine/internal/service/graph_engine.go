@@ -90,6 +90,7 @@ type CompiledGraph struct {
 	PreQueryNodes      []PreQueryNode               // Database queries executed before LLM
 	PreRAGNodes        []PreRAGNode                 // RAG retrieval executed before LLM
 	PreTemplateNodes   []PreTemplateNode            // Text template rendering executed before LLM
+	PreTranslateNodes  []PreTranslateNode           // Translation nodes executed before LLM
 	OutputNodes        []OutputNode                 // Output destinations (voice, text, end)
 }
 
@@ -147,6 +148,18 @@ type PreTemplateNode struct {
 	NodeID         string // Graph node ID
 	Template       string // Template string with {{variable}} placeholders
 	OutputVariable string // Variable name to store rendered output
+}
+
+// PreTranslateNode translates text between languages using an LLM before the main LLM turn.
+type PreTranslateNode struct {
+	NodeID         string
+	Provider       string
+	Model          string
+	SourceLanguage string
+	TargetLanguage string
+	InputVariable  string
+	OutputVariable string
+	CredentialID   string
 }
 
 // ExecutionSession represents the runtime state of a graph execution for a single user session.
@@ -322,6 +335,34 @@ func (e *graphExecutionEngine) LoadGraph(ctx context.Context, graphData domain.G
 				NodeID:         node.ID,
 				Template:       cfg.Template,
 				OutputVariable: cfg.OutputVariable,
+			})
+		case domain.NodeTranslate:
+			cfg, _ := parseNodeConfig[domain.TranslateConfig](node)
+			inputVar := cfg.InputVariable
+			if inputVar == "" {
+				inputVar = "user_input"
+			}
+			outputVar := cfg.OutputVariable
+			if outputVar == "" {
+				outputVar = "translated_text"
+			}
+			srcLang := cfg.SourceLanguage
+			if srcLang == "" {
+				srcLang = "auto"
+			}
+			tgtLang := cfg.TargetLanguage
+			if tgtLang == "" {
+				tgtLang = "Hindi"
+			}
+			compiled.PreTranslateNodes = append(compiled.PreTranslateNodes, PreTranslateNode{
+				NodeID:         node.ID,
+				Provider:       cfg.Provider,
+				Model:          cfg.Model,
+				SourceLanguage: srcLang,
+				TargetLanguage: tgtLang,
+				InputVariable:  inputVar,
+				OutputVariable: outputVar,
+				CredentialID:   cfg.CredentialID,
 			})
 		case domain.NodeOutputText:
 			cfg, _ := parseNodeConfig[domain.OutputTextConfig](node)
@@ -578,6 +619,9 @@ func (e *graphExecutionEngine) autoResolveCredentials(ctx context.Context, compi
 	for i := range compiled.PreRAGNodes {
 		resolve(&compiled.PreRAGNodes[i].CredentialID, domain.CredTypeRAGFlow)
 	}
+	for i := range compiled.PreTranslateNodes {
+		resolve(&compiled.PreTranslateNodes[i].CredentialID, domain.CredTypeLLMProvider)
+	}
 }
 
 func (e *graphExecutionEngine) ExecuteTurn(ctx context.Context, session *ExecutionSession, userText string, audioOut chan<- []byte, traceOut chan<- domain.OutTraceEvent) error {
@@ -704,6 +748,17 @@ func (e *graphExecutionEngine) ExecuteTurn(ctx context.Context, session *Executi
 			for _, pt := range session.Graph.PreTemplateNodes {
 				if pt.NodeID == nodeID {
 					e.executePreTemplateNode(session, pt, traceOut)
+					break
+				}
+			}
+
+		case string(domain.NodeTranslate):
+			for _, pt := range session.Graph.PreTranslateNodes {
+				if pt.NodeID == nodeID {
+					e.executePreTranslateNode(ctx, session, pt, traceOut)
+					if pt.TargetLanguage != "" {
+						session.Graph.TTSConfig.Language = targetLanguageToCode(pt.TargetLanguage)
+					}
 					break
 				}
 			}
@@ -1184,13 +1239,54 @@ func (e *graphExecutionEngine) getUpstreamOutputs(session *ExecutionSession, nod
 				}
 			}
 		}
+		for _, pt := range session.Graph.PreTranslateNodes {
+			if pt.NodeID == sourceID {
+				varName := pt.OutputVariable
+				if varName == "" {
+					varName = "translated_text"
+				}
+				if val, ok := session.Variables[varName].(string); ok && val != "" {
+					outputs[varName] = val
+				}
+			}
+		}
 		if session.Graph.LLMNode.ID != "" && sourceID == session.Graph.LLMNode.ID {
 			if val, ok := session.Variables["llm_response"].(string); ok && val != "" {
 				outputs["llm_response"] = val
 			}
 		}
+		// TTS/STT are config-only nodes — traverse through them to find data-producing ancestors.
+		if session.Graph.TTSNode.ID == sourceID || session.Graph.STTNode.ID == sourceID {
+			for k, v := range e.getUpstreamOutputs(session, sourceID) {
+				if _, exists := outputs[k]; !exists {
+					outputs[k] = v
+				}
+			}
+		}
 	}
 	return outputs
+}
+
+var languageNameToCode = map[string]string{
+	"hindi": "hi", "bengali": "bn", "tamil": "ta", "telugu": "te",
+	"kannada": "kn", "malayalam": "ml", "marathi": "mr", "gujarati": "gu",
+	"punjabi": "pa", "assamese": "as", "odia": "or", "urdu": "ur",
+	"nepali": "ne", "sinhala": "si", "sanskrit": "sa", "sindhi": "sd",
+	"kashmiri": "ks", "dogri": "doi", "manipuri": "mni", "konkani": "kok",
+	"maithili": "mai", "tibetan": "bo",
+	"english": "en", "french": "fr", "german": "de", "spanish": "es",
+	"portuguese": "pt", "italian": "it", "dutch": "nl", "russian": "ru",
+	"japanese": "ja", "korean": "ko", "chinese": "zh", "arabic": "ar",
+}
+
+func targetLanguageToCode(lang string) string {
+	if code, ok := languageNameToCode[strings.ToLower(lang)]; ok {
+		return code
+	}
+	if len(lang) >= 2 && len(lang) <= 3 {
+		return strings.ToLower(lang)
+	}
+	return lang
 }
 
 func (e *graphExecutionEngine) resolveOutputText(session *ExecutionSession, nodeID string, upstream map[string]string) string {

@@ -70,6 +70,11 @@ func (e *graphExecutionEngine) getNodeType(graph *CompiledGraph, nodeID string) 
 			return string(domain.NodeTextTemplate)
 		}
 	}
+	for _, pt := range graph.PreTranslateNodes {
+		if pt.NodeID == nodeID {
+			return string(domain.NodeTranslate)
+		}
+	}
 	for _, pr := range graph.PreRAGNodes {
 		if pr.NodeID == nodeID {
 			return string(domain.NodeRAGFlow)

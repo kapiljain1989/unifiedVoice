@@ -49,5 +49,9 @@ coverage.html
 # Build artifacts
 .next/
 
+# Streaming dev
+.streaming.pids
+.streaming-logs/
+
 # Claude Code
 .claude/

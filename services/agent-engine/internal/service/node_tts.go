@@ -81,6 +81,7 @@ func (e *graphExecutionEngine) streamTTSToClient(ctx context.Context, session *E
 		Speed:      session.Graph.TTSConfig.Speed,
 		Format:     session.Graph.TTSConfig.Format,
 		SampleRate: 16000,
+		Language:   session.Graph.TTSConfig.Language,
 	}
 
 	audioCh, err := session.TTSProvider.Synthesize(ctx, text, ttsConfig)

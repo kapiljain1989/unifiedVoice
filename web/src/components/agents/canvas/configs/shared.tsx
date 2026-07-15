@@ -111,7 +111,15 @@ export function CredentialPicker({
     }
   }, [value, filtered, onChange]);
 
-  if (!filtered || filtered.length <= 1) {
+  if (!filtered || filtered.length === 0) {
+    return (
+      <ConfigField label={label}>
+        <p className="text-xs text-muted-foreground py-1">Platform Default</p>
+      </ConfigField>
+    );
+  }
+
+  if (filtered.length <= 1) {
     return null;
   }
 
