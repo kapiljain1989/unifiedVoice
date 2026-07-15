@@ -25,6 +25,7 @@ import {
   AudioLines,
   CircleStop,
   Play,
+  Languages,
 } from "lucide-react";
 import { makeAgentNode } from "./base-agent-node";
 
@@ -161,6 +162,11 @@ export const StartTriggerNode = makeAgentNode(
   { hasInput: false }
 );
 
+export const TranslateNode = makeAgentNode(
+  <Languages className="h-3.5 w-3.5 text-purple-600" />,
+  "translate"
+);
+
 export const OutputEndNode = makeAgentNode(
   <CircleStop className="h-3.5 w-3.5 text-red-600" />,
   "outputEnd",
@@ -194,4 +200,5 @@ export const nodeTypes = {
   outputVoice: OutputVoiceNode,
   outputEnd: OutputEndNode,
   startTrigger: StartTriggerNode,
+  translate: TranslateNode,
 };

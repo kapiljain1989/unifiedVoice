@@ -47,6 +47,8 @@ const (
 	NodeConference NodeType = "conference"
 	// NodeDTMFSurvey collects a post-call satisfaction rating (1-5) via DTMF.
 	NodeDTMFSurvey NodeType = "dtmfSurvey"
+	// NodeTranslate translates text between languages using an LLM provider.
+	NodeTranslate NodeType = "translate"
 	// NodeTextTemplate generates text using a template engine.
 	NodeTextTemplate NodeType = "textTemplate"
 	// NodeOutputText outputs text to the transcript.
@@ -268,6 +270,8 @@ type TTSConfig struct {
 	CredentialID string `json:"credential_id"`
 	// OutputMode specifies how audio is delivered (e.g., "streaming", "buffered").
 	OutputMode string `json:"output_mode"`
+	// Language is the language code for TTS provider routing (e.g., "hi", "en").
+	Language string `json:"language"`
 }
 
 // RAGFlowConfig configures the RAGFlow retrieval node.
@@ -395,6 +399,18 @@ type TextTemplateConfig struct {
 	Template string `json:"template"`
 	// OutputVariable is the session variable where the generated text is stored.
 	OutputVariable string `json:"output_variable"`
+}
+
+// TranslateConfig configures the translate node.
+// It translates text from one language to another using an LLM provider.
+type TranslateConfig struct {
+	Provider       string `json:"provider"`
+	Model          string `json:"model"`
+	SourceLanguage string `json:"source_language"`
+	TargetLanguage string `json:"target_language"`
+	InputVariable  string `json:"input_variable"`
+	OutputVariable string `json:"output_variable"`
+	CredentialID   string `json:"credential_id"`
 }
 
 // OutputTextConfig configures the text output node.

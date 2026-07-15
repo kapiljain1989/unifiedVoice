@@ -12,7 +12,7 @@ export async function GET(request: Request) {
   }
 
   const baseUrl =
-    process.env.API_VOICE_GATEWAY_URL || "http://localhost:8080";
+    process.env.API_VOICE_GATEWAY_URL || "http://localhost:8098";
   const params = new URLSearchParams({ call_id: callId });
   if (token) params.set("token", token);
 

@@ -113,19 +113,6 @@ CREATE TABLE IF NOT EXISTS blocklist (
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
--- LLM Configs
-CREATE TABLE IF NOT EXISTS llm_configs (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    name TEXT NOT NULL,
-    provider TEXT NOT NULL,
-    model TEXT NOT NULL,
-    region TEXT,
-    is_default BOOLEAN DEFAULT FALSE,
-    system_prompt TEXT,
-    max_tokens INT DEFAULT 512,
-    created_at TIMESTAMPTZ DEFAULT NOW()
-);
-
 -- Queue entries (persisted across restarts)
 CREATE TABLE IF NOT EXISTS queue_entries (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

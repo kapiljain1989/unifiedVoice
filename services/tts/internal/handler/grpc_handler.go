@@ -44,6 +44,7 @@ func (h *GRPCHandler) StreamSynthesize(
 		zap.String("voice", req.Voice),
 		zap.String("format", req.Format),
 		zap.String("provider", req.Provider),
+		zap.String("language", req.Language),
 	)
 
 	// Synthesize the text using the TTS service.
@@ -53,6 +54,7 @@ func (h *GRPCHandler) StreamSynthesize(
 		VoiceID:  req.Voice,
 		Format:   req.Format,
 		Provider: req.Provider,
+		Language: req.Language,
 	}
 
 	ttsReq, err := h.svc.Synthesize(ctx, input)

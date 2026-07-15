@@ -389,6 +389,7 @@ export default function AgentAnalyticsPage({
           <Button
             variant="ghost"
             size="icon-xs"
+            nativeButton={false}
             render={<Link href={`/agents/${agentId}`} />}
           >
             <ArrowLeft className="h-4 w-4" />

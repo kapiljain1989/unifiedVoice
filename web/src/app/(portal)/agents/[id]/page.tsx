@@ -98,7 +98,7 @@ export default function AgentCanvasPage({
     return (
       <div className="flex h-[calc(100vh-4rem)] flex-col items-center justify-center gap-4">
         <p className="text-muted-foreground">Agent not found</p>
-        <Button variant="outline" render={<Link href="/agents" />}>
+        <Button variant="outline" nativeButton={false} render={<Link href="/agents" />}>
           <ArrowLeft className="mr-2 h-4 w-4" />
           Back to Agents
         </Button>
@@ -114,6 +114,7 @@ export default function AgentCanvasPage({
             <Button
               variant="ghost"
               size="icon-xs"
+              nativeButton={false}
               render={<Link href="/agents" />}
             >
               <ArrowLeft className="h-3.5 w-3.5" />
@@ -138,6 +139,7 @@ export default function AgentCanvasPage({
               <Button
                 variant="ghost"
                 size="sm"
+                nativeButton={false}
                 render={<Link href={`/agents/${agentId}/sessions`} />}
               >
                 <History className="mr-1.5 h-3.5 w-3.5" />
@@ -146,6 +148,7 @@ export default function AgentCanvasPage({
               <Button
                 variant="ghost"
                 size="sm"
+                nativeButton={false}
                 render={<Link href={`/agents/${agentId}/analytics`} />}
               >
                 <BarChart3 className="mr-1.5 h-3.5 w-3.5" />

@@ -195,7 +195,7 @@ export default function MemberDetailPage({
   if (!detail) {
     return (
       <div className="space-y-6">
-        <Button variant="ghost" size="icon-xs" render={<Link href="/analytics" />}>
+        <Button variant="ghost" size="icon-xs" nativeButton={false} render={<Link href="/analytics" />}>
           <ArrowLeft className="h-4 w-4" />
         </Button>
         <p className="text-muted-foreground text-sm text-center py-12">Agent not found.</p>
@@ -211,7 +211,7 @@ export default function MemberDetailPage({
     <div className="space-y-6">
       {/* Header */}
       <div className="flex items-center gap-3">
-        <Button variant="ghost" size="icon-xs" render={<Link href="/analytics" />}>
+        <Button variant="ghost" size="icon-xs" nativeButton={false} render={<Link href="/analytics" />}>
           <ArrowLeft className="h-4 w-4" />
         </Button>
         <h1 className="text-xl font-bold">{agent.name}</h1>

@@ -56,9 +56,7 @@ func (h *APIHandler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/calls/active", h.handleActiveCalls)
 	mux.HandleFunc("/api/documents", h.handleDocuments)
 	mux.HandleFunc("/api/documents/search", h.handleDocSearch)
-	mux.HandleFunc("/api/llm/configs", h.handleLLMConfigs)
-	mux.HandleFunc("/api/llm/test", h.handleLLMTest)
-	mux.HandleFunc("/api/stats", h.handleStats)
+mux.HandleFunc("/api/stats", h.handleStats)
 	mux.HandleFunc("/api/stats/agents/", h.handleSingleAgentStats)
 	mux.HandleFunc("/api/stats/agents", h.handleAgentStats)
 }
@@ -113,17 +111,7 @@ func (h *APIHandler) initDB() {
 		status TEXT DEFAULT 'processing',
 		uploaded_at TIMESTAMPTZ DEFAULT NOW()
 	);
-	CREATE TABLE IF NOT EXISTS llm_configs (
-		id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-		name TEXT NOT NULL,
-		provider TEXT,
-		model TEXT,
-		region TEXT,
-		is_default BOOLEAN DEFAULT FALSE,
-		system_prompt TEXT,
-		max_tokens INT DEFAULT 512,
-		created_at TIMESTAMPTZ DEFAULT NOW()
-	);`
+`
 
 	if _, err := h.db.ExecContext(ctx, schema); err != nil {
 		slog.Error("db schema init", "err", err)
@@ -493,104 +481,6 @@ func (h *APIHandler) handleDocSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, chunks)
-}
-
-// -------------------------------------------------------------------
-// LLM Configs
-// -------------------------------------------------------------------
-
-func (h *APIHandler) handleLLMConfigs(w http.ResponseWriter, r *http.Request) {
-	switch r.Method {
-	case "GET":
-		if h.db == nil {
-			writeJSON(w, http.StatusOK, []map[string]any{
-				{"id": "l1", "name": "Claude Haiku", "provider": "anthropic-vertex", "model": "claude-3-5-haiku@20241022", "region": "us-east5", "isDefault": true, "maxTokens": 512},
-				{"id": "l2", "name": "Gemini Flash", "provider": "gemini-vertex", "model": "gemini-2.0-flash", "region": "us-central1", "isDefault": false, "maxTokens": 1024},
-			})
-			return
-		}
-		llmQuery := "SELECT id, name, provider, model, region, is_default, max_tokens FROM llm_configs"
-		var llmArgs []any
-		if tid := getTenantIDFromContext(r.Context()); tid != "" {
-			llmQuery += " WHERE tenant_id=$1"
-			llmArgs = append(llmArgs, tid)
-		}
-		llmQuery += " ORDER BY created_at"
-		rows, err := h.db.QueryContext(r.Context(), llmQuery, llmArgs...)
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-			return
-		}
-		defer rows.Close()
-		var configs []map[string]any
-		for rows.Next() {
-			var id, name, provider, model, region string
-			var isDefault bool
-			var maxTokens int
-			rows.Scan(&id, &name, &provider, &model, &region, &isDefault, &maxTokens)
-			configs = append(configs, map[string]any{
-				"id": id, "name": name, "provider": provider, "model": model,
-				"region": region, "isDefault": isDefault, "maxTokens": maxTokens,
-			})
-		}
-		if configs == nil {
-			configs = []map[string]any{}
-		}
-		writeJSON(w, http.StatusOK, configs)
-
-	case "POST":
-		var req struct {
-			Name     string `json:"name"`
-			Provider string `json:"provider"`
-			Model    string `json:"model"`
-			Region   string `json:"region"`
-		}
-		json.NewDecoder(r.Body).Decode(&req)
-		if h.db != nil {
-			h.db.ExecContext(r.Context(),
-				"INSERT INTO llm_configs (name, provider, model, region) VALUES ($1,$2,$3,$4)",
-				req.Name, req.Provider, req.Model, req.Region)
-		}
-		writeJSON(w, http.StatusCreated, map[string]string{"status": "created"})
-
-	default:
-		http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
-	}
-}
-
-func (h *APIHandler) handleLLMTest(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Provider string `json:"provider"`
-		Model    string `json:"model"`
-		Prompt   string `json:"prompt"`
-	}
-	json.NewDecoder(r.Body).Decode(&req)
-
-	if req.Prompt == "" {
-		req.Prompt = "Say hello in one sentence."
-	}
-
-	client := h.llm.Client(req.Provider, req.Model)
-	start := time.Now()
-	response, err := client.Chat(r.Context(),
-		[]LLMMessage{{Role: "user", Content: req.Prompt}},
-		"You are a helpful assistant.", 256)
-	elapsed := time.Since(start)
-
-	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]any{
-			"error":   err.Error(),
-			"latency": elapsed.Milliseconds(),
-			"model":   client.Name(),
-		})
-		return
-	}
-
-	writeJSON(w, http.StatusOK, map[string]any{
-		"response": response,
-		"latency":  elapsed.Milliseconds(),
-		"model":    client.Name(),
-	})
 }
 
 // -------------------------------------------------------------------

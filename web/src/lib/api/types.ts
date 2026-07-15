@@ -571,7 +571,8 @@ export type NodeType =
   | "outputText"
   | "outputVoice"
   | "outputEnd"
-  | "startTrigger";
+  | "startTrigger"
+  | "translate";
 
 export type EdgeType = "audio" | "text" | "tool";
 

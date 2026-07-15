@@ -194,7 +194,18 @@ func main() {
 	}
 	sessionMgr := service.NewSessionManager(sessionRepo, nil, lifecycleProducer, maxConcurrent)
 
-	providerFactory := provider.NewProviderFactory(nil)
+	sttBaseURL := os.Getenv("STT_BASE_URL")
+	if sttBaseURL == "" {
+		sttBaseURL = "http://whisper:8000"
+	}
+	sttModel := os.Getenv("STT_MODEL")
+	if sttModel == "" {
+		sttModel = "Systran/faster-whisper-small"
+	}
+	providerFactory := provider.NewProviderFactory(map[string]string{
+		"stt_base_url": sttBaseURL,
+		"stt_model":    sttModel,
+	})
 	mcpPool := integration.NewMCPConnectionPool()
 	defer mcpPool.CloseAll()
 
@@ -276,22 +287,13 @@ func main() {
 		}
 	}
 
-	piperURL := os.Getenv("PIPER_TTS_URL")
-	if piperURL == "" {
-		piperURL = "http://piper-tts:5000"
+	ttsGRPCAddr := os.Getenv("TTS_GRPC_ADDR")
+	if ttsGRPCAddr == "" {
+		ttsGRPCAddr = "tts:8096"
 	}
-	piperVoice := os.Getenv("PIPER_TTS_VOICE")
-	defaultTTS := provider.NewPiperTTSProvider(piperURL, piperVoice)
-	logger.Info("TTS provider enabled", zap.String("provider", "piper"), zap.String("url", piperURL))
+	defaultTTS := provider.NewServiceProxyTTSProvider(ttsGRPCAddr, "", logger)
+	logger.Info("TTS provider enabled", zap.String("provider", "service-proxy"), zap.String("addr", ttsGRPCAddr))
 
-	sttBaseURL := os.Getenv("STT_BASE_URL")
-	if sttBaseURL == "" {
-		sttBaseURL = "http://whisper:8000"
-	}
-	sttModel := os.Getenv("STT_MODEL")
-	if sttModel == "" {
-		sttModel = "Systran/faster-whisper-small"
-	}
 	whisperSTT := provider.NewOpenAISTTProvider("", sttBaseURL, sttModel)
 	var defaultSTT provider.STTBatchProvider = whisperSTT.(*provider.OpenAISTTProvider)
 	logger.Info("STT provider enabled", zap.String("provider", "whisper"), zap.String("url", sttBaseURL), zap.String("model", sttModel))
